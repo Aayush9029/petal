@@ -1,3 +1,4 @@
+import CoreAudio
 import Foundation
 import Testing
 @testable import AudioClient
@@ -6,9 +7,15 @@ struct AudioCapturePreparationTests {
     private func configuration(
         input: String = AudioInputDevice.systemDefaultID,
         defaultUID: String? = "built-in",
+        resolvedCaptureUID: String? = nil,
         streaming: Bool = false
     ) -> AudioCaptureConfiguration {
-        AudioCaptureConfiguration(inputDeviceID: input, defaultInputUID: defaultUID, streaming: streaming)
+        AudioCaptureConfiguration(
+            inputDeviceID: input,
+            defaultInputUID: defaultUID,
+            resolvedCaptureUID: resolvedCaptureUID,
+            streaming: streaming
+        )
     }
 
     @Test
@@ -17,6 +24,122 @@ struct AudioCapturePreparationTests {
         #expect(cached.canReuse(for: cached, captureDeviceID: nil))
         #expect(!cached.canReuse(for: configuration(defaultUID: "usb"), captureDeviceID: nil))
         #expect(!configuration(defaultUID: nil).canReuse(for: configuration(defaultUID: nil), captureDeviceID: nil))
+    }
+
+    @Test
+    func bluetoothAvoidanceCaptureResolutionInvalidatesStandbyWhenTargetChanges() {
+        let routed = configuration(defaultUID: "airpods", resolvedCaptureUID: "built-in")
+        #expect(routed.canReuse(for: routed, captureDeviceID: "built-in"))
+        #expect(!routed.canReuse(for: routed, captureDeviceID: "airpods"))
+        #expect(!routed.canReuse(for: routed, captureDeviceID: nil))
+        #expect(!routed.canReuse(for: routed, captureDeviceID: "built-in", captureDeviceIsConnected: false))
+        #expect(!routed.canReuse(for: configuration(defaultUID: "airpods", resolvedCaptureUID: "usb"), captureDeviceID: "built-in"))
+        #expect(!routed.canReuse(for: configuration(defaultUID: "airpods", resolvedCaptureUID: nil), captureDeviceID: "built-in"))
+    }
+
+    @Test
+    func bluetoothDefaultInputPrefersWiredThenBuiltInAndSkipsVirtualDevices() {
+        let airpods = AudioInputCandidate(uid: "airpods", name: "AirPods Pro", transport: .bluetooth)
+        let builtIn = AudioInputCandidate(uid: "built-in", name: "MacBook Pro Microphone", transport: .builtIn)
+        let usb = AudioInputCandidate(uid: "usb-mic", name: "Shure MV7", transport: .wiredExternal)
+        let virtual = AudioInputCandidate(uid: "blackhole", name: "BlackHole 2ch", transport: .other)
+
+        #expect(
+            AudioInputRouting.preferredNonBluetoothDeviceUID(
+                selectedInputID: AudioInputDevice.systemDefaultID,
+                defaultInputTransport: .bluetooth,
+                candidates: [airpods, virtual, builtIn],
+                isClamshellClosed: false
+            ) == "built-in"
+        )
+
+        #expect(
+            AudioInputRouting.preferredNonBluetoothDeviceUID(
+                selectedInputID: AudioInputDevice.systemDefaultID,
+                defaultInputTransport: .bluetooth,
+                candidates: [airpods, builtIn, usb, virtual],
+                isClamshellClosed: false
+            ) == "usb-mic"
+        )
+
+        #expect(
+            AudioInputRouting.preferredNonBluetoothDeviceUID(
+                selectedInputID: AudioInputDevice.systemDefaultID,
+                defaultInputTransport: .bluetooth,
+                candidates: [airpods, virtual],
+                isClamshellClosed: false
+            ) == nil
+        )
+    }
+
+    @Test
+    func clamshellModeSkipsBuiltInMicButStillUsesWiredMicOverBluetooth() {
+        let airpods = AudioInputCandidate(uid: "airpods", name: "AirPods Pro", transport: .bluetooth)
+        let builtIn = AudioInputCandidate(uid: "built-in", name: "MacBook Pro Microphone", transport: .builtIn)
+        let usb = AudioInputCandidate(uid: "usb-mic", name: "Studio Display Microphone", transport: .wiredExternal)
+
+        #expect(
+            AudioInputRouting.preferredNonBluetoothDeviceUID(
+                selectedInputID: AudioInputDevice.systemDefaultID,
+                defaultInputTransport: .bluetooth,
+                candidates: [airpods, builtIn],
+                isClamshellClosed: true
+            ) == nil
+        )
+
+        #expect(
+            AudioInputRouting.preferredNonBluetoothDeviceUID(
+                selectedInputID: AudioInputDevice.systemDefaultID,
+                defaultInputTransport: .bluetooth,
+                candidates: [airpods, builtIn, usb],
+                isClamshellClosed: true
+            ) == "usb-mic"
+        )
+    }
+
+    @Test
+    func explicitBluetoothSelectionAndNonBluetoothDefaultsAreNeverOverridden() {
+        let airpods = AudioInputCandidate(uid: "airpods", name: "AirPods Pro", transport: .bluetooth)
+        let builtIn = AudioInputCandidate(uid: "built-in", name: "MacBook Pro Microphone", transport: .builtIn)
+
+        #expect(
+            AudioInputRouting.preferredNonBluetoothDeviceUID(
+                selectedInputID: "airpods",
+                defaultInputTransport: .bluetooth,
+                candidates: [airpods, builtIn],
+                isClamshellClosed: false
+            ) == nil
+        )
+
+        #expect(
+            AudioInputRouting.preferredNonBluetoothDeviceUID(
+                selectedInputID: AudioInputDevice.systemDefaultID,
+                defaultInputTransport: .builtIn,
+                candidates: [airpods, builtIn],
+                isClamshellClosed: false
+            ) == nil
+        )
+
+        #expect(
+            AudioInputRouting.preferredNonBluetoothDeviceUID(
+                selectedInputID: AudioInputDevice.systemDefaultID,
+                defaultInputTransport: .bluetooth,
+                candidates: [airpods, AudioInputCandidate(uid: "built-in", name: "MacBook Pro Microphone", transport: .builtIn, isConnected: false)],
+                isClamshellClosed: false
+            ) == nil
+        )
+    }
+
+    @Test
+    func coreAudioTransportMappingClassifiesBluetoothWiredBuiltInAndVirtualDevices() {
+        #expect(AudioDeviceTransportKind(coreAudioTransportType: kAudioDeviceTransportTypeBluetooth) == .bluetooth)
+        #expect(AudioDeviceTransportKind(coreAudioTransportType: kAudioDeviceTransportTypeBluetoothLE) == .bluetooth)
+        #expect(AudioDeviceTransportKind(coreAudioTransportType: kAudioDeviceTransportTypeBuiltIn) == .builtIn)
+        #expect(AudioDeviceTransportKind(coreAudioTransportType: kAudioDeviceTransportTypeUSB) == .wiredExternal)
+        #expect(AudioDeviceTransportKind(coreAudioTransportType: kAudioDeviceTransportTypeThunderbolt) == .wiredExternal)
+        #expect(AudioDeviceTransportKind(coreAudioTransportType: kAudioDeviceTransportTypeVirtual) == .other)
+        #expect(AudioDeviceTransportKind(coreAudioTransportType: kAudioDeviceTransportTypeAggregate) == .other)
+        #expect(AudioDeviceTransportKind(coreAudioTransportType: kAudioDeviceTransportTypeUnknown) == .other)
     }
 
     @Test

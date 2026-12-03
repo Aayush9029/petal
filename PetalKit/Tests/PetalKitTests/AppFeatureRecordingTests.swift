@@ -122,6 +122,31 @@ struct AppFeatureRecordingTests {
         expectNoDifference(model.sessionState, .idle)
     }
 
+    @Test
+    func `system audio ducking starts before capture and restores if capture fails`() async {
+        struct StartFailure: LocalizedError {
+            var errorDescription: String? { "mic unavailable" }
+        }
+
+        let events = Mutex<[String]>([])
+        let model = makeModel {
+            $0.continuousClock = ImmediateClock()
+            $0.playbackDuckingClient.startDucking = { events.withLock { $0.append("startDucking") } }
+            $0.playbackDuckingClient.stopDucking = { events.withLock { $0.append("stopDucking") } }
+            $0.audioClient.startRecording = { _ in
+                events.withLock { $0.append("startRecording") }
+                throw StartFailure()
+            }
+            $0.audioClient.cancelRecording = { events.withLock { $0.append("cancelRecording") } }
+        }
+        model.$duckSystemAudioDuringRecording.withLock { $0 = true }
+
+        await model.pushToTalkKeyDown()
+
+        expectNoDifference(events.withLock { $0 }, ["startDucking", "startRecording", "cancelRecording", "stopDucking"])
+        expectNoDifference(model.sessionState, .idle)
+    }
+
     private func makeModel(_ configure: (inout DependencyValues) -> Void) -> AppModel {
         withDependencies {
             $0.uuid = .incrementing

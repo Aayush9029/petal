@@ -18,6 +18,7 @@ final class LiveAudioCaptureRuntime: @unchecked Sendable {
     private var captureFallbackInputUID: String?
     private var inputChangeObservers: [any NSObjectProtocol] = []
     private var defaultInputListener: AudioObjectPropertyListenerBlock?
+    private var devicesListener: AudioObjectPropertyListenerBlock?
     private var simulatedRecordingSourceURL: URL?
     private var simulatedSamples: [Float] = []
     private var simulatedSampleOffset = 0
@@ -35,6 +36,10 @@ final class LiveAudioCaptureRuntime: @unchecked Sendable {
         if let defaultInputListener {
             var address = Self.defaultInputAddress
             AudioObjectRemovePropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, stateQueue, defaultInputListener)
+        }
+        if let devicesListener {
+            var address = Self.devicesAddress
+            AudioObjectRemovePropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, stateQueue, devicesListener)
         }
     }
 
@@ -90,9 +95,10 @@ final class LiveAudioCaptureRuntime: @unchecked Sendable {
         do {
             let needsCaptureFallback = configuration.usesSystemDefault
                 && configuration.defaultInputUID != nil && captureFallbackInputUID == configuration.defaultInputUID
-            let device = Self.selectedCaptureDeviceForRecording(inputID: configuration.inputDeviceID)
-                ?? (streaming || needsCaptureFallback
-                    ? Self.fallbackCaptureDevice(defaultInputUID: configuration.defaultInputUID) : nil)
+            let device = Self.captureDeviceForRecording(
+                configuration: configuration,
+                needsCaptureFallback: needsCaptureFallback
+            )
             standby = (configuration, try HardwareRecording(device: device, streaming: streaming))
         } catch {
             audioCaptureLogger.debug("Audio preparation failed: \(error.localizedDescription, privacy: .public)")
@@ -109,6 +115,11 @@ final class LiveAudioCaptureRuntime: @unchecked Sendable {
         var address = Self.defaultInputAddress
         if AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, stateQueue, listener) == noErr {
             defaultInputListener = listener
+        }
+        let devicesChanged: AudioObjectPropertyListenerBlock = { [weak self] _, _ in self?.warmupStandbyLocked() }
+        var devicesAddress = Self.devicesAddress
+        if AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &devicesAddress, stateQueue, devicesChanged) == noErr {
+            devicesListener = devicesChanged
         }
     }
 
@@ -150,8 +161,16 @@ final class LiveAudioCaptureRuntime: @unchecked Sendable {
         if !standbyMatches(configuration) { discardStandbyLocked() }
         let prepared = standby?.recording
         standby = nil
-        let device = prepared?.captureDevice ?? Self.selectedCaptureDeviceForRecording(inputID: configuration.inputDeviceID)
-            ?? (standbyStreams ? Self.fallbackCaptureDevice(defaultInputUID: configuration.defaultInputUID) : nil)
+        let device = prepared?.captureDevice ?? Self.captureDeviceForRecording(
+            configuration: configuration,
+            needsCaptureFallback: false
+        )
+        if let resolvedUID = configuration.resolvedCaptureUID,
+           let resolvedName = device?.localizedName,
+           device?.uniqueID == resolvedUID
+        {
+            audioCaptureLogger.debug("Avoiding Bluetooth default input; using \(resolvedName, privacy: .public)")
+        }
         do {
             let recording = try prepared ?? HardwareRecording(device: device, streaming: standbyStreams)
             try activate(recording, sampleProducer: sampleProducer)
@@ -344,10 +363,55 @@ final class LiveAudioCaptureRuntime: @unchecked Sendable {
     }
 
     nonisolated private static func captureConfiguration(streaming: Bool) -> AudioCaptureConfiguration {
-        AudioCaptureConfiguration(
-            inputDeviceID: selectedInputDeviceIDForRecording(),
-            defaultInputUID: coreAudioDefaultInputUID(), streaming: streaming
+        let inputDeviceID = selectedInputDeviceIDForRecording()
+        let defaultInput = coreAudioDefaultInputInfo()
+        let resolvedCaptureUID: String?
+        if inputDeviceID == AudioInputDevice.systemDefaultID,
+           defaultInput?.transport == .bluetooth
+        {
+            let transportByUID = AudioInputRouting.coreAudioTransportKindsByUID()
+            let candidates = inputCaptureDevices().map { device in
+                AudioInputCandidate(
+                    uid: device.uniqueID,
+                    name: device.localizedName,
+                    transport: transportByUID[device.uniqueID] ?? .other,
+                    isConnected: device.isConnected
+                )
+            }
+            resolvedCaptureUID = AudioInputRouting.preferredNonBluetoothDeviceUID(
+                selectedInputID: inputDeviceID,
+                defaultInputTransport: defaultInput?.transport,
+                candidates: candidates,
+                isClamshellClosed: AudioInputRouting.isMacBookClamshellClosed()
+            )
+        } else {
+            resolvedCaptureUID = nil
+        }
+
+        return AudioCaptureConfiguration(
+            inputDeviceID: inputDeviceID,
+            defaultInputUID: defaultInput?.uid,
+            resolvedCaptureUID: resolvedCaptureUID,
+            streaming: streaming
         )
+    }
+
+    nonisolated private static func captureDeviceForRecording(
+        configuration: AudioCaptureConfiguration,
+        needsCaptureFallback: Bool
+    ) -> AVCaptureDevice? {
+        if let explicit = selectedCaptureDeviceForRecording(inputID: configuration.inputDeviceID) {
+            return explicit
+        }
+        if let resolvedUID = configuration.resolvedCaptureUID,
+           let preferred = inputCaptureDevices().first(where: { $0.uniqueID == resolvedUID && $0.isConnected })
+        {
+            return preferred
+        }
+        if configuration.streaming || needsCaptureFallback {
+            return fallbackCaptureDevice(defaultInputUID: configuration.defaultInputUID)
+        }
+        return nil
     }
 
     nonisolated private static func selectedCaptureDeviceForRecording(inputID: String) -> AVCaptureDevice? {
@@ -376,19 +440,23 @@ final class LiveAudioCaptureRuntime: @unchecked Sendable {
         mElement: kAudioObjectPropertyElementMain
     )
 
-    nonisolated private static func coreAudioDefaultInputUID() -> String? {
+    nonisolated private static let devicesAddress = AudioObjectPropertyAddress(
+        mSelector: kAudioHardwarePropertyDevices,
+        mScope: kAudioObjectPropertyScopeGlobal,
+        mElement: kAudioObjectPropertyElementMain
+    )
+
+    nonisolated private static func coreAudioDefaultInputInfo() -> (uid: String, transport: AudioDeviceTransportKind)? {
         var deviceID = AudioObjectID(kAudioObjectUnknown)
         var size = UInt32(MemoryLayout<AudioObjectID>.size)
         var address = defaultInputAddress
         guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &deviceID) == noErr,
-              deviceID != kAudioObjectUnknown
+              deviceID != kAudioObjectUnknown,
+              let uid = AudioInputRouting.deviceUID(deviceID)
         else { return nil }
 
-        var uid: Unmanaged<CFString>?
-        size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
-        address.mSelector = kAudioDevicePropertyDeviceUID
-        guard AudioObjectGetPropertyData(deviceID, &address, 0, nil, &size, &uid) == noErr else { return nil }
-        return uid?.takeRetainedValue() as String?
+        let transport = AudioInputRouting.transportKind(deviceID) ?? .other
+        return (uid, transport)
     }
 
     nonisolated private static func inputCaptureDevices() -> [AVCaptureDevice] {

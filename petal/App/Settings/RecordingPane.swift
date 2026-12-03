@@ -10,7 +10,12 @@ struct RecordingPane: View {
     var body: some View {
         SettingsPaneLayout {
             SettingsPanel {
-                SettingsControlRow(title: "Microphone", symbol: "mic", tint: .pink) {
+                SettingsControlRow(
+                    title: "Microphone",
+                    description: "Default avoids Bluetooth mics when a wired or built-in mic is available.",
+                    symbol: "mic",
+                    tint: .pink
+                ) {
                     SettingsMenuPicker(
                         values: viewModel.audioInputDevices,
                         selection: viewModel.selectedAudioInput,
