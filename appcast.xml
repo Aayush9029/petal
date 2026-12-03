@@ -6,15 +6,15 @@
     <description>Most recent changes with links to updates.</description>
     <language>en</language>
     <item>
-      <title>Version 2.9.0</title>
-      <pubDate>Sun, 22 Nov 2026 17:31:16 +0000</pubDate>
-      <sparkle:version>48</sparkle:version>
-      <sparkle:shortVersionString>2.9.0</sparkle:shortVersionString>
+      <title>Version 2.9.1</title>
+      <pubDate>Thu, 03 Dec 2026 21:45:16 +0000</pubDate>
+      <sparkle:version>49</sparkle:version>
+      <sparkle:shortVersionString>2.9.1</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
       <enclosure
-        url="https://github.com/Aayush9029/petal/releases/download/v2.9.0/Petal-2.9.0.dmg"
-        sparkle:edSignature="BFLqh2dsQH5Ng/poRwKRr9kLIFVuSsmhBsNHvWZPUQd5dj01cGqL89uxc4eqPs9DHoun+vH2hBF+1iL6ALXOBA=="
-        length="44440365"
+        url="https://github.com/Aayush9029/petal/releases/download/v2.9.1/Petal-2.9.1.dmg"
+        sparkle:edSignature="+7BIUedgjsDeIBcCHUiwNUJce32EugEhq24TDeaVtX/ucCeskRDnOtdx4lHXadlMmgBYeDOjNruubKLd8sl4Aw=="
+        length="44446398"
         type="application/octet-stream"
       />
     </item>
