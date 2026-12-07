@@ -1,4 +1,4 @@
-#if canImport(CNemoTextProcessing)
+#if canImport(CNemoTextProcessing) && NemoTextProcessing
 import CNemoTextProcessing
 #endif
 import Foundation
@@ -35,7 +35,7 @@ public final class TextNormalizer: Sendable {
     /// resolved the package with that trait disabled (#880, #888) — every
     /// call then returns its input unchanged. Releases ≤ 0.15.6 resolved the
     /// library at runtime instead.
-    #if canImport(CNemoTextProcessing)
+    #if canImport(CNemoTextProcessing) && NemoTextProcessing
     public let isNativeAvailable = true
     #else
     public let isNativeAvailable = false
@@ -68,7 +68,7 @@ public final class TextNormalizer: Sendable {
     /// - Parameter input: Spoken-form text from ASR (e.g., "two hundred")
     /// - Returns: Written-form text (e.g., "200"), or original if no normalization applies
     public func normalize(_ input: String) -> String {
-        #if canImport(CNemoTextProcessing)
+        #if canImport(CNemoTextProcessing) && NemoTextProcessing
         guard let resultPtr = nemo_normalize(input) else {
             return input
         }
@@ -84,7 +84,7 @@ public final class TextNormalizer: Sendable {
     /// Normalize written-form text to spoken form (single expression), e.g.
     /// `"$5.50"` → `"five dollars fifty cents"`.
     public func tnNormalize(_ input: String) -> String {
-        #if canImport(CNemoTextProcessing)
+        #if canImport(CNemoTextProcessing) && NemoTextProcessing
         guard let resultPtr = nemo_tn_normalize(input) else {
             return input
         }
@@ -98,7 +98,7 @@ public final class TextNormalizer: Sendable {
     /// Normalize a full sentence to spoken form, rewriting written-form spans
     /// in place (`"I paid $5"` → `"I paid five dollars"`).
     public func tnNormalizeSentence(_ input: String) -> String {
-        #if canImport(CNemoTextProcessing)
+        #if canImport(CNemoTextProcessing) && NemoTextProcessing
         guard let resultPtr = nemo_tn_normalize_sentence(input) else {
             return input
         }
@@ -118,7 +118,7 @@ public final class TextNormalizer: Sendable {
     /// - Parameter input: Full sentence from ASR
     /// - Returns: Sentence with spoken-form spans replaced
     public func normalizeSentence(_ input: String) -> String {
-        #if canImport(CNemoTextProcessing)
+        #if canImport(CNemoTextProcessing) && NemoTextProcessing
         let (masked, restore) = maskAmbiguousWords(in: input)
         guard let resultPtr = nemo_normalize_sentence(masked) else {
             return input
@@ -137,7 +137,7 @@ public final class TextNormalizer: Sendable {
     ///   - maxSpanTokens: Maximum consecutive tokens per normalizable span
     /// - Returns: Sentence with spoken-form spans replaced
     public func normalizeSentence(_ input: String, maxSpanTokens: UInt32) -> String {
-        #if canImport(CNemoTextProcessing)
+        #if canImport(CNemoTextProcessing) && NemoTextProcessing
         let (masked, restore) = maskAmbiguousWords(in: input)
         guard let resultPtr = nemo_normalize_sentence_with_options(masked, 0, maxSpanTokens, 0) else {
             return input
@@ -166,7 +166,7 @@ public final class TextNormalizer: Sendable {
     public func normalizeSentence(
         _ input: String, maxSpanTokens: UInt32 = 0, smallNumbersAsWords: Bool
     ) -> String {
-        #if canImport(CNemoTextProcessing)
+        #if canImport(CNemoTextProcessing) && NemoTextProcessing
         let (masked, restore) = maskAmbiguousWords(in: input)
         guard
             let resultPtr = nemo_normalize_sentence_lang_with_options(
@@ -215,7 +215,7 @@ public final class TextNormalizer: Sendable {
     ///   - spoken: The spoken form to match (e.g., "gee pee tee")
     ///   - written: The written replacement (e.g., "GPT")
     public func addRule(spoken: String, written: String) {
-        #if canImport(CNemoTextProcessing)
+        #if canImport(CNemoTextProcessing) && NemoTextProcessing
         nemo_add_rule(spoken, written)
         #else
         Self.logger.warning("addRule ignored: NemoTextProcessing engine not linked")
@@ -228,7 +228,7 @@ public final class TextNormalizer: Sendable {
     /// - Returns: True if the rule was found and removed
     @discardableResult
     public func removeRule(spoken: String) -> Bool {
-        #if canImport(CNemoTextProcessing)
+        #if canImport(CNemoTextProcessing) && NemoTextProcessing
         nemo_remove_rule(spoken) != 0
         #else
         return false
@@ -237,7 +237,7 @@ public final class TextNormalizer: Sendable {
 
     /// Clear all custom normalization rules.
     public func clearRules() {
-        #if canImport(CNemoTextProcessing)
+        #if canImport(CNemoTextProcessing) && NemoTextProcessing
         nemo_clear_rules()
         #else
         return
@@ -246,7 +246,7 @@ public final class TextNormalizer: Sendable {
 
     /// The number of custom rules currently registered.
     public var ruleCount: Int {
-        #if canImport(CNemoTextProcessing)
+        #if canImport(CNemoTextProcessing) && NemoTextProcessing
         Int(nemo_rule_count())
         #else
         return 0
@@ -257,7 +257,7 @@ public final class TextNormalizer: Sendable {
 
     /// The native library version.
     public var version: String? {
-        #if canImport(CNemoTextProcessing)
+        #if canImport(CNemoTextProcessing) && NemoTextProcessing
         guard let versionPtr = nemo_version() else {
             return nil
         }
