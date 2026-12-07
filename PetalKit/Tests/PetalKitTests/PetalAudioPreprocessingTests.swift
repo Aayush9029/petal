@@ -2,10 +2,10 @@ import AVFoundation
 import Dependencies
 import Foundation
 import LogClient
-import MLXClient
+@testable import MLXClient
 import Shared
 import Testing
-import TranscriptionClient
+@testable import TranscriptionClient
 
 @Test(arguments: [40, 48])
 func fileRecognitionUsesTheAudibleRangeBeforeChoosingASpeed(speechSeconds: Int) async throws {
@@ -99,4 +99,96 @@ private func stereoFixture(speechSeconds: Int, paddingSeconds: Int) throws -> UR
     let file = try AVAudioFile(forWriting: url, settings: format.settings)
     try file.write(from: buffer)
     return url
+}
+
+@Test
+func fastAudioLoaderMatchesAVAudioFileBitForBitFor16kInt16WAV() throws {
+    let sampleRate = 16_000
+    let frameCount = 4_000
+    let settings: [String: Any] = [
+        AVFormatIDKey: kAudioFormatLinearPCM,
+        AVSampleRateKey: sampleRate,
+        AVNumberOfChannelsKey: 1,
+        AVLinearPCMBitDepthKey: 16,
+        AVLinearPCMIsFloatKey: false,
+        AVLinearPCMIsBigEndianKey: false,
+    ]
+    let url = URL.temporaryDirectory.appending(path: "fast-wav-\(UUID()).wav")
+    defer { try? FileManager.default.removeItem(at: url) }
+
+    do {
+        let writer = try AVAudioFile(forWriting: url, settings: settings)
+        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: writer.processingFormat, frameCapacity: AVAudioFrameCount(frameCount)))
+        buffer.frameLength = AVAudioFrameCount(frameCount)
+        let channel = try #require(buffer.floatChannelData?[0])
+        for i in 0..<frameCount {
+            channel[i] = Float(Int16(-32_768 + (i * 17) % 65_535)) / 32_768.0
+        }
+        try writer.write(from: buffer)
+    }
+
+    let reader = try AVAudioFile(forReading: url)
+    let expectedBuffer = try #require(AVAudioPCMBuffer(pcmFormat: reader.processingFormat, frameCapacity: AVAudioFrameCount(reader.length)))
+    try reader.read(into: expectedBuffer)
+    let expected = Array(UnsafeBufferPointer(start: expectedBuffer.floatChannelData![0], count: Int(expectedBuffer.frameLength)))
+
+    let fast = try FastAudioLoader.loadMono16kFloatSamples(from: url)
+    #expect(fast == expected)
+    let duration = try #require(FastAudioLoader.wavDurationSeconds(at: url))
+    #expect(abs(duration - Double(frameCount) / Double(sampleRate)) < 0.0001)
+}
+
+@Test
+func inMemorySamplePreparationHandlesSilenceTrimAndAutoSpeed() async throws {
+    let sampleRate = 16_000
+    let url = URL.temporaryDirectory.appending(path: "mem-prep-\(UUID()).wav")
+    defer { try? FileManager.default.removeItem(at: url) }
+
+    let paddingSeconds = 2
+    let speechSeconds = 48
+    let totalFrames = sampleRate * (paddingSeconds * 2 + speechSeconds)
+    let settings: [String: Any] = [
+        AVFormatIDKey: kAudioFormatLinearPCM,
+        AVSampleRateKey: sampleRate,
+        AVNumberOfChannelsKey: 1,
+        AVLinearPCMBitDepthKey: 16,
+        AVLinearPCMIsFloatKey: false,
+        AVLinearPCMIsBigEndianKey: false,
+    ]
+    do {
+        let writer = try AVAudioFile(forWriting: url, settings: settings)
+        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: writer.processingFormat, frameCapacity: AVAudioFrameCount(totalFrames)))
+        buffer.frameLength = AVAudioFrameCount(totalFrames)
+        let channel = try #require(buffer.floatChannelData?[0])
+        for i in 0..<totalFrames {
+            let second = i / sampleRate
+            channel[i] = (paddingSeconds..<(paddingSeconds + speechSeconds)).contains(second) ? 0.5 : 0
+        }
+        try writer.write(from: buffer)
+    }
+
+    let stages = LockIsolated<[TranscriptionStage]>([])
+    let receivedCount = LockIsolated<Int>(0)
+    let transcript = try await withDependencies {
+        $0.defaultAppStorage = .inMemory
+        $0.logClient.debug = { _, _ in }
+        $0.mlxClient.transcribeSamples = { samples, model in
+            #expect(model == .qwen3ASR17B8bit)
+            receivedCount.setValue(samples.count)
+            return "fast ok"
+        }
+    } operation: {
+        @Shared(.trimSilenceEnabled) var trim
+        @Shared(.autoSpeedEnabled) var autoSpeed
+        $trim.withLock { $0 = true }
+        $autoSpeed.withLock { $0 = true }
+        return try await TranscriptionClient.liveValue.transcribe(url, .qwen3ASR17B8bit) { stage in
+            stages.withValue { $0.append(stage) }
+        }
+    }
+
+    #expect(transcript == "fast ok")
+    #expect(stages.value == [.trimming, .speeding, .transcribing])
+    let expectedFrames = Int(Double(speechSeconds * sampleRate) / 1.1)
+    #expect(abs(receivedCount.value - expectedFrames) <= 1)
 }

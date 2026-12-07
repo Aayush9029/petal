@@ -66,14 +66,21 @@ package struct UnifiedModelArtifacts: Sendable {
 
     private func inventory(at directory: URL) throws -> [String: Int] {
         let manager = FileManager.default
-        guard requiredFiles.allSatisfy({ manager.fileExists(atPath: directory.appendingPathComponent($0).path) }),
-              let enumerator = manager.enumerator(atPath: directory.path)
+        let root = directory.resolvingSymlinksInPath().standardizedFileURL
+        guard requiredFiles.allSatisfy({ manager.fileExists(atPath: root.appendingPathComponent($0).path) }),
+              let enumerator = manager.enumerator(
+                  at: root,
+                  includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey]
+              )
         else { throw DownloadClientFailure.failed("\(displayName) download is incomplete.") }
 
+        let rootPrefix = root.path.hasSuffix("/") ? root.path : root.path + "/"
         var files: [String: Int] = [:]
-        for case let path as String in enumerator {
+        for case let url as URL in enumerator {
+            let fullPath = url.standardizedFileURL.path
+            guard fullPath.hasPrefix(rootPrefix) else { continue }
+            let path = String(fullPath.dropFirst(rootPrefix.count))
             guard includes(path) else { continue }
-            let url = directory.appendingPathComponent(path)
             let values = try url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
             guard values.isRegularFile == true else { continue }
             guard let size = values.fileSize, size > 0, url.pathExtension != "aria2" else {

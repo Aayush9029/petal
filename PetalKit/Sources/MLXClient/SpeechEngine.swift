@@ -18,12 +18,21 @@ actor SpeechEngine {
         case voxtral(VoxtralRealtimeModel)
         case qwen(Qwen3ASRModel)
         case unified(StreamingUnifiedAsrManager)
-        case parakeet(AsrManager)
+        case parakeet(AsrManager, decoderLayers: Int)
         case whisper(WhisperKit)
     }
 
     private let backend: Backend
     private var isStreaming = false
+    private var unifiedNeedsReset = false
+
+    private static let speechPCMFormat = AVAudioFormat(
+        standardFormatWithSampleRate: Double(speechSampleRate),
+        channels: 1
+    )!
+
+    // Long recordings above 30 minutes stay disk-backed for Parakeet to cap peak RAM.
+    private static let maxInMemoryParakeetDurationSeconds: Double = 1_800
 
     init(model: ModelOption) async throws {
         @Dependency(\.downloadClient) var downloads
@@ -45,15 +54,19 @@ actor SpeechEngine {
                 decoderComputeUnits: .all
             )
             let pipeline = CoherePipeline()
-            _ = try await pipeline.transcribe(audio: [Float](repeating: 0, count: speechSampleRate), models: models)
+            _ = try await pipeline.transcribe(
+                audio: [Float](repeating: 0, count: speechSampleRate / 10),
+                models: models,
+                maxNewTokens: 1
+            )
             backend = .cohere(pipeline, models)
         case .qwen:
             let qwen = try await Qwen3ASRModel.fromModelDirectory(directory)
-            _ = qwen.generate(audio: Self.warmupAudio)
+            _ = qwen.generate(audio: Self.warmupAudio, maxTokens: 2)
             backend = .qwen(qwen)
         case .voxtral:
             let voxtral = try VoxtralRealtimeModel.fromDirectory(directory)
-            _ = voxtral.generate(audio: Self.warmupAudio)
+            _ = voxtral.generate(audio: Self.warmupAudio, generationParameters: STTGenerateParameters(maxTokens: 2))
             backend = .voxtral(voxtral)
         case let .unified(artifacts):
             let manager = artifacts.makeManager()
@@ -64,7 +77,8 @@ actor SpeechEngine {
             let models = try AsrModels.loadLocal(from: directory, version: version)
             let manager = AsrManager(config: .default)
             try await manager.loadModels(models)
-            backend = .parakeet(manager)
+            let decoderLayers = await manager.decoderLayerCount
+            backend = .parakeet(manager, decoderLayers: decoderLayers)
         case .whisperKit:
             backend = .whisper(try await Self.loadWhisper(from: directory))
         }
@@ -75,24 +89,29 @@ actor SpeechEngine {
         guard let source = SpeechModelFiles.whisperTokenizerDirectory(in: directory) else {
             throw EngineError.unavailable(.whisperLargeV3Turbo)
         }
-        // WhisperKit falls back to the Hub on a tokenizer read or parse failure.
-        // Validate a private copy so uninstalling the model cannot race its second read.
-        let snapshot = URL.temporaryDirectory.appending(component: UUID().uuidString)
-        let files = FileManager.default
-        try files.createDirectory(at: snapshot, withIntermediateDirectories: false)
-        defer { try? files.removeItem(at: snapshot) }
-        for name in ["tokenizer.json", "tokenizer_config.json", "config.json"] {
-            let file = source.appending(component: name)
-            if files.fileExists(atPath: file.path) {
-                try files.copyItem(at: file, to: snapshot.appending(component: name))
-            }
+        // Load the local tokenizer once in parallel with CoreML model loading.
+        // Assigning a placeholder before `loadModels()` skips WhisperKit's internal Hub-fallback tokenizer read.
+        let whisper = try await WhisperKit(
+            modelFolder: directory.path,
+            tokenizerFolder: source,
+            verbose: false,
+            load: false,
+            download: false
+        )
+        whisper.tokenizer = PlaceholderWhisperTokenizer()
+        nonisolated(unsafe) let instance = whisper
+        async let rawTokenizer = AutoTokenizerWrapper.from(modelFolder: source)
+        async let modelsLoaded: Void = instance.loadModels()
+        let (tokenizer, _) = try await (rawTokenizer, modelsLoaded)
+        instance.tokenizer = LocalWhisperTokenizer(tokenizer: tokenizer)
+        if let logitsDim = instance.textDecoder.logitsSize {
+            instance.textDecoder.isModelMultilingual = logitsDim != 51_864
         }
-        _ = try await AutoTokenizerWrapper.from(modelFolder: snapshot)
-        return try await WhisperKit(modelFolder: directory.path, tokenizerFolder: snapshot, download: false)
+        return instance
     }
 
-    // MLX compiles kernels lazily on first inference.
-    private static var warmupAudio: MLXArray { MLXArray.zeros([speechSampleRate], dtype: .float32) }
+    // MLX compiles kernels lazily on first inference; a short clip compiles encoder and decoder kernels with minimal waste.
+    private static var warmupAudio: MLXArray { MLXArray.zeros([speechSampleRate / 4], dtype: .float32) }
 
     private var language: SpokenLanguage? {
         @SharedReader(.spokenLanguageCode) var code
@@ -107,9 +126,21 @@ actor SpeechEngine {
     }
 
     func transcribe(_ url: URL) async throws -> String {
+        if case let .parakeet(manager, decoderLayers) = backend,
+           let duration = FastAudioLoader.wavDurationSeconds(at: url),
+           duration > Self.maxInMemoryParakeetDurationSeconds
+        {
+            var state = try TdtDecoderState(decoderLayers: decoderLayers)
+            let result = try await manager.transcribe(url, decoderState: &state)
+            return result.text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        }
+        let samples = try FastAudioLoader.loadMono16kFloatSamples(from: url)
+        return try await transcribe(samples)
+    }
+
+    func transcribe(_ samples: [Float]) async throws -> String {
         switch backend {
         case let .cohere(pipeline, models):
-            let samples = try AudioConverter().resampleAudioFile(url)
             let result = try await pipeline.transcribeLong(
                 audio: samples,
                 models: models,
@@ -117,27 +148,56 @@ actor SpeechEngine {
             )
             return result.text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         case let .voxtral(model):
-            let (_, audio) = try loadAudioArray(from: url, sampleRate: speechSampleRate)
-            return model.generate(audio: audio).text.trimmingCharacters(in: .whitespacesAndNewlines)
+            return model.generate(audio: MLXArray(samples)).text.trimmingCharacters(in: .whitespacesAndNewlines)
         case let .qwen(model):
-            let (_, audio) = try loadAudioArray(from: url, sampleRate: speechSampleRate)
             // The default 20-minute context hallucinates repetitions on long recordings.
-            let result = model.generate(audio: audio, language: language?.name, chunkDuration: 30)
+            let result = model.generate(audio: MLXArray(samples), language: language?.name, chunkDuration: 30)
             return result.text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-        case .unified:
-            let reader = try AudioFileSampleReader(samples: AudioConverter().resampleAudioFile(url))
-            return try await transcribe(AudioSampleStream(unfolding: { await reader.next() }), onPartial: { _ in })
-        case let .parakeet(manager):
-            var state = try TdtDecoderState(decoderLayers: await manager.decoderLayerCount)
-            let result = try await manager.transcribe(url, decoderState: &state)
+        case let .unified(manager):
+            return try await transcribeUnifiedSamples(samples, manager: manager)
+        case let .parakeet(manager, decoderLayers):
+            var state = try TdtDecoderState(decoderLayers: decoderLayers)
+            let result = try await manager.transcribe(samples, decoderState: &state)
             return result.text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         case let .whisper(whisper):
             // Without language detection WhisperKit prefills the English token and translates speech.
             let language = language
             let options = DecodingOptions(language: language?.code, detectLanguage: language == nil)
             nonisolated(unsafe) let instance = whisper
-            let results = try await instance.transcribe(audioPath: url.path, decodeOptions: options)
+            let results = try await instance.transcribe(audioArray: samples, decodeOptions: options)
             return results.map(\.text).joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+    }
+
+    private func transcribeUnifiedSamples(_ samples: [Float], manager: StreamingUnifiedAsrManager) async throws -> String {
+        guard !isStreaming else { throw EngineError.streamUnavailable }
+        isStreaming = true
+        defer { isStreaming = false }
+        do {
+            if unifiedNeedsReset {
+                try await manager.reset()
+            }
+            unifiedNeedsReset = true
+            let chunkSize = speechSampleRate * 60
+            var offset = 0
+            while offset < samples.count {
+                try Task.checkCancellation()
+                let end = min(offset + chunkSize, samples.count)
+                let buffer = try Self.pcmBuffer(samples, range: offset..<end)
+                try await manager.appendAudio(buffer)
+                if end < samples.count {
+                    try await manager.processBufferedAudio()
+                }
+                offset = end
+            }
+            try Task.checkCancellation()
+            let final = try await manager.finish()
+            try Task.checkCancellation()
+            return final
+        } catch {
+            try? await manager.reset()
+            unifiedNeedsReset = false
+            throw error
         }
     }
 
@@ -148,14 +208,21 @@ actor SpeechEngine {
         isStreaming = true
         defer { isStreaming = false }
         do {
-            try await manager.reset()
+            if unifiedNeedsReset {
+                try await manager.reset()
+            }
+            unifiedNeedsReset = true
             var previous = ""
+            var chunksProcessed = 0
             for try await samples in audio {
                 try Task.checkCancellation()
                 guard !samples.isEmpty else { continue }
-                try await manager.appendAudio(Self.pcmBuffer(samples))
+                try await manager.appendAudio(Self.pcmBuffer(samples, range: 0..<samples.count))
                 try await manager.processBufferedAudio()
-                _ = await manager.consumeTokenTimings()
+                chunksProcessed += 1
+                if chunksProcessed.isMultiple(of: 32) {
+                    _ = await manager.consumeTokenTimings()
+                }
                 let partial = await manager.getPartialTranscript()
                 if previous != partial {
                     previous = partial
@@ -165,21 +232,24 @@ actor SpeechEngine {
             try Task.checkCancellation()
             let final = try await manager.finish()
             try Task.checkCancellation()
-            try await manager.reset()
             return final
         } catch {
             try? await manager.reset()
+            unifiedNeedsReset = false
             throw error
         }
     }
 
-    private static func pcmBuffer(_ samples: [Float]) throws -> AVAudioPCMBuffer {
-        guard let format = AVAudioFormat(standardFormatWithSampleRate: Double(speechSampleRate), channels: 1),
-              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(samples.count)),
+    private static func pcmBuffer(_ samples: [Float], range: Range<Int>) throws -> AVAudioPCMBuffer {
+        let count = range.count
+        guard count > 0,
+              let buffer = AVAudioPCMBuffer(pcmFormat: speechPCMFormat, frameCapacity: AVAudioFrameCount(count)),
               let channel = buffer.floatChannelData?[0]
         else { throw EngineError.streamUnavailable }
-        samples.withUnsafeBufferPointer { channel.update(from: $0.baseAddress!, count: $0.count) }
-        buffer.frameLength = AVAudioFrameCount(samples.count)
+        samples.withUnsafeBufferPointer { source in
+            channel.update(from: source.baseAddress! + range.lowerBound, count: count)
+        }
+        buffer.frameLength = AVAudioFrameCount(count)
         return buffer
     }
 }
