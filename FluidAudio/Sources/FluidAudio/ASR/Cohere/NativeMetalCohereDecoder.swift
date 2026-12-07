@@ -404,13 +404,19 @@ public final class NativeMetalCohereDecoder: @unchecked Sendable {
                 }
             }
         } else {
-            let src = encoderHidden.dataPointer.assumingMemoryBound(to: Float16.self)
+            let src = encoderHidden.dataPointer.assumingMemoryBound(to: UInt16.self)
             let rowStride = encoderHidden.strides[1].intValue
             let colStride = encoderHidden.strides[2].intValue
             for t in 0..<clampedFrames {
                 let sRow = src + t * rowStride
                 let dRow = workspace.encHiddenF32Ptr + t * Self.dModel
-                for d in 0..<Self.dModel { dRow[d] = Float(sRow[d * colStride]) }
+                if colStride == 1 {
+                    Float16Conversion.toFloat32(src: sRow, dst: dRow, count: Self.dModel)
+                } else {
+                    for d in 0..<Self.dModel {
+                        Float16Conversion.toFloat32(src: sRow + d * colStride, dst: dRow + d, count: 1)
+                    }
+                }
             }
         }
 
