@@ -41,6 +41,8 @@ extension Target.Dependency {
     static let mlxAudioSTT: Self = .product(name: "MLXAudioSTT", package: "mlx-audio-swift")
     static let whisperKit: Self = .product(name: "WhisperKit", package: "argmax-oss-swift")
     static let mlx: Self = .product(name: "MLX", package: "mlx-swift")
+    static let mlxNN: Self = .product(name: "MLXNN", package: "mlx-swift")
+    static let mlxFFT: Self = .product(name: "MLXFFT", package: "mlx-swift")
     static let mlxLLM: Self = .product(name: "MLXLLM", package: "mlx-swift-lm")
     static let mlxLMCommon: Self = .product(name: "MLXLMCommon", package: "mlx-swift-lm")
     static let tokenizers: Self = .product(name: "Tokenizers", package: "swift-transformers")
@@ -221,6 +223,9 @@ let package = Package(
                 .logClient,
                 .downloadClient,
                 .mlx,
+                .mlxNN,
+                .mlxFFT,
+                .tokenizers,
                 .mlxAudioCore,
                 .mlxAudioSTT,
                 .fluidAudio,

@@ -15,8 +15,8 @@ import WhisperKit
 actor SpeechEngine {
     private enum Backend {
         case cohere(CoherePipeline, CoherePipeline.LoadedModels)
-        case voxtral(VoxtralRealtimeModel)
-        case qwen(Qwen3ASRModel)
+        case voxtral(FastVoxtralRealtimeEngine)
+        case qwen(FastQwen3ASREngine)
         case unified(StreamingUnifiedAsrManager)
         case parakeet(AsrManager)
         case whisper(WhisperKit)
@@ -48,12 +48,12 @@ actor SpeechEngine {
             _ = try await pipeline.transcribe(audio: [Float](repeating: 0, count: speechSampleRate), models: models)
             backend = .cohere(pipeline, models)
         case .qwen:
-            let qwen = try await Qwen3ASRModel.fromModelDirectory(directory)
-            _ = qwen.generate(audio: Self.warmupAudio)
+            let qwen = try FastQwen3ASREngine(modelDir: directory)
+            await qwen.warmup()
             backend = .qwen(qwen)
         case .voxtral:
-            let voxtral = try VoxtralRealtimeModel.fromDirectory(directory)
-            _ = voxtral.generate(audio: Self.warmupAudio)
+            let voxtral = try FastVoxtralRealtimeEngine(modelDir: directory)
+            await voxtral.warmup()
             backend = .voxtral(voxtral)
         case let .unified(artifacts):
             let manager = artifacts.makeManager()
@@ -91,8 +91,16 @@ actor SpeechEngine {
         return try await WhisperKit(modelFolder: directory.path, tokenizerFolder: snapshot, download: false)
     }
 
-    // MLX compiles kernels lazily on first inference.
-    private static var warmupAudio: MLXArray { MLXArray.zeros([speechSampleRate], dtype: .float32) }
+    func releaseMemory() async {
+        switch backend {
+        case let .qwen(model):
+            await model.releaseMemory()
+        case let .voxtral(model):
+            await model.releaseMemory()
+        default:
+            break
+        }
+    }
 
     private var language: SpokenLanguage? {
         @SharedReader(.spokenLanguageCode) var code
@@ -117,13 +125,9 @@ actor SpeechEngine {
             )
             return result.text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         case let .voxtral(model):
-            let (_, audio) = try loadAudioArray(from: url, sampleRate: speechSampleRate)
-            return model.generate(audio: audio).text.trimmingCharacters(in: .whitespacesAndNewlines)
+            return try model.transcribe(url: url)
         case let .qwen(model):
-            let (_, audio) = try loadAudioArray(from: url, sampleRate: speechSampleRate)
-            // The default 20-minute context hallucinates repetitions on long recordings.
-            let result = model.generate(audio: audio, language: language?.name, chunkDuration: 30)
-            return result.text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            return try await model.transcribe(url: url, language: language?.name)
         case .unified:
             let reader = try AudioFileSampleReader(samples: AudioConverter().resampleAudioFile(url))
             return try await transcribe(AudioSampleStream(unfolding: { await reader.next() }), onPartial: { _ in })
