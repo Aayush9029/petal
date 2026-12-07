@@ -114,7 +114,7 @@ private final class LivePasteRuntime {
         let held: CGEventFlags = [.maskAlternate, .maskControl, .maskShift, .maskCommand, .maskSecondaryFn]
         let deadline = ContinuousClock.now + Self.modifierReleaseTimeout
         while !CGEventSource.flagsState(.hidSystemState).isDisjoint(with: held), ContinuousClock.now < deadline {
-            do { try await Task.sleep(for: .milliseconds(20)) } catch { return }
+            do { try await Task.sleep(for: .milliseconds(5)) } catch { return }
         }
     }
 

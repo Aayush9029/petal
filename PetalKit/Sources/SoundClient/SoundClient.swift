@@ -71,7 +71,13 @@ private actor SoundRuntime {
     private var players: [SoundLibrary: AVAudioPlayer] = [:]
 
     func warmup() {
-        for effect in [SoundEffect.recordingStarted, .transcriptionCompleted] {
+        for effect in [
+            SoundEffect.recordingStarted,
+            .transcriptionStarted,
+            .transcriptionCompleted,
+            .transcriptionNoResult,
+            .refineStarted,
+        ] {
             for variant in effect.variants {
                 _ = try? player(for: variant)
             }

@@ -106,10 +106,18 @@ public enum PetalCLI {
 
     static func defaultModel(requestedID: String? = nil) throws -> ModelOption {
         @Dependency(\.downloadClient) var downloadClient
+        if let requestedID {
+            return try ModelResolution.resolve(
+                requestedID: requestedID,
+                selectedModelID: "",
+                fileTranscriptionModelID: "",
+                isDownloaded: { downloadClient.isModelDownloaded($0) }
+            )
+        }
         @Shared(.selectedModelID) var selectedModelID
         @Shared(.fileTranscriptionModelID) var fileTranscriptionModelID
         return try ModelResolution.resolve(
-            requestedID: requestedID,
+            requestedID: nil,
             selectedModelID: selectedModelID,
             fileTranscriptionModelID: fileTranscriptionModelID,
             isDownloaded: { downloadClient.isModelDownloaded($0) }
@@ -117,30 +125,108 @@ public enum PetalCLI {
     }
 
     static func transcribe(_ options: TranscribeOptions, output: Int32) async throws {
-        @Dependency(\.transcriptionClient) var transcriptionClient
-
-        let model = try defaultModel(requestedID: options.modelID)
+        @Dependency(\.downloadClient) var downloadClient
+        let cachedDirectory = Mutex<[ModelOption: URL?]>([:])
+        let originalModelDirectoryURL = downloadClient.modelDirectoryURL
+        let model = try withDependencies {
+            $0.downloadClient.modelDirectoryURL = { option in
+                cachedDirectory.withLock { cache in
+                    if let existing = cache[option] { return existing }
+                    let resolved = originalModelDirectoryURL(option)
+                    cache[option] = resolved
+                    return resolved
+                }
+            }
+        } operation: {
+            try defaultModel(requestedID: options.modelID)
+        }
         let sourceURL = try inputURL(for: options.input)
         let status = StatusLine()
         defer { status.clear() }
 
-        status.show("Preparing \(model.displayName)…")
-        try await transcriptionClient.prepareModelIfNeeded(model)
-        try Task.checkCancellation()
-
-        status.show("Reading \(sourceURL.lastPathComponent)…")
-        let audioURL = TemporaryFiles.makeURL(pathExtension: "wav")
-        do {
-            try await transcriptionClient.importAudio(sourceURL, audioURL)
-        } catch AudioImportError.unreadable {
-            throw CLIFailure("Cannot read '\(sourceURL.lastPathComponent)' as audio.")
+        try await withDependencies {
+            $0.downloadClient.modelDirectoryURL = { option in
+                cachedDirectory.withLock { cache in
+                    if let existing = cache[option] { return existing }
+                    let resolved = originalModelDirectoryURL(option)
+                    cache[option] = resolved
+                    return resolved
+                }
+            }
+        } operation: {
+            try await runTranscription(model: model, sourceURL: sourceURL, options: options, status: status, output: output)
         }
-        let duration = transcriptionClient.audioDurationSeconds(audioURL)
-        try Task.checkCancellation()
+    }
 
-        status.show("Transcribing \(formattedDuration(duration)) of audio with \(model.displayName)…")
-        let text = try await transcriptionClient.transcribe(audioURL, model)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+    private static func runTranscription(
+        model: ModelOption,
+        sourceURL: URL,
+        options: TranscribeOptions,
+        status: StatusLine,
+        output: Int32
+    ) async throws {
+        @Dependency(\.transcriptionClient) var transcriptionClient
+        let client = transcriptionClient
+
+        status.show("Preparing \(model.displayName)…")
+        async let prepareModel: Void = client.prepareModelIfNeeded(model)
+
+        let duration: Double
+        let text: String
+        let sourceDuration = client.audioDurationSeconds(sourceURL)
+
+        let isLongParakeet = (model == .parakeetTDT06BV3 || model == .parakeetTDTCTC110M)
+            && sourceDuration > 1_800
+        if model != .appleSpeech,
+           !isLongParakeet,
+           let decodeSamples = client.decodeAndPrepareSamples,
+           let transcribeSamples = client.transcribePreparedSamples
+        {
+            async let decodedSamples: [Float]? = {
+                do {
+                    return try await decodeSamples(sourceURL)
+                } catch AudioImportError.unreadable {
+                    throw CLIFailure("Cannot read '\(sourceURL.lastPathComponent)' as audio.")
+                }
+            }()
+            try await prepareModel
+            try Task.checkCancellation()
+            let samples = try await decodedSamples
+            duration = sourceDuration > 0 ? sourceDuration : client.audioDurationSeconds(sourceURL)
+            try Task.checkCancellation()
+            guard let samples else { throw CLIFailure("No speech detected.") }
+
+            status.show("Transcribing \(formattedDuration(duration)) of audio with \(model.displayName)…")
+            text = try await transcribeSamples(samples, model)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        } else {
+            let needsImport = sourceURL.pathExtension.lowercased() != "wav"
+                || !TranscriptionClient.isStandardPCMWAV(sourceURL)
+            let audioURL: URL
+            if needsImport {
+                let importedURL = TemporaryFiles.makeURL(pathExtension: "wav")
+                async let importTask: Void = {
+                    do {
+                        try await client.importAudio(sourceURL, importedURL)
+                    } catch AudioImportError.unreadable {
+                        throw CLIFailure("Cannot read '\(sourceURL.lastPathComponent)' as audio.")
+                    }
+                }()
+                try await prepareModel
+                try await importTask
+                audioURL = importedURL
+                duration = client.audioDurationSeconds(audioURL)
+            } else {
+                try await prepareModel
+                audioURL = sourceURL
+                duration = sourceDuration
+            }
+            try Task.checkCancellation()
+
+            status.show("Transcribing \(formattedDuration(duration)) of audio with \(model.displayName)…")
+            text = try await client.transcribe(audioURL, model)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        }
         try Task.checkCancellation()
         status.clear()
         guard !text.isEmpty else { throw CLIFailure("No speech detected.") }

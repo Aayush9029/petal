@@ -124,17 +124,20 @@ extension AppModel {
         let sessionID = session.id
         let started = now
         let model = session.model
-        await showProcessingStage(.transcribing)
         var ownedRecording: URL?
         defer {
             if let ownedRecording { try? FileManager.default.removeItem(at: ownedRecording) }
         }
         do {
-            let audioURL = try await audioClient.stopRecording()
+            let stopCapture = audioClient.stopRecording
+            async let capturedAudio = stopCapture()
+            await showProcessingStage(.transcribing)
+            let audioURL = try await capturedAudio
             ownedRecording = audioURL
             let readFocusedApp = systemContextClient.focusedApp
             async let focusedApp = readFocusedApp()
-            await playbackDuckingClient.stopDucking()
+            let stopDucking = playbackDuckingClient.stopDucking
+            async let duckingRestored: Void = stopDucking()
 
             let duration = transcriptionClient.audioDurationSeconds(audioURL)
             let mode = normalizedTranscriptionMode(transcriptionMode, model: model)
@@ -162,11 +165,13 @@ extension AppModel {
 
             if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 await noSpeechDetected()
+                await duckingRestored
                 if !(await saveHistory(history, mode: mode.rawValue, text: text, pasteResult: .skipped)) {
                     ownedRecording = nil
                 }
             } else {
-                await soundClient.play(.transcriptionCompleted)
+                let playSound = soundClient.play
+                async let completedSound: Void = playSound(.transcriptionCompleted)
                 lastTranscript = text
                 let result = await pasteClient.paste(text, restoreClipboardAfterPaste)
                 if sendsAfterPaste, result == .pasted {
@@ -174,6 +179,8 @@ extension AppModel {
                     try? await clock.sleep(for: .milliseconds(330))
                     await pasteClient.pressReturn()
                 }
+                await completedSound
+                await duckingRestored
                 logClient.debug("AppModel", "Transcription completed. characters=\(text.count), pasteResult=\(result.rawValue)")
                 ownedRecording = nil
                 // The encoder owns the capture file after the capsule closes.
@@ -227,7 +234,8 @@ extension AppModel {
         duration: TimeInterval,
         stream: Task<String, any Error>? = nil
     ) async throws -> String {
-        await soundClient.play(.transcriptionStarted)
+        let playSound = soundClient.play
+        async let startSound: Void = playSound(.transcriptionStarted)
         let speed = model == selectedModelOption ? estimatedTranscriptionRTF : defaultTranscriptionRTF(for: model)
         startTranscriptionProgressTracking(expectedDuration: duration > 0 ? max(2, duration / max(speed, 0.2)) : 5)
         defer { stopTranscriptionProgressTracking() }
@@ -236,6 +244,7 @@ extension AppModel {
             do {
                 let text = try await stream.value
                 stopTranscriptionProgressTracking()
+                await startSound
                 await floatingCapsuleClient.updateTranscriptionProgress(1)
                 return text
             } catch is CancellationError {
@@ -253,6 +262,7 @@ extension AppModel {
         if model == selectedModelOption, duration > 0, elapsed > 0 {
             estimatedTranscriptionRTF = 0.75 * estimatedTranscriptionRTF + 0.25 * duration / elapsed
         }
+        await startSound
         await floatingCapsuleClient.updateTranscriptionProgress(1)
         return text
     }
