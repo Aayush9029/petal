@@ -633,13 +633,13 @@ enum WhisperCoreMLWeightLoader {
 
         func fp16Array(at headerOffset: UInt64, shape: [Int]) throws -> MLXArray {
             let (dataOffset, byteSize) = try blobSlice(at: headerOffset)
-            let expectedBytes = shape.reduce(1, *) * MemoryLayout<Float16>.size
+            let expectedBytes = shape.reduce(1, *) * MemoryLayout<UInt16>.size
             guard byteSize == expectedBytes else {
                 throw LoaderError.invalidBlobHeader(headerOffset)
             }
             return data.withUnsafeBytes { raw in
                 let slice = UnsafeRawBufferPointer(start: raw.baseAddress!.advanced(by: dataOffset), count: byteSize)
-                return MLXArray(slice, shape, type: Float16.self)
+                return MLXArray(slice, shape, type: UInt16.self).view(dtype: .float16)
             }
         }
 

@@ -471,7 +471,7 @@ final class WhisperMLXEngine: @unchecked Sendable {
                 readyEncs.append(gpu)
             } else if let host = aneSnap[i] {
                 let arr = host.withUnsafeBytes { raw in
-                    MLXArray(raw, [1, 1280, Self.encoderFrames], type: Float16.self).transposed(0, 2, 1)
+                    MLXArray(raw, [1, 1280, Self.encoderFrames], type: UInt16.self).view(dtype: .float16).transposed(0, 2, 1)
                 }
                 readyIndices.append(i)
                 readyEncs.append(arr)
@@ -513,7 +513,7 @@ final class WhisperMLXEngine: @unchecked Sendable {
         for i in 0..<count where !readySet.contains(i) {
             if let host = aneResults[i] {
                 let arr = host.withUnsafeBytes { raw in
-                    MLXArray(raw, [1, 1280, Self.encoderFrames], type: Float16.self).transposed(0, 2, 1)
+                    MLXArray(raw, [1, 1280, Self.encoderFrames], type: UInt16.self).view(dtype: .float16).transposed(0, 2, 1)
                 }
                 tailIndices.append(i)
                 tailEncs.append(arr)
@@ -591,8 +591,8 @@ final class WhisperMLXEngine: @unchecked Sendable {
                 return MLXArray(
                     UnsafeRawBufferPointer(start: srcPtr, count: 1280 * Self.encoderFrames * 2),
                     [1, 1280, Self.encoderFrames],
-                    type: Float16.self
-                ).transposed(0, 2, 1)
+                    type: UInt16.self
+                ).view(dtype: .float16).transposed(0, 2, 1)
             }
             var host = [UInt16](repeating: 0, count: 1280 * Self.encoderFrames)
             host.withUnsafeMutableBufferPointer { dst in
@@ -602,7 +602,7 @@ final class WhisperMLXEngine: @unchecked Sendable {
                 }
             }
             return host.withUnsafeBytes { rawBuf in
-                MLXArray(rawBuf, [1, 1280, Self.encoderFrames], type: Float16.self).transposed(0, 2, 1)
+                MLXArray(rawBuf, [1, 1280, Self.encoderFrames], type: UInt16.self).view(dtype: .float16).transposed(0, 2, 1)
             }
         }
     }
