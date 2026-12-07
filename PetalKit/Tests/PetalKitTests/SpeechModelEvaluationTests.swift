@@ -9,6 +9,7 @@ import Testing
 import TranscriptionClient
 
 /// PETAL_ASR_EVAL_MODELS limits the evaluation to comma-separated model IDs.
+/// PETAL_ASR_EVAL_MANIFEST points to a JSON array of `{"set", "wav", "text"}` recordings to use instead of `say` clips.
 @Suite(.enabled(if: ProcessInfo.processInfo.environment["PETAL_TEST_ASR_EVAL"] == "1"), .serialized)
 struct SpeechModelEvaluationTests {
     struct Clip: Sendable {
@@ -44,24 +45,14 @@ struct SpeechModelEvaluationTests {
 
     @Test
     func evaluateSpeechModels() async throws {
-        let directory = FileManager.default.temporaryDirectory.appending(path: "petal-asr-eval")
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        var audio: [(clip: Clip, url: URL, duration: Double)] = []
-        for (index, clip) in Self.clips.enumerated() {
-            let url = directory.appending(path: "clip-\(index).wav")
-            if !FileManager.default.fileExists(atPath: url.path) {
-                try synthesize(clip, to: url)
-            }
-            let size = try FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int ?? 0
-            audio.append((clip, url, Double(max(size - 44, 0)) / 32_000))
-        }
+        let audio = try ProcessInfo.processInfo.environment["PETAL_ASR_EVAL_MANIFEST"].map(recordings) ?? synthesizedClips()
 
         let requested = ProcessInfo.processInfo.environment["PETAL_ASR_EVAL_MODELS"]?
             .split(separator: ",").map { String($0).trimmingCharacters(in: .whitespaces) }
         let models = ModelOption.allCases.filter { requested?.contains($0.rawValue) ?? true }
 
         try #require(!models.isEmpty, "No speech models matched the requested IDs.")
-        var report = ["model | en WER | worst voice | multilingual WER | RTFx | failures"]
+        var report = ["model | en WER | worst voice or set | multilingual WER | RTFx | failures"]
         for model in models {
             let result = try await withDependencies {
                 $0.logClient.debug = { _, _ in }
@@ -109,6 +100,37 @@ struct SpeechModelEvaluationTests {
         }
     }
 
+    private func synthesizedClips() throws -> [(clip: Clip, url: URL, duration: Double)] {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "petal-asr-eval")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        return try Self.clips.enumerated().map { index, clip in
+            let url = directory.appending(path: "clip-\(index).wav")
+            if !FileManager.default.fileExists(atPath: url.path) {
+                try synthesize(clip, to: url)
+            }
+            return (clip, url, try wavDuration(url))
+        }
+    }
+
+    private func recordings(manifest path: String) throws -> [(clip: Clip, url: URL, duration: Double)] {
+        struct Entry: Decodable {
+            let set: String
+            let wav: String
+            let text: String
+        }
+        let entries = try JSONDecoder().decode([Entry].self, from: Data(contentsOf: URL(fileURLWithPath: path)))
+        return try entries.map { entry in
+            let url = URL(fileURLWithPath: entry.wav)
+            return (Clip(voice: entry.set, language: "en", text: entry.text), url, try wavDuration(url))
+        }
+    }
+
+    /// Expects 16 kHz mono 16-bit PCM.
+    private func wavDuration(_ url: URL) throws -> Double {
+        let size = try FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int ?? 0
+        return Double(max(size - 44, 0)) / 32_000
+    }
+
     private func evaluate(_ model: ModelOption, audio: [(clip: Clip, url: URL, duration: Double)]) async throws -> String {
         let download = DownloadClient.liveValue
         if !download.isModelDownloaded(model) {
@@ -145,10 +167,13 @@ struct SpeechModelEvaluationTests {
                 print("ASR_EVAL_ML \(model.rawValue) [\(item.clip.language)] \(text)")
             }
             if errors > 2 {
-                print("ASR_EVAL_MISS \(model.rawValue) [\(item.clip.voice)] \(text)")
+                print("ASR_EVAL_MISS \(model.rawValue) [\(item.clip.voice) \(item.url.lastPathComponent)] \(text)")
             }
         }
         await transcription.unloadModel()
+        for (set, counts) in voiceErrors.sorted(by: { $0.key < $1.key }) {
+            print("ASR_EVAL_SET \(model.rawValue) [\(set)] \(percent(counts.0, counts.1))")
+        }
 
         #expect(englishErrors < englishWords, "English speech must score better than an empty transcript.")
         let worst = voiceErrors.max { Double($0.value.0) / Double($0.value.1) < Double($1.value.0) / Double($1.value.1) }

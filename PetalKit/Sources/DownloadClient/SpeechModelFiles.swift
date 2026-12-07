@@ -4,6 +4,7 @@ import Shared
 import VoxtralCore
 
 package enum SpeechModelFiles: Sendable {
+    case cohere(CohereModelArtifacts)
     case qwen(VoxtralModelInfo)
     case voxtral(VoxtralModelInfo)
     case unified(UnifiedModelArtifacts)
@@ -14,6 +15,7 @@ package enum SpeechModelFiles: Sendable {
         switch model {
         case .appleSpeech:
             return nil
+        case .cohereTranscribe: self = .cohere(.q8)
         case .qwen3ASR17B8bit: self = .qwen(VoxtralModelInfo(model))
         case .mini3b8bit: self = .voxtral(VoxtralModelInfo(model))
         case .parakeetUnified06B: self = .unified(.parakeet)
@@ -28,6 +30,7 @@ package enum SpeechModelFiles: Sendable {
 
     var directory: URL {
         switch self {
+        case let .cohere(artifacts): artifacts.directory
         case let .qwen(info), let .voxtral(info): ModelDownloader.localPath(for: info)
         case let .unified(artifacts): artifacts.directory
         case let .parakeet(version): AsrModels.defaultCacheDirectory(for: version)
@@ -50,6 +53,8 @@ package enum SpeechModelFiles: Sendable {
 
     func isComplete(at directory: URL) -> Bool {
         switch self {
+        case let .cohere(artifacts):
+            return artifacts.isDownloaded(at: directory)
         case .qwen:
             let hasTokenizer = ModelWeights.hasContents(directory.appending(path: "tokenizer.json"))
                 || ["vocab.json", "merges.txt"].allSatisfy { ModelWeights.hasContents(directory.appending(path: $0)) }
@@ -104,6 +109,10 @@ package enum SpeechModelFiles: Sendable {
         let subfolder: String?
         let filter: ((String) -> Bool)?
         switch self {
+        case let .cohere(artifacts):
+            progress(0, "Downloading Cohere Transcribe 2B model...")
+            subfolder = nil
+            filter = artifacts.includes
         case let .unified(artifacts):
             progress(0, "Downloading \(artifacts.displayName) model...")
             subfolder = artifacts.subfolder
@@ -142,8 +151,13 @@ package enum SpeechModelFiles: Sendable {
                 repoId: repoID, subfolder: subfolder, destination: directory, fileFilter: filter, progress: progress
             )
         }
-        if case let .unified(artifacts) = self {
+        switch self {
+        case let .cohere(artifacts):
             try artifacts.recordCompletedDownload(at: directory)
+        case let .unified(artifacts):
+            try artifacts.recordCompletedDownload(at: directory)
+        case .qwen, .voxtral, .parakeet, .whisperKit:
+            break
         }
         guard installedDirectory != nil else {
             throw DownloadClientFailure.failed("Downloaded model files were not detected in cache.")

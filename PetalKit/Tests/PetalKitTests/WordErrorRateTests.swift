@@ -9,3 +9,11 @@ func wordErrorRateNormalizesTimesPercentsAndCase() {
     #expect(WordErrorRate.errors(reference: "three thirty", hypothesis: "3.30").errors == 0)
     #expect(WordErrorRate.errors(reference: "a b c d", hypothesis: "a x c").errors == 2)
 }
+
+@Test
+func wordErrorRateNormalizesCallTranscripts() {
+    #expect(WordErrorRate.errors(reference: "we've seen it", hypothesis: "We’ve seen it.").errors == 0)
+    #expect(WordErrorRate.errors(reference: "about $1,200 million", hypothesis: "about one thousand two hundred million dollars").errors == 0)
+    #expect(WordErrorRate.errors(reference: "two point five million", hypothesis: "2.5 million").errors == 0)
+    #expect(WordErrorRate.errors(reference: "so uh we grew", hypothesis: "so we grew").errors == 0)
+}

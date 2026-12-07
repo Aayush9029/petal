@@ -31,7 +31,7 @@ struct RecordingPane: View {
 
                     SettingsControlRow(
                         title: "Spoken Language",
-                        description: "Qwen3 ASR and Whisper use this language. Other models detect it.",
+                        description: "Cohere Transcribe, Qwen3 ASR, and Whisper use this language. Other models detect it.",
                         symbol: "character.bubble",
                         tint: .blue
                     ) {

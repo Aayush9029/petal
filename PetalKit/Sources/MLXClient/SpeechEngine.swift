@@ -1,4 +1,5 @@
 import AVFoundation
+import CoreML
 import Dependencies
 import DownloadClient
 import FluidAudio
@@ -13,6 +14,7 @@ import WhisperKit
 
 actor SpeechEngine {
     private enum Backend {
+        case cohere(CoherePipeline, CoherePipeline.LoadedModels)
         case voxtral(VoxtralRealtimeModel)
         case qwen(Qwen3ASRModel)
         case unified(StreamingUnifiedAsrManager)
@@ -32,6 +34,19 @@ actor SpeechEngine {
         }
 
         switch files {
+        case let .cohere(artifacts):
+            let models = try await CoherePipeline.loadModels(
+                encoderDir: artifacts.encoderDirectory(in: directory),
+                decoderDir: artifacts.decoderDirectory(in: directory),
+                vocabDir: artifacts.vocabDirectory(in: directory),
+                decoderVariant: .v3,
+                // On the GPU the INT8 encoder expands to ~10 GB; an ANE decoder adds ~9 s to the first call.
+                encoderComputeUnits: .cpuAndNeuralEngine,
+                decoderComputeUnits: .all
+            )
+            let pipeline = CoherePipeline()
+            _ = try await pipeline.transcribe(audio: [Float](repeating: 0, count: speechSampleRate), models: models)
+            backend = .cohere(pipeline, models)
         case .qwen:
             let qwen = try await Qwen3ASRModel.fromModelDirectory(directory)
             _ = qwen.generate(audio: Self.warmupAudio)
@@ -84,8 +99,23 @@ actor SpeechEngine {
         return SpokenLanguage(rawValue: code)
     }
 
+    private var cohereLanguage: CohereAsrConfig.Language {
+        if let code = language?.code, let mapped = CohereAsrConfig.Language(rawValue: code) {
+            return mapped
+        }
+        return .english
+    }
+
     func transcribe(_ url: URL) async throws -> String {
         switch backend {
+        case let .cohere(pipeline, models):
+            let samples = try AudioConverter().resampleAudioFile(url)
+            let result = try await pipeline.transcribeLong(
+                audio: samples,
+                models: models,
+                language: cohereLanguage
+            )
+            return result.text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         case let .voxtral(model):
             let (_, audio) = try loadAudioArray(from: url, sampleRate: speechSampleRate)
             return model.generate(audio: audio).text.trimmingCharacters(in: .whitespacesAndNewlines)

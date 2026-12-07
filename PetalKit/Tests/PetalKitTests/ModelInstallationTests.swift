@@ -48,6 +48,39 @@ func partialWeightsAndMissingTokenizersDoNotMakeAnInstallationReady(model: Model
     #expect(!files.isComplete(at: directory))
 }
 
+@Test
+func cohereCoreMLInstallationRequiresReceiptAndAllCompiledArtifacts() throws {
+    let files = try #require(SpeechModelFiles(.cohereTranscribe))
+    let artifacts = CohereModelArtifacts.q8
+    let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+
+    func write(_ relativePath: String, _ contents: String = "{}") throws {
+        let url = directory.appending(path: relativePath)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(contents.utf8).write(to: url)
+    }
+
+    #expect(!files.isComplete(at: directory))
+    #expect(artifacts.includes("q8/cohere_encoder.mlmodelc/weights/weight.bin"))
+    #expect(artifacts.includes("q8/cohere_decoder_cache_external_v3.mlmodelc/weights/weight.bin"))
+    #expect(artifacts.includes("vocab.json"))
+    #expect(!artifacts.includes("q8/cohere_decoder_cache_external_v2.mlmodelc/weights/weight.bin"))
+    #expect(!artifacts.includes("q8/cohere_encoder.mlpackage/Data/com.apple.CoreML/weights/weight.bin"))
+
+    try write("q8/cohere_encoder.mlmodelc/weights/weight.bin", "enc")
+    try write("q8/cohere_decoder_cache_external_v3.mlmodelc/weights/weight.bin", "dec")
+    try write("vocab.json", #"{"0":"<unk>"}"#)
+    #expect(!files.isComplete(at: directory))
+
+    try artifacts.recordCompletedDownload(at: directory)
+    #expect(files.isComplete(at: directory))
+
+    try write("q8/cohere_encoder.mlmodelc/weights/weight.bin.aria2", "partial")
+    #expect(!files.isComplete(at: directory))
+}
+
 @Test @MainActor
 func speechAndCleanupTransfersFinishInOrder() async throws {
     let gate = AsyncGate()

@@ -32,6 +32,7 @@ LSREGISTER_BIN="/System/Library/Frameworks/CoreServices.framework/Frameworks/Lau
 
 MODELS=(
   "apple-speech"
+  "cohere-transcribe"
   "qwen3-asr-0.6b-4bit"
   "parakeet-tdt-0.6b-v3"
   "whisper-large-v3-turbo"
@@ -387,6 +388,9 @@ model_dir_found() {
 
   local pattern=""
   case "$model_id" in
+    cohere-transcribe)
+      pattern='cohere-transcribe-03-2026-coreml'
+      ;;
     qwen3-asr-0.6b-4bit)
       pattern='Qwen3-ASR-0.6B-4bit'
       ;;

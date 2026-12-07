@@ -11,6 +11,7 @@ Petal is a free, open-source macOS menu bar app for local-first dictation. The u
 | Phase gate (packages, app build, `aria2c` smoke test) | `./scripts/phase-gate.sh` |
 | Phase gate with the app E2E test | `PETAL_RUN_E2E=1 ./scripts/phase-gate.sh` |
 | End-to-end model matrix | `./scripts/ci/e2e-full-matrix.sh` |
+| CLI transcription and speed check of each downloaded model (Release build) | `./scripts/ci/cli-transcribe-matrix.sh [model-id ...]` |
 | Live cloud cleanup tests (costs money) | `PETAL_CLOUD_TESTS=1 swift test --package-path PetalKit --filter CloudCleanupIntegrationTests` |
 | Local signed release | `./scripts/release/create-release.sh` |
 
