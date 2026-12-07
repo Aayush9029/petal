@@ -129,13 +129,23 @@ public enum PetalCLI {
         try Task.checkCancellation()
 
         status.show("Reading \(sourceURL.lastPathComponent)…")
-        let audioURL = TemporaryFiles.makeURL(pathExtension: "wav")
-        do {
-            try await transcriptionClient.importAudio(sourceURL, audioURL)
-        } catch AudioImportError.unreadable {
-            throw CLIFailure("Cannot read '\(sourceURL.lastPathComponent)' as audio.")
+        let audioURL: URL
+        let duration: Double
+        if case .file = options.input, sourceURL.pathExtension.lowercased() == "wav",
+           case let directDuration = transcriptionClient.audioDurationSeconds(sourceURL),
+           directDuration > 0 {
+            audioURL = sourceURL
+            duration = directDuration
+        } else {
+            let imported = TemporaryFiles.makeURL(pathExtension: "wav")
+            do {
+                try await transcriptionClient.importAudio(sourceURL, imported)
+            } catch AudioImportError.unreadable {
+                throw CLIFailure("Cannot read '\(sourceURL.lastPathComponent)' as audio.")
+            }
+            audioURL = imported
+            duration = transcriptionClient.audioDurationSeconds(imported)
         }
-        let duration = transcriptionClient.audioDurationSeconds(audioURL)
         try Task.checkCancellation()
 
         status.show("Transcribing \(formattedDuration(duration)) of audio with \(model.displayName)…")
