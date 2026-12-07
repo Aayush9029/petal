@@ -94,7 +94,8 @@ public func loadWeights(modelPath: URL) throws -> [String: MLXArray] {
     
     // Python: weight_files = sorted([f for f in model_path.glob("*.safetensors") ...])
     let fileManager = FileManager.default
-    let files = try fileManager.contentsOfDirectory(at: modelPath, includingPropertiesForKeys: nil)
+    let names = try fileManager.contentsOfDirectory(atPath: modelPath.path)
+    let files = names.map { modelPath.appendingPathComponent($0) }
     
     let weightFiles = files
         .filter { url in
