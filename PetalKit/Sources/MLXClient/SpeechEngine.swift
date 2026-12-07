@@ -19,6 +19,7 @@ actor SpeechEngine {
         case qwen(Qwen3ASRModel)
         case unified(StreamingUnifiedAsrManager)
         case parakeet(AsrManager)
+        case whisperMLX(WhisperMLXEngine)
         case whisper(WhisperKit)
     }
 
@@ -66,7 +67,16 @@ actor SpeechEngine {
             try await manager.loadModels(models)
             backend = .parakeet(manager)
         case .whisperKit:
-            backend = .whisper(try await Self.loadWhisper(from: directory))
+            if let tokenizerDir = SpeechModelFiles.whisperTokenizerDirectory(in: directory) {
+                do {
+                    backend = .whisperMLX(try WhisperMLXEngine(modelDirectory: directory, tokenizerDirectory: tokenizerDir))
+                } catch {
+                    log.debug("MLXClient", "WhisperMLXEngine unavailable (\(error)), falling back to WhisperKit.")
+                    backend = .whisper(try await Self.loadWhisper(from: directory))
+                }
+            } else {
+                backend = .whisper(try await Self.loadWhisper(from: directory))
+            }
         }
         log.debug("MLXClient", "Prepared \(model.rawValue) in \(start.duration(to: .now)).")
     }
@@ -131,10 +141,18 @@ actor SpeechEngine {
             var state = try TdtDecoderState(decoderLayers: await manager.decoderLayerCount)
             let result = try await manager.transcribe(url, decoderState: &state)
             return result.text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        case let .whisperMLX(engine):
+            return try engine.transcribe(url: url, languageCode: language?.code)
         case let .whisper(whisper):
             // Without language detection WhisperKit prefills the English token and translates speech.
             let language = language
-            let options = DecodingOptions(language: language?.code, detectLanguage: language == nil)
+            let options = DecodingOptions(
+                language: language?.code,
+                temperatureFallbackCount: 2,
+                detectLanguage: language == nil,
+                firstTokenLogProbThreshold: nil,
+                chunkingStrategy: .vad
+            )
             nonisolated(unsafe) let instance = whisper
             let results = try await instance.transcribe(audioPath: url.path, decodeOptions: options)
             return results.map(\.text).joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
