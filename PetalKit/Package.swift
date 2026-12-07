@@ -85,7 +85,7 @@ let package = Package(
         .library(name: "PetalCLI", targets: ["PetalCLI"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/FluidInference/FluidAudio.git", exact: "0.18.4"),
+        .package(name: "FluidAudio", path: "../FluidAudio", traits: []),
         .package(name: "MLXVoxtralSwift", path: "../mlx-voxtral-swift"),
         .package(url: "https://github.com/pointfreeco/swift-dependencies", from: "1.17.2"),
         .package(url: "https://github.com/pointfreeco/swift-custom-dump", from: "1.7.3"),

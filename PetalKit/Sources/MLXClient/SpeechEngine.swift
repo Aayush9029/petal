@@ -46,7 +46,7 @@ actor SpeechEngine {
                 decoderComputeUnits: .all
             )
             let pipeline = CoherePipeline()
-            _ = try await pipeline.transcribe(audio: [Float](repeating: 0, count: speechSampleRate), models: models)
+            try await pipeline.prewarm(models: models)
             backend = .cohere(pipeline, models)
         case .qwen:
             let qwen = try FastQwen3ASREngine(modelDir: directory)
@@ -62,8 +62,13 @@ actor SpeechEngine {
             backend = .unified(manager)
         case let .parakeet(version):
             // FluidAudio's remote loader also fetches an optional CTC head.
-            let models = try AsrModels.loadLocal(from: directory, version: version)
-            let manager = AsrManager(config: .default)
+            let models = try await AsrModels.loadLocalAsync(
+                from: directory,
+                version: version
+            )
+            let manager = AsrManager(
+                config: ASRConfig(streamingThreshold: 9_600_000, seamGapRepair: false)
+            )
             try await manager.loadModels(models)
             backend = .parakeet(manager)
         case .whisperKit:
@@ -138,12 +143,14 @@ actor SpeechEngine {
             return try model.transcribe(url: url)
         case let .qwen(model):
             return try await model.transcribe(url: url, language: language?.name)
-        case .unified:
-            let reader = try AudioFileSampleReader(samples: AudioConverter().resampleAudioFile(url))
-            return try await transcribe(AudioSampleStream(unfolding: { await reader.next() }), onPartial: { _ in })
+        case let .unified(manager):
+            let samples = try AudioConverter().resampleAudioFile(url)
+            let text = try await manager.transcribeOffline(samples)
+            return text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         case let .parakeet(manager):
+            let samples = try AudioConverter().resampleAudioFile(url)
             var state = try TdtDecoderState(decoderLayers: await manager.decoderLayerCount)
-            let result = try await manager.transcribe(url, decoderState: &state)
+            let result = try await manager.transcribe(samples, decoderState: &state)
             return result.text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         case let .whisperMLX(engine):
             return try engine.transcribe(url: url, languageCode: language?.code)
