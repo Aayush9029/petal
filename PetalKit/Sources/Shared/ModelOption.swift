@@ -54,6 +54,7 @@ public struct ModelDescriptor: Sendable, Equatable {
 
 public enum ModelOption: String, CaseIterable, Identifiable, Sendable {
     case appleSpeech = "apple-speech"
+    case cohereTranscribe2Nano = "cohere-transcribe-2.0-nano"
     case cohereTranscribe = "cohere-transcribe"
     case qwen3ASR17B8bit = "qwen3-asr-1.7b-8bit"
     case orukFourier2B8bit = "oruk-fourier-2b-8bit"
@@ -64,16 +65,31 @@ public enum ModelOption: String, CaseIterable, Identifiable, Sendable {
     case whisperLargeV3Turbo = "whisper-large-v3-turbo"
     case mini3b8bit = "voxtral-realtime-4b-2602-4bit"
 
-    private static let downloadableOptions: [Self] = [
-        .cohereTranscribe, .parakeetTDTCTC110M, .qwen3ASR17B8bit, .orukFourier2B8bit, .parakeetUnified06B, .nemotronUnified06B,
-        .parakeetTDT06BV3, .whisperLargeV3Turbo, .mini3b8bit,
-    ]
+    private static var downloadableOptions: [Self] {
+        var options: [Self] = [
+            .cohereTranscribe, .parakeetTDTCTC110M, .qwen3ASR17B8bit, .orukFourier2B8bit, .parakeetUnified06B, .nemotronUnified06B,
+            .parakeetTDT06BV3, .whisperLargeV3Turbo, .mini3b8bit,
+        ]
+        if isCohereNanoMetalSupportedOnCurrentDevice {
+            options.insert(.cohereTranscribe2Nano, at: 0)
+        }
+        return options
+    }
 
     public static var allCases: [Self] {
         isAppleSpeechSupportedOnCurrentDevice ? [.appleSpeech] + downloadableOptions : downloadableOptions
     }
 
     public static let defaultOption: Self = .parakeetTDTCTC110M
+
+    public static var isCohereNanoMetalSupportedOnCurrentDevice: Bool {
+        #if arch(arm64)
+            if #available(macOS 26, *) {
+                return true
+            }
+        #endif
+        return false
+    }
 
     public static var isAppleSpeechSupportedOnCurrentDevice: Bool {
         #if canImport(Speech)
@@ -102,6 +118,20 @@ public enum ModelOption: String, CaseIterable, Identifiable, Sendable {
                 recommended: false,
                 speedScore: 5,
                 smartScore: 3
+            )
+        case .cohereTranscribe2Nano:
+            return ModelDescriptor(
+                id: rawValue,
+                repoID: "Aayush9029/cohere-transcribe-2.0-nano-metal",
+                name: "Cohere Transcribe 2.0 Nano",
+                summary: "Ultra-fast 14-language dictation with automatic language detection on hand-written Metal 4 kernels.",
+                size: "~845 MB",
+                quantization: "Metal 4",
+                parameters: "450M",
+                provider: .cohere,
+                recommended: true,
+                speedScore: 5,
+                smartScore: 5
             )
         case .cohereTranscribe:
             return ModelDescriptor(
@@ -269,7 +299,7 @@ public enum ModelOption: String, CaseIterable, Identifiable, Sendable {
     }
 
     public var supportsSpokenLanguageChoice: Bool {
-        self == .cohereTranscribe || self == .qwen3ASR17B8bit || self == .whisperLargeV3Turbo
+        self == .cohereTranscribe2Nano || self == .cohereTranscribe || self == .qwen3ASR17B8bit || self == .whisperLargeV3Turbo
     }
 
     public var supportsSmartTranscription: Bool {
@@ -286,7 +316,9 @@ public enum ModelOption: String, CaseIterable, Identifiable, Sendable {
             .lowercased()
 
         if let option = Self(rawValue: normalized) {
-            return option == .appleSpeech && !isAppleSpeechSupportedOnCurrentDevice ? .defaultOption : option
+            if option == .appleSpeech && !isAppleSpeechSupportedOnCurrentDevice { return .defaultOption }
+            if option == .cohereTranscribe2Nano && !isCohereNanoMetalSupportedOnCurrentDevice { return .cohereTranscribe }
+            return option
         }
         if let option = downloadableOptions.first(where: {
             $0 != .whisperLargeV3Turbo && $0.descriptor.repoID.lowercased() == normalized
@@ -297,6 +329,9 @@ public enum ModelOption: String, CaseIterable, Identifiable, Sendable {
         switch normalized {
         case "apple-speech-transcriber", "speechtranscriber":
             return isAppleSpeechSupportedOnCurrentDevice ? .appleSpeech : .defaultOption
+        case "cohere-transcribe-nano", "cohere-nano", "cohere-2.0-nano",
+             "coherelabs/cohere-transcribe-2.0-nano", "aayush9029/cohere-transcribe-2.0-nano-metal":
+            return isCohereNanoMetalSupportedOnCurrentDevice ? .cohereTranscribe2Nano : .cohereTranscribe
         case "cohere-transcribe-2b", "cohere-transcribe-03-2026", "cohere-transcribe-q8",
              "cohere-transcribe-coreml", "coherelabs/cohere-transcribe-03-2026":
             return .cohereTranscribe

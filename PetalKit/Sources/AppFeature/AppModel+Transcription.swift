@@ -401,6 +401,7 @@ extension AppModel {
 
     func defaultTranscriptionRTF(for model: ModelOption?) -> Double {
         switch model {
+        case .cohereTranscribe2Nano: 5.0
         case .cohereTranscribe: 2.0
         case .qwen3ASR17B8bit, .orukFourier2B8bit, .mini3b8bit: 1.5
         case .parakeetUnified06B, .nemotronUnified06B, .parakeetTDT06BV3: 2.0

@@ -388,6 +388,9 @@ model_dir_found() {
 
   local pattern=""
   case "$model_id" in
+    cohere-transcribe-2.0-nano)
+      pattern='cohere-transcribe-2.0-nano'
+      ;;
     cohere-transcribe)
       pattern='cohere-transcribe-03-2026-coreml'
       ;;

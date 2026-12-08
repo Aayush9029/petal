@@ -1,4 +1,5 @@
 import AVFoundation
+import CohereMetal
 import CoreML
 import Dependencies
 import DownloadClient
@@ -14,6 +15,7 @@ import WhisperKit
 
 actor SpeechEngine {
     private enum Backend {
+        case cohereNano(CohereMetal.Engine)
         case cohere(CoherePipeline, CoherePipeline.LoadedModels)
         case voxtral(FastVoxtralRealtimeEngine)
         case qwen(FastQwen3ASREngine)
@@ -37,6 +39,12 @@ actor SpeechEngine {
         }
 
         switch files {
+        case .cohereNano:
+            let metalDir = CohereNanoExporter.isCacheValid(at: directory)
+                ? directory
+                : try CohereNanoExporter.ensureExported(from: directory)
+            let engine = try CohereMetal.Engine(folder: metalDir)
+            backend = .cohereNano(engine)
         case let .cohere(artifacts):
             let models = try await CoherePipeline.loadModels(
                 encoderDir: artifacts.encoderDirectory(in: directory),
@@ -125,6 +133,10 @@ actor SpeechEngine {
         return SpokenLanguage(rawValue: code)
     }
 
+    private static let cohereNanoLanguages: Set<String> = [
+        "ar", "de", "el", "en", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt", "vi", "zh",
+    ]
+
     private var cohereLanguage: CohereAsrConfig.Language {
         if let code = language?.code, let mapped = CohereAsrConfig.Language(rawValue: code) {
             return mapped
@@ -134,6 +146,11 @@ actor SpeechEngine {
 
     func transcribe(_ url: URL) async throws -> String {
         switch backend {
+        case let .cohereNano(engine):
+            let samples = try AudioConverter().resampleAudioFile(url)
+            let langCode = language.flatMap { Self.cohereNanoLanguages.contains($0.code) ? $0.code : nil }
+            let (text, _) = try engine.transcribe(samples, mode: .verbatim, language: langCode)
+            return text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         case let .cohere(pipeline, models):
             let samples = try AudioConverter().resampleAudioFile(url)
             let result = try await pipeline.transcribeLong(

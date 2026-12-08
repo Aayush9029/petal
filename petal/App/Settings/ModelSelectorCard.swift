@@ -144,6 +144,7 @@ struct ModelSelectorCard: View {
     private var compactSummary: String {
         switch option {
         case .appleSpeech: "Built-in, private transcription."
+        case .cohereTranscribe2Nano: "Ultra-fast 14-language dictation on Metal 4."
         case .cohereTranscribe: "Top-ranked accuracy in 14 languages on ANE."
         case .qwen3ASR17B8bit: "Most accurate multilingual transcription."
         case .orukFourier2B8bit: "High-accuracy English (noncommercial, CC BY-NC 4.0)."

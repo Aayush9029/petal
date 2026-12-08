@@ -60,6 +60,20 @@ func whisperModelIDsMapToLargeV3Turbo() {
 }
 
 @Test
+func cohereNanoModelIDsAndMetadata() {
+    let expected: ModelOption = ModelOption.isCohereNanoMetalSupportedOnCurrentDevice
+        ? .cohereTranscribe2Nano
+        : .cohereTranscribe
+    #expect(ModelOption.from(modelID: "cohere-transcribe-2.0-nano") == expected)
+    #expect(ModelOption.from(modelID: "cohere-transcribe-nano") == expected)
+    #expect(ModelOption.from(modelID: "cohere-nano") == expected)
+    #expect(ModelOption.from(modelID: "CohereLabs/cohere-transcribe-2.0-nano") == expected)
+    #expect(ModelOption.cohereTranscribe2Nano.isRecommended)
+    #expect(ModelOption.cohereTranscribe2Nano.supportsSpokenLanguageChoice)
+    #expect(ModelOption.cohereTranscribe2Nano.provider == .cohere)
+}
+
+@Test
 func voxtralModelIDsMapToRealtimeOption() {
     #expect(ModelOption.from(modelID: "mlx-community/Voxtral-Mini-4B-Realtime-2602-4bit") == .mini3b8bit)
     #expect(ModelOption.from(modelID: "mini-3b") == .mini3b8bit)

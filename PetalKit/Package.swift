@@ -8,6 +8,7 @@ extension Target.Dependency {
     static let ui: Self = "UI"
     static let modelDownloadFeature: Self = "ModelDownloadFeature"
     static let mlxClient: Self = "MLXClient"
+    static let cohereMetal: Self = "CohereMetal"
     static let permissionsClient: Self = "PermissionsClient"
     static let downloadClient: Self = "DownloadClient"
     static let historyClient: Self = "HistoryClient"
@@ -66,6 +67,7 @@ let package = Package(
         .library(name: "KeyboardClient", targets: ["KeyboardClient"]),
         .library(name: "FloatingCapsuleClient", targets: ["FloatingCapsuleClient"]),
         .library(name: "MLXClient", targets: ["MLXClient"]),
+        .library(name: "CohereMetal", targets: ["CohereMetal"]),
         .library(name: "TranscriptionClient", targets: ["TranscriptionClient"]),
         .library(name: "DownloadClient", targets: ["DownloadClient"]),
         .library(name: "HistoryClient", targets: ["HistoryClient"]),
@@ -217,11 +219,18 @@ let package = Package(
             ]
         ),
         .target(
+            name: "CohereMetal",
+            exclude: ["LICENSE"],
+            resources: [.copy("Resources/Kernels.metal")],
+            swiftSettings: [.swiftLanguageMode(.v5)]
+        ),
+        .target(
             name: "MLXClient",
             dependencies: [
                 .shared,
                 .logClient,
                 .downloadClient,
+                .cohereMetal,
                 .mlx,
                 .mlxNN,
                 .mlxFFT,
@@ -360,6 +369,7 @@ let package = Package(
                 "KeyboardClient",
                 "FloatingCapsuleClient",
                 "MLXClient",
+                "CohereMetal",
                 "TranscriptionClient",
                 "LocalCleanupClient",
                 "KeychainClient",

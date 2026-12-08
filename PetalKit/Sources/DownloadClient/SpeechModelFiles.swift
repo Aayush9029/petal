@@ -4,6 +4,7 @@ import Shared
 import VoxtralCore
 
 package enum SpeechModelFiles: Sendable {
+    case cohereNano(VoxtralModelInfo)
     case cohere(CohereModelArtifacts)
     case qwen(VoxtralModelInfo, revision: String = "main", subfolder: String? = nil)
     case voxtral(VoxtralModelInfo)
@@ -15,6 +16,7 @@ package enum SpeechModelFiles: Sendable {
         switch model {
         case .appleSpeech:
             return nil
+        case .cohereTranscribe2Nano: self = .cohereNano(VoxtralModelInfo(model))
         case .cohereTranscribe: self = .cohere(.q8)
         case .qwen3ASR17B8bit: self = .qwen(VoxtralModelInfo(model))
         case .orukFourier2B8bit:
@@ -32,6 +34,7 @@ package enum SpeechModelFiles: Sendable {
 
     var directory: URL {
         switch self {
+        case let .cohereNano(info): ModelDownloader.localPath(for: info)
         case let .cohere(artifacts): artifacts.directory
         case let .qwen(info, _, _), let .voxtral(info): ModelDownloader.localPath(for: info)
         case let .unified(artifacts): artifacts.directory
@@ -54,8 +57,18 @@ package enum SpeechModelFiles: Sendable {
         return isComplete(at: directory) ? directory : nil
     }
 
+    private static let cohereNanoRequiredFiles: Set<String> = [
+        "index.json",
+        "vocab.json",
+        "weights.bin",
+    ]
+
     func isComplete(at directory: URL) -> Bool {
         switch self {
+        case .cohereNano:
+            return Self.cohereNanoRequiredFiles.allSatisfy {
+                ModelWeights.hasContents(directory.appending(path: $0))
+            } && !ModelWeights.hasIncompleteTransfer(at: directory)
         case let .cohere(artifacts):
             return artifacts.isDownloaded(at: directory)
         case .qwen:
@@ -114,6 +127,10 @@ package enum SpeechModelFiles: Sendable {
         let subfolder: String?
         let filter: ((String) -> Bool)?
         switch self {
+        case .cohereNano:
+            progress(0, "Downloading Cohere Transcribe 2.0 Nano model...")
+            subfolder = nil
+            filter = { Self.cohereNanoRequiredFiles.contains($0) }
         case let .cohere(artifacts):
             progress(0, "Downloading Cohere Transcribe 2B model...")
             subfolder = nil
@@ -165,7 +182,7 @@ package enum SpeechModelFiles: Sendable {
             try artifacts.recordCompletedDownload(at: directory)
         case let .unified(artifacts):
             try artifacts.recordCompletedDownload(at: directory)
-        case .qwen, .voxtral, .parakeet, .whisperKit:
+        case .cohereNano, .qwen, .voxtral, .parakeet, .whisperKit:
             break
         }
         guard installedDirectory != nil else {

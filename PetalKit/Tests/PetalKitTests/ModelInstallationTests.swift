@@ -81,6 +81,27 @@ func cohereCoreMLInstallationRequiresReceiptAndAllCompiledArtifacts() throws {
     #expect(!files.isComplete(at: directory))
 }
 
+@Test
+func cohereNanoInstallationRequiresPreExportedMetalFilesAndNoAria2Sidecars() throws {
+    let files = try #require(SpeechModelFiles(.cohereTranscribe2Nano))
+    let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+
+    func write(_ name: String, _ contents: String = "{}") throws {
+        try Data(contents.utf8).write(to: directory.appending(path: name))
+    }
+
+    #expect(!files.isComplete(at: directory))
+    try write("index.json")
+    try write("vocab.json")
+    #expect(!files.isComplete(at: directory))
+    try write("weights.bin", "weights")
+    #expect(files.isComplete(at: directory))
+    try write("weights.bin.aria2", "partial")
+    #expect(!files.isComplete(at: directory))
+}
+
 @Test @MainActor
 func speechAndCleanupTransfersFinishInOrder() async throws {
     let gate = AsyncGate()
