@@ -24,12 +24,14 @@ actor SpeechEngine {
     }
 
     private let backend: Backend
+    private let supportsSpokenLanguageChoice: Bool
     private var isStreaming = false
 
     init(model: ModelOption) async throws {
         @Dependency(\.downloadClient) var downloads
         @Dependency(\.logClient) var log
         let start = ContinuousClock.now
+        supportsSpokenLanguageChoice = model.supportsSpokenLanguageChoice
         guard let files = SpeechModelFiles(model), let directory = downloads.modelDirectoryURL(model) else {
             throw EngineError.unavailable(model)
         }
@@ -118,6 +120,7 @@ actor SpeechEngine {
     }
 
     private var language: SpokenLanguage? {
+        guard supportsSpokenLanguageChoice else { return nil }
         @SharedReader(.spokenLanguageCode) var code
         return SpokenLanguage(rawValue: code)
     }
@@ -142,7 +145,8 @@ actor SpeechEngine {
         case let .voxtral(model):
             return try model.transcribe(url: url)
         case let .qwen(model):
-            return try await model.transcribe(url: url, language: language?.name)
+            // Fourier is English-only, so pin it instead of auto-detecting.
+            return try await model.transcribe(url: url, language: supportsSpokenLanguageChoice ? language?.name : "English")
         case let .unified(manager):
             let samples = try AudioConverter().resampleAudioFile(url)
             let text = try await manager.transcribeOffline(samples)

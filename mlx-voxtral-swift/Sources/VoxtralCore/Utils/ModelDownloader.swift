@@ -531,10 +531,11 @@ public class ModelDownloader {
         activeGIDs = []
     }
 
-    private static func fetchModelFiles(repoId: String, subfolder: String? = nil) async throws -> [HuggingFaceTreeItem] {
-        var urlString = "https://huggingface.co/api/models/\(repoId)/tree/main"
-        if let subfolder {
-            urlString += "/\(subfolder)"
+    private static func fetchModelFiles(repoId: String, revision: String = "main", subfolder: String? = nil) async throws -> [HuggingFaceTreeItem] {
+        let encodedRevision = encodePathForURL(revision)
+        var urlString = "https://huggingface.co/api/models/\(repoId)/tree/\(encodedRevision)"
+        if let trimmed = subfolder?.trimmingCharacters(in: CharacterSet(charactersIn: "/")), !trimmed.isEmpty {
+            urlString += "/\(encodePathForURL(trimmed))"
         }
         urlString += "?recursive=1"
 
@@ -624,12 +625,14 @@ public class ModelDownloader {
     ///
     /// - Parameters:
     ///   - repoId: HuggingFace repository (e.g. "argmaxinc/whisperkit-coreml").
+    ///   - revision: Optional Git revision (branch, tag, or commit SHA). Defaults to "main".
     ///   - subfolder: Optional path inside the repo to scope the download (e.g. "f32").
     ///   - destination: Local directory to save files into.
     ///   - fileFilter: Predicate applied to each *local* relative path. `nil` accepts all files.
     ///   - progress: Callback receiving (fraction, status string) updates.
     public static func downloadFromHuggingFace(
         repoId: String,
+        revision: String = "main",
         subfolder: String?,
         destination: URL,
         fileFilter: ((String) -> Bool)?,
@@ -641,12 +644,17 @@ public class ModelDownloader {
 
         try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
 
-        let files = try await fetchModelFiles(repoId: repoId, subfolder: subfolder)
-        let prefix = subfolder.map { $0 + "/" } ?? ""
+        let normalizedSubfolder = subfolder?.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let effectiveSubfolder = (normalizedSubfolder?.isEmpty == false) ? normalizedSubfolder : nil
+        let files = try await fetchModelFiles(repoId: repoId, revision: revision, subfolder: effectiveSubfolder)
+        let prefix = effectiveSubfolder.map { $0 + "/" } ?? ""
+        let localRelativePath: (String) -> String = { path in
+            (!prefix.isEmpty && path.hasPrefix(prefix)) ? String(path.dropFirst(prefix.count)) : path
+        }
 
         let filteredFiles = files.filter { item in
             guard item.type == "file" else { return false }
-            let localPath = prefix.isEmpty ? item.path : String(item.path.dropFirst(prefix.count))
+            let localPath = localRelativePath(item.path)
             if let fileFilter {
                 return fileFilter(localPath)
             }
@@ -659,7 +667,7 @@ public class ModelDownloader {
 
         // Create subdirectories for nested files (e.g. .mlmodelc bundles)
         for file in filteredFiles {
-            let localPath = prefix.isEmpty ? file.path : String(file.path.dropFirst(prefix.count))
+            let localPath = localRelativePath(file.path)
             let parent = destination.appendingPathComponent((localPath as NSString).deletingLastPathComponent)
             if parent.path != destination.path {
                 try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
@@ -719,11 +727,12 @@ public class ModelDownloader {
         }
 
         // Submit each file as a download via RPC
+        let encodedRevision = encodePathForURL(revision)
         var gids: [String] = []
         for file in filteredFiles {
             let encodedPath = encodePathForURL(file.path)
-            let url = "https://huggingface.co/\(repoId)/resolve/main/\(encodedPath)?download=true"
-            let localPath = prefix.isEmpty ? file.path : String(file.path.dropFirst(prefix.count))
+            let url = "https://huggingface.co/\(repoId)/resolve/\(encodedRevision)/\(encodedPath)?download=true"
+            let localPath = localRelativePath(file.path)
             let gid = try await client.addUri([url], options: [
                 "out": localPath
             ])

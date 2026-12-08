@@ -5,7 +5,7 @@ import VoxtralCore
 
 package enum SpeechModelFiles: Sendable {
     case cohere(CohereModelArtifacts)
-    case qwen(VoxtralModelInfo)
+    case qwen(VoxtralModelInfo, revision: String = "main", subfolder: String? = nil)
     case voxtral(VoxtralModelInfo)
     case unified(UnifiedModelArtifacts)
     case parakeet(AsrModelVersion)
@@ -17,6 +17,8 @@ package enum SpeechModelFiles: Sendable {
             return nil
         case .cohereTranscribe: self = .cohere(.q8)
         case .qwen3ASR17B8bit: self = .qwen(VoxtralModelInfo(model))
+        case .orukFourier2B8bit:
+            self = .qwen(VoxtralModelInfo(model), revision: "1c5ad7635cbdc698778eab92ae7a202c60329097", subfolder: "mlx/8bit")
         case .mini3b8bit: self = .voxtral(VoxtralModelInfo(model))
         case .parakeetUnified06B: self = .unified(.parakeet)
         case .nemotronUnified06B: self = .unified(.nemotron)
@@ -31,7 +33,7 @@ package enum SpeechModelFiles: Sendable {
     var directory: URL {
         switch self {
         case let .cohere(artifacts): artifacts.directory
-        case let .qwen(info), let .voxtral(info): ModelDownloader.localPath(for: info)
+        case let .qwen(info, _, _), let .voxtral(info): ModelDownloader.localPath(for: info)
         case let .unified(artifacts): artifacts.directory
         case let .parakeet(version): AsrModels.defaultCacheDirectory(for: version)
         case .whisperKit:
@@ -43,7 +45,8 @@ package enum SpeechModelFiles: Sendable {
 
     var installedDirectory: URL? {
         switch self {
-        case let .qwen(info), let .voxtral(info):
+        // A subfolder export must not match the repository's root checkpoint in the Hub cache.
+        case let .qwen(info, _, nil), let .voxtral(info):
             if let cached = ModelDownloader.findModelPath(for: info), isComplete(at: cached) { return cached }
         default:
             break
@@ -56,8 +59,9 @@ package enum SpeechModelFiles: Sendable {
         case let .cohere(artifacts):
             return artifacts.isDownloaded(at: directory)
         case .qwen:
-            let hasTokenizer = ModelWeights.hasContents(directory.appending(path: "tokenizer.json"))
-                || ["vocab.json", "merges.txt"].allSatisfy { ModelWeights.hasContents(directory.appending(path: $0)) }
+            let hasTokenizer = ModelWeights.hasContents(directory.appending(path: "vocab.json"))
+                && (ModelWeights.hasContents(directory.appending(path: "tokenizer.json"))
+                    || ModelWeights.hasContents(directory.appending(path: "merges.txt")))
             return hasTokenizer && ModelWeights.hasContents(directory.appending(path: "tokenizer_config.json"))
                 && ModelWeights.areComplete(at: directory)
         case .voxtral:
@@ -106,6 +110,7 @@ package enum SpeechModelFiles: Sendable {
             return
         }
 
+        var revision = "main"
         let subfolder: String?
         let filter: ((String) -> Bool)?
         switch self {
@@ -128,7 +133,11 @@ package enum SpeechModelFiles: Sendable {
             progress(0, "Downloading WhisperKit model...")
             subfolder = Self.whisperVariant
             filter = nil
-        case .qwen, .voxtral:
+        case let .qwen(_, rev, folder):
+            revision = rev
+            subfolder = folder
+            filter = { ["json", "safetensors", "txt"].contains(($0 as NSString).pathExtension) }
+        case .voxtral:
             subfolder = nil
             filter = { ["json", "safetensors", "txt"].contains(($0 as NSString).pathExtension) }
         }
@@ -148,7 +157,7 @@ package enum SpeechModelFiles: Sendable {
             }
         } else {
             try await ModelDownloader.downloadFromHuggingFace(
-                repoId: repoID, subfolder: subfolder, destination: directory, fileFilter: filter, progress: progress
+                repoId: repoID, revision: revision, subfolder: subfolder, destination: directory, fileFilter: filter, progress: progress
             )
         }
         switch self {
