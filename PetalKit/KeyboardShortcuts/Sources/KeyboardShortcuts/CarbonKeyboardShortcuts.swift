@@ -9,6 +9,7 @@ enum CarbonKeyboardShortcuts {
 	private final class HotKey {
 		let shortcut: KeyboardShortcuts.Shortcut
 		let carbonHotKeyId: Int
+		let isRemovedWithShortcut: Bool
 		var carbonHotKey: EventHotKeyRef?
 		let onKeyDown: (KeyboardShortcuts.Shortcut) -> Void
 		let onKeyUp: (KeyboardShortcuts.Shortcut) -> Void
@@ -16,12 +17,14 @@ enum CarbonKeyboardShortcuts {
 		init(
 			shortcut: KeyboardShortcuts.Shortcut,
 			carbonHotKeyID: Int,
+			isRemovedWithShortcut: Bool,
 			carbonHotKey: EventHotKeyRef,
 			onKeyDown: @escaping (KeyboardShortcuts.Shortcut) -> Void,
 			onKeyUp: @escaping (KeyboardShortcuts.Shortcut) -> Void
 		) {
 			self.shortcut = shortcut
 			self.carbonHotKeyId = carbonHotKeyID
+			self.isRemovedWithShortcut = isRemovedWithShortcut
 			self.carbonHotKey = carbonHotKey
 			self.onKeyDown = onKeyDown
 			self.onKeyUp = onKeyUp
@@ -126,11 +129,13 @@ enum CarbonKeyboardShortcuts {
 		}
 	}
 
+	@discardableResult
 	static func register(
 		_ shortcut: KeyboardShortcuts.Shortcut,
+		isRemovedWithShortcut: Bool = true,
 		onKeyDown: @escaping (KeyboardShortcuts.Shortcut) -> Void,
 		onKeyUp: @escaping (KeyboardShortcuts.Shortcut) -> Void
-	) {
+	) -> Int? {
 		hotKeyId += 1
 
 		var eventHotKey: EventHotKeyRef?
@@ -147,18 +152,21 @@ enum CarbonKeyboardShortcuts {
 			registerError == noErr,
 			let carbonHotKey = eventHotKey
 		else {
-			return
+			return nil
 		}
 
 		hotKeys[hotKeyId] = HotKey(
 			shortcut: shortcut,
 			carbonHotKeyID: hotKeyId,
+			isRemovedWithShortcut: isRemovedWithShortcut,
 			carbonHotKey: carbonHotKey,
 			onKeyDown: onKeyDown,
 			onKeyUp: onKeyUp
 		)
 
 		setUpEventHandlerIfNeeded()
+
+		return hotKeyId
 	}
 
 	private static func softRegisterAll() {
@@ -195,9 +203,21 @@ enum CarbonKeyboardShortcuts {
 	}
 
 	static func unregister(_ shortcut: KeyboardShortcuts.Shortcut) {
-		for hotKey in hotKeys.values where hotKey.shortcut == shortcut {
+		for hotKey in hotKeys.values where hotKey.shortcut == shortcut && hotKey.isRemovedWithShortcut {
 			unregisterHotKey(hotKey)
 		}
+	}
+
+	static func unregister(id: Int) {
+		guard let hotKey = hotKeys[id] else {
+			return
+		}
+
+		unregisterHotKey(hotKey)
+	}
+
+	static func isRegistered(id: Int) -> Bool {
+		hotKeys[id] != nil
 	}
 
 	private static func softUnregisterAll() {

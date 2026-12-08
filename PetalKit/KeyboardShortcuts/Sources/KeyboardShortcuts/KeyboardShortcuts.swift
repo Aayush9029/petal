@@ -89,6 +89,54 @@ public enum KeyboardShortcuts {
 		registeredShortcuts.insert(shortcut)
 	}
 
+	public struct HotKeyRegistration {
+		let id: Int
+
+		/**
+		`false` after ``unregister()``, or if the system dropped the hot key.
+		*/
+		public var isRegistered: Bool {
+			CarbonKeyboardShortcuts.isRegistered(id: id)
+		}
+
+		public func unregister() {
+			CarbonKeyboardShortcuts.unregister(id: id)
+		}
+	}
+
+	/**
+	Register a hot key that has no `Name` and no stored value.
+
+	It stays registered until you call `unregister()` on the returned value, even when a named shortcut with the same keys is changed or removed.
+
+	While a recorder is active, `onKeyDown` is not called. `onKeyUp` is always called, so a press that began before the recorder opened still ends.
+
+	- Returns: `nil` if the system refuses the hot key.
+	*/
+	public static func registerHotKey(
+		_ shortcut: Shortcut,
+		onKeyDown: @escaping () -> Void,
+		onKeyUp: @escaping () -> Void
+	) -> HotKeyRegistration? {
+		initialize()
+
+		return CarbonKeyboardShortcuts.register(
+			shortcut,
+			isRemovedWithShortcut: false,
+			onKeyDown: { _ in
+				guard !isPaused else {
+					return
+				}
+
+				onKeyDown()
+			},
+			onKeyUp: { _ in
+				onKeyUp()
+			}
+		)
+		.map(HotKeyRegistration.init)
+	}
+
 	/**
 	Register the shortcut for the given name if it has a shortcut.
 	*/
