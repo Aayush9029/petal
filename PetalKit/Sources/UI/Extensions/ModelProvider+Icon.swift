@@ -6,6 +6,7 @@ public extension ModelProvider {
     var icon: Image {
         switch self {
         case .appleSpeech: .swiftLogo
+        case .cohere: .cohere
         case .mlxAudio: .qwen
         case .nvidia: .nvidia
         case .whisperKit: .openai

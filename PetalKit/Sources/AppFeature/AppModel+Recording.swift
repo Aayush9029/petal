@@ -139,6 +139,7 @@ extension AppModel {
             guard !Task.isCancelled else { return }
             let session = RecordingSession(id: uuid(), model: model)
             recordingSession = session
+            await startPlaybackDuckingIfNeeded()
             if trigger == .deepLink {
                 try await startCaptureWithTimeout(session)
                 menuTransientMessage = nil
@@ -147,7 +148,6 @@ extension AppModel {
             }
             sessionState = .recording
             prepareCleanupModelIfNeeded()
-            await startPlaybackDuckingIfNeeded()
             let message = trigger == .deepLink ? "Recording started from deep link" : "Recording started"
             logClient.debug("AppModel", message)
             Task { await soundClient.play(.recordingStarted) }
@@ -164,6 +164,7 @@ extension AppModel {
             }
             await audioClient.cancelRecording()
             await cancelStreamingTranscription()
+            await playbackDuckingClient.stopDucking()
             if case .error = sessionState { await hideCapsuleAfterDelay() }
         }
     }

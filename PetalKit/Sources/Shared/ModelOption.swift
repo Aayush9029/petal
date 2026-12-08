@@ -6,6 +6,7 @@ import Foundation
 public enum ModelProvider: String, Sendable, Equatable {
     case voxtralCore = "Voxtral Core"
     case appleSpeech = "Apple Speech"
+    case cohere = "Cohere"
     case nvidia = "NVIDIA"
     case whisperKit = "WhisperKit"
     case mlxAudio = "MLX Audio"
@@ -53,6 +54,7 @@ public struct ModelDescriptor: Sendable, Equatable {
 
 public enum ModelOption: String, CaseIterable, Identifiable, Sendable {
     case appleSpeech = "apple-speech"
+    case cohereTranscribe = "cohere-transcribe"
     case qwen3ASR17B8bit = "qwen3-asr-1.7b-8bit"
     case orukFourier2B8bit = "oruk-fourier-2b-8bit"
     case parakeetUnified06B = "parakeet-unified-en-0.6b"
@@ -63,7 +65,7 @@ public enum ModelOption: String, CaseIterable, Identifiable, Sendable {
     case mini3b8bit = "voxtral-realtime-4b-2602-4bit"
 
     private static let downloadableOptions: [Self] = [
-        .parakeetTDTCTC110M, .qwen3ASR17B8bit, .orukFourier2B8bit, .parakeetUnified06B, .nemotronUnified06B,
+        .cohereTranscribe, .parakeetTDTCTC110M, .qwen3ASR17B8bit, .orukFourier2B8bit, .parakeetUnified06B, .nemotronUnified06B,
         .parakeetTDT06BV3, .whisperLargeV3Turbo, .mini3b8bit,
     ]
 
@@ -101,6 +103,20 @@ public enum ModelOption: String, CaseIterable, Identifiable, Sendable {
                 speedScore: 5,
                 smartScore: 3
             )
+        case .cohereTranscribe:
+            return ModelDescriptor(
+                id: rawValue,
+                repoID: "FluidInference/cohere-transcribe-03-2026-coreml",
+                name: "Cohere Transcribe 2B",
+                summary: "High-accuracy multilingual dictation in 14 languages, running on Apple's Neural Engine.",
+                size: "~2.2 GB",
+                quantization: "INT8 CoreML",
+                parameters: "2B",
+                provider: .cohere,
+                recommended: true,
+                speedScore: 4,
+                smartScore: 5
+            )
         case .qwen3ASR17B8bit:
             return ModelDescriptor(
                 id: rawValue,
@@ -120,7 +136,7 @@ public enum ModelOption: String, CaseIterable, Identifiable, Sendable {
                 id: rawValue,
                 repoID: "oruk/oruk-fourier-2b",
                 name: "Oruk Fourier 2B",
-                summary: "High-accuracy English speech recognition on Apple Silicon (noncommercial, CC BY-NC 4.0).",
+                summary: "High-accuracy English speech recognition (noncommercial, CC BY-NC 4.0).",
                 size: "~2.5 GB",
                 quantization: "8-bit MLX",
                 parameters: "2B",
@@ -253,7 +269,7 @@ public enum ModelOption: String, CaseIterable, Identifiable, Sendable {
     }
 
     public var supportsSpokenLanguageChoice: Bool {
-        self == .qwen3ASR17B8bit || self == .whisperLargeV3Turbo
+        self == .cohereTranscribe || self == .qwen3ASR17B8bit || self == .whisperLargeV3Turbo
     }
 
     public var supportsSmartTranscription: Bool {
@@ -281,6 +297,9 @@ public enum ModelOption: String, CaseIterable, Identifiable, Sendable {
         switch normalized {
         case "apple-speech-transcriber", "speechtranscriber":
             return isAppleSpeechSupportedOnCurrentDevice ? .appleSpeech : .defaultOption
+        case "cohere-transcribe-2b", "cohere-transcribe-03-2026", "cohere-transcribe-q8",
+             "cohere-transcribe-coreml", "coherelabs/cohere-transcribe-03-2026":
+            return .cohereTranscribe
         case "qwen3-asr-1.7b", "qwen3-asr-0.6b-4bit", "qwen3-asr-0.6b",
              "mlx-community/qwen3-asr-0.6b-4bit", "fluidinference/qwen3-asr-0.6b-coreml/f32",
              "fluidinference/qwen3-asr-0.6b-coreml/int8":

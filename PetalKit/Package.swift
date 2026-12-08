@@ -41,6 +41,8 @@ extension Target.Dependency {
     static let mlxAudioSTT: Self = .product(name: "MLXAudioSTT", package: "mlx-audio-swift")
     static let whisperKit: Self = .product(name: "WhisperKit", package: "argmax-oss-swift")
     static let mlx: Self = .product(name: "MLX", package: "mlx-swift")
+    static let mlxNN: Self = .product(name: "MLXNN", package: "mlx-swift")
+    static let mlxFFT: Self = .product(name: "MLXFFT", package: "mlx-swift")
     static let mlxLLM: Self = .product(name: "MLXLLM", package: "mlx-swift-lm")
     static let mlxLMCommon: Self = .product(name: "MLXLMCommon", package: "mlx-swift-lm")
     static let tokenizers: Self = .product(name: "Tokenizers", package: "swift-transformers")
@@ -83,7 +85,7 @@ let package = Package(
         .library(name: "PetalCLI", targets: ["PetalCLI"]),
     ],
     dependencies: [
-        .package(url: "https://github.com/FluidInference/FluidAudio.git", exact: "0.18.4"),
+        .package(name: "FluidAudio", path: "../FluidAudio", traits: []),
         .package(name: "MLXVoxtralSwift", path: "../mlx-voxtral-swift"),
         .package(url: "https://github.com/pointfreeco/swift-dependencies", from: "1.17.2"),
         .package(url: "https://github.com/pointfreeco/swift-custom-dump", from: "1.7.3"),
@@ -221,6 +223,9 @@ let package = Package(
                 .logClient,
                 .downloadClient,
                 .mlx,
+                .mlxNN,
+                .mlxFFT,
+                .tokenizers,
                 .mlxAudioCore,
                 .mlxAudioSTT,
                 .fluidAudio,

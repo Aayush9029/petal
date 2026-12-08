@@ -10,7 +10,12 @@ struct RecordingPane: View {
     var body: some View {
         SettingsPaneLayout {
             SettingsPanel {
-                SettingsControlRow(title: "Microphone", symbol: "mic", tint: .pink) {
+                SettingsControlRow(
+                    title: "Microphone",
+                    description: "Default avoids Bluetooth mics when a wired or built-in mic is available.",
+                    symbol: "mic",
+                    tint: .pink
+                ) {
                     SettingsMenuPicker(
                         values: viewModel.audioInputDevices,
                         selection: viewModel.selectedAudioInput,
@@ -26,7 +31,7 @@ struct RecordingPane: View {
 
                     SettingsControlRow(
                         title: "Spoken Language",
-                        description: "Qwen3 ASR and Whisper use this language. Other models detect it.",
+                        description: "Cohere Transcribe, Qwen3 ASR, and Whisper use this language. Other models detect it.",
                         symbol: "character.bubble",
                         tint: .blue
                     ) {

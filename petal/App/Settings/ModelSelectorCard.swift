@@ -2,6 +2,7 @@ import AppFeature
 import Assets
 import Shared
 import SwiftUI
+import UI
 
 struct ModelSelectorCard: View {
     let option: ModelOption
@@ -143,6 +144,7 @@ struct ModelSelectorCard: View {
     private var compactSummary: String {
         switch option {
         case .appleSpeech: "Built-in, private transcription."
+        case .cohereTranscribe: "Top-ranked accuracy in 14 languages on ANE."
         case .qwen3ASR17B8bit: "Most accurate multilingual transcription."
         case .orukFourier2B8bit: "High-accuracy English (noncommercial, CC BY-NC 4.0)."
         case .parakeetUnified06B: "Live English transcription as you speak."
@@ -155,13 +157,7 @@ struct ModelSelectorCard: View {
     }
 
     private var icon: Image {
-        switch option.provider {
-        case .appleSpeech: .swiftLogo
-        case .mlxAudio: .qwen
-        case .nvidia: .nvidia
-        case .whisperKit: .openai
-        case .voxtralCore: .mistral
-        }
+        option.provider.icon
     }
 
     private var iconView: some View {

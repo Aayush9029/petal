@@ -1,4 +1,5 @@
 import AVFoundation
+import CoreML
 import Dependencies
 import DownloadClient
 import FluidAudio
@@ -13,10 +14,12 @@ import WhisperKit
 
 actor SpeechEngine {
     private enum Backend {
-        case voxtral(VoxtralRealtimeModel)
-        case qwen(Qwen3ASRModel)
+        case cohere(CoherePipeline, CoherePipeline.LoadedModels)
+        case voxtral(FastVoxtralRealtimeEngine)
+        case qwen(FastQwen3ASREngine)
         case unified(StreamingUnifiedAsrManager)
         case parakeet(AsrManager)
+        case whisperMLX(WhisperMLXEngine)
         case whisper(WhisperKit)
     }
 
@@ -25,22 +28,35 @@ actor SpeechEngine {
     private var isStreaming = false
 
     init(model: ModelOption) async throws {
-        self.supportsSpokenLanguageChoice = model.supportsSpokenLanguageChoice
         @Dependency(\.downloadClient) var downloads
         @Dependency(\.logClient) var log
         let start = ContinuousClock.now
+        supportsSpokenLanguageChoice = model.supportsSpokenLanguageChoice
         guard let files = SpeechModelFiles(model), let directory = downloads.modelDirectoryURL(model) else {
             throw EngineError.unavailable(model)
         }
 
         switch files {
+        case let .cohere(artifacts):
+            let models = try await CoherePipeline.loadModels(
+                encoderDir: artifacts.encoderDirectory(in: directory),
+                decoderDir: artifacts.decoderDirectory(in: directory),
+                vocabDir: artifacts.vocabDirectory(in: directory),
+                decoderVariant: .v3,
+                // On the GPU the INT8 encoder expands to ~10 GB; an ANE decoder adds ~9 s to the first call.
+                encoderComputeUnits: .cpuAndNeuralEngine,
+                decoderComputeUnits: .all
+            )
+            let pipeline = CoherePipeline()
+            try await pipeline.prewarm(models: models)
+            backend = .cohere(pipeline, models)
         case .qwen:
-            let qwen = try await Qwen3ASRModel.fromModelDirectory(directory)
-            _ = qwen.generate(audio: Self.warmupAudio)
+            let qwen = try FastQwen3ASREngine(modelDir: directory)
+            await qwen.warmup()
             backend = .qwen(qwen)
         case .voxtral:
-            let voxtral = try VoxtralRealtimeModel.fromDirectory(directory)
-            _ = voxtral.generate(audio: Self.warmupAudio)
+            let voxtral = try FastVoxtralRealtimeEngine(modelDir: directory)
+            await voxtral.warmup()
             backend = .voxtral(voxtral)
         case let .unified(artifacts):
             let manager = artifacts.makeManager()
@@ -48,12 +64,26 @@ actor SpeechEngine {
             backend = .unified(manager)
         case let .parakeet(version):
             // FluidAudio's remote loader also fetches an optional CTC head.
-            let models = try AsrModels.loadLocal(from: directory, version: version)
-            let manager = AsrManager(config: .default)
+            let models = try await AsrModels.loadLocalAsync(
+                from: directory,
+                version: version
+            )
+            let manager = AsrManager(
+                config: ASRConfig(streamingThreshold: 9_600_000, seamGapRepair: false)
+            )
             try await manager.loadModels(models)
             backend = .parakeet(manager)
         case .whisperKit:
-            backend = .whisper(try await Self.loadWhisper(from: directory))
+            if let tokenizerDir = SpeechModelFiles.whisperTokenizerDirectory(in: directory) {
+                do {
+                    backend = .whisperMLX(try WhisperMLXEngine(modelDirectory: directory, tokenizerDirectory: tokenizerDir))
+                } catch {
+                    log.debug("MLXClient", "WhisperMLXEngine unavailable (\(error)), falling back to WhisperKit.")
+                    backend = .whisper(try await Self.loadWhisper(from: directory))
+                }
+            } else {
+                backend = .whisper(try await Self.loadWhisper(from: directory))
+            }
         }
         log.debug("MLXClient", "Prepared \(model.rawValue) in \(start.duration(to: .now)).")
     }
@@ -78,36 +108,66 @@ actor SpeechEngine {
         return try await WhisperKit(modelFolder: directory.path, tokenizerFolder: snapshot, download: false)
     }
 
-    // MLX compiles kernels lazily on first inference.
-    private static var warmupAudio: MLXArray { MLXArray.zeros([speechSampleRate], dtype: .float32) }
+    func releaseMemory() async {
+        switch backend {
+        case let .qwen(model):
+            await model.releaseMemory()
+        case let .voxtral(model):
+            await model.releaseMemory()
+        default:
+            break
+        }
+    }
 
     private var language: SpokenLanguage? {
+        guard supportsSpokenLanguageChoice else { return nil }
         @SharedReader(.spokenLanguageCode) var code
         return SpokenLanguage(rawValue: code)
     }
 
+    private var cohereLanguage: CohereAsrConfig.Language {
+        if let code = language?.code, let mapped = CohereAsrConfig.Language(rawValue: code) {
+            return mapped
+        }
+        return .english
+    }
+
     func transcribe(_ url: URL) async throws -> String {
         switch backend {
+        case let .cohere(pipeline, models):
+            let samples = try AudioConverter().resampleAudioFile(url)
+            let result = try await pipeline.transcribeLong(
+                audio: samples,
+                models: models,
+                language: cohereLanguage
+            )
+            return result.text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         case let .voxtral(model):
-            let (_, audio) = try loadAudioArray(from: url, sampleRate: speechSampleRate)
-            return model.generate(audio: audio).text.trimmingCharacters(in: .whitespacesAndNewlines)
+            return try model.transcribe(url: url)
         case let .qwen(model):
-            let (_, audio) = try loadAudioArray(from: url, sampleRate: speechSampleRate)
-            // The default 20-minute context hallucinates repetitions on long recordings.
-            let spokenLanguage = supportsSpokenLanguageChoice ? language?.name : "English"
-            let result = model.generate(audio: audio, language: spokenLanguage, chunkDuration: 30)
-            return result.text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-        case .unified:
-            let reader = try AudioFileSampleReader(samples: AudioConverter().resampleAudioFile(url))
-            return try await transcribe(AudioSampleStream(unfolding: { await reader.next() }), onPartial: { _ in })
+            // Fourier is English-only, so pin it instead of auto-detecting.
+            return try await model.transcribe(url: url, language: supportsSpokenLanguageChoice ? language?.name : "English")
+        case let .unified(manager):
+            let samples = try AudioConverter().resampleAudioFile(url)
+            let text = try await manager.transcribeOffline(samples)
+            return text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         case let .parakeet(manager):
+            let samples = try AudioConverter().resampleAudioFile(url)
             var state = try TdtDecoderState(decoderLayers: await manager.decoderLayerCount)
-            let result = try await manager.transcribe(url, decoderState: &state)
+            let result = try await manager.transcribe(samples, decoderState: &state)
             return result.text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        case let .whisperMLX(engine):
+            return try engine.transcribe(url: url, languageCode: language?.code)
         case let .whisper(whisper):
             // Without language detection WhisperKit prefills the English token and translates speech.
             let language = language
-            let options = DecodingOptions(language: language?.code, detectLanguage: language == nil)
+            let options = DecodingOptions(
+                language: language?.code,
+                temperatureFallbackCount: 2,
+                detectLanguage: language == nil,
+                firstTokenLogProbThreshold: nil,
+                chunkingStrategy: .vad
+            )
             nonisolated(unsafe) let instance = whisper
             let results = try await instance.transcribe(audioPath: url.path, decodeOptions: options)
             return results.map(\.text).joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)

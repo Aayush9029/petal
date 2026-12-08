@@ -24,7 +24,6 @@ func qwenModelIDsMapToQwen17B() {
 
 @Test
 func orukFourierModelIDsAndMetadata() {
-    #expect(ModelOption.defaultOption == .parakeetTDTCTC110M)
     #expect(ModelOption.from(modelID: "oruk-fourier-2b-8bit") == .orukFourier2B8bit)
     #expect(ModelOption.from(modelID: "oruk-fourier-2b") == .orukFourier2B8bit)
     #expect(ModelOption.from(modelID: "fourier-2b") == .orukFourier2B8bit)

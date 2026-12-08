@@ -49,8 +49,12 @@ private actor SpeechModelCache {
         if let current, current.model == model { return try await current.task.value }
 
         let previous = preparationFinished
+        let previousEngine = current
         let task = Task {
             await previous?.value
+            if let old = try? await previousEngine?.task.value {
+                await old.releaseMemory()
+            }
             return try await SpeechEngine(model: model)
         }
         // Serializing loads bounds peak memory when the user switches between large models.
@@ -64,7 +68,10 @@ private actor SpeechModelCache {
         }
     }
 
-    func unload() {
+    func unload() async {
+        if let engine = try? await current?.task.value {
+            await engine.releaseMemory()
+        }
         current = nil
     }
 }

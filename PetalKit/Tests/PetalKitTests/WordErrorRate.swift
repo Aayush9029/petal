@@ -10,7 +10,9 @@ enum WordErrorRate {
 
     static func normalize(_ text: String) -> [String] {
         var text = text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
-        for (symbol, word) in [("%", " percent "), ("&", " and "), (":", " "), ("-", " "), ("/", " ")] {
+            .replacingOccurrences(of: #"(\d),(\d{3})"#, with: "$1$2", options: .regularExpression)
+            .replacingOccurrences(of: #"\$([\d.]+)( (?:thousand|million|billion))?"#, with: "$1$2 dollars", options: .regularExpression)
+        for (symbol, word) in [("%", " percent "), ("&", " and "), (":", " "), ("-", " "), ("/", " "), ("'", ""), ("’", "")] {
             text = text.replacingOccurrences(of: symbol, with: word)
         }
         let kept = text.unicodeScalars.map { CharacterSet.alphanumerics.contains($0) || $0 == "." || $0 == " " ? Character($0) : " " }
@@ -21,8 +23,10 @@ enum WordErrorRate {
                 guard !token.isEmpty else { return [] }
                 return numberWords(token) ?? [token.replacingOccurrences(of: ".", with: "")]
             }
-            .filter { !$0.isEmpty }
+            .filter { !$0.isEmpty && !fillers.contains($0) }
     }
+
+    private static let fillers: Set<String> = ["uh", "um", "mm", "hmm", "ah", "er"]
 
     private static func numberWords(_ token: String) -> [String]? {
         let parts = token.split(separator: ".", omittingEmptySubsequences: false)
@@ -49,6 +53,7 @@ enum WordErrorRate {
         case ..<100: [tens[n / 10]] + (n % 10 == 0 ? [] : [ones[n % 10]])
         case ..<1000: [ones[n / 100], "hundred"] + (n % 100 == 0 ? [] : cardinal(n % 100))
         case ..<1_000_000: cardinal(n / 1000) + ["thousand"] + (n % 1000 == 0 ? [] : cardinal(n % 1000))
+        case ..<1_000_000_000: cardinal(n / 1_000_000) + ["million"] + (n % 1_000_000 == 0 ? [] : cardinal(n % 1_000_000))
         default: [String(n)]
         }
     }
