@@ -16,6 +16,7 @@ extension Target.Dependency {
     static let foundationModelClient: Self = "FoundationModelClient"
     static let soundClient: Self = "SoundClient"
     static let doubleTapClient: Self = "DoubleTapClient"
+    static let shortcutClient: Self = "ShortcutClient"
     static let logClient: Self = "LogClient"
     static let playbackDuckingClient: Self = "PlaybackDuckingClient"
     static let localCleanupClient: Self = "LocalCleanupClient"
@@ -76,6 +77,7 @@ let package = Package(
         .library(name: "PlaybackDuckingClient", targets: ["PlaybackDuckingClient"]),
         .library(name: "WindowClient", targets: ["WindowClient"]),
         .library(name: "DoubleTapClient", targets: ["DoubleTapClient"]),
+        .library(name: "ShortcutClient", targets: ["ShortcutClient"]),
         .library(name: "FoundationModelClient", targets: ["FoundationModelClient"]),
         .library(name: "LocalCleanupClient", targets: ["LocalCleanupClient"]),
         .library(name: "KeychainClient", targets: ["KeychainClient"]),
@@ -339,6 +341,15 @@ let package = Package(
             ]
         ),
         .target(
+            name: "ShortcutClient",
+            dependencies: [
+                .shared,
+                .keyboardShortcuts,
+                .dependencies,
+                .dependenciesMacros,
+            ]
+        ),
+        .target(
             name: "WindowClient",
             dependencies: [
                 .dependencies,
@@ -381,6 +392,7 @@ let package = Package(
                 "HistoryClient",
                 "LogClient",
                 "PlaybackDuckingClient",
+                "ShortcutClient",
                 "PetalCLI",
                 "AppFeature",
             ]
