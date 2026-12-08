@@ -1,0 +1,177 @@
+import Carbon.HIToolbox
+import Foundation
+import Shared
+
+struct ShortcutRecording: Equatable, Sendable {
+    enum Status: Equatable, Sendable {
+        case listening(preview: KeyChord?, isRefused: Bool)
+        case recorded(ShortcutTrigger)
+        case cancelled
+    }
+
+    private enum Attempt: Equatable {
+        case none
+        case modifiers
+        case key(KeyCode)
+        case tapped(SingleKey, releasedAt: TimeInterval)
+    }
+
+    private enum Outcome: Equatable {
+        case recorded(ShortcutTrigger)
+        case cancelled
+    }
+
+    private let action: ShortcutAction
+    private let doubleTapInterval: TimeInterval
+
+    private var held = HeldModifiers()
+    private var attempt = Attempt.none
+    private var isRefused = false
+    private var outcome: Outcome?
+
+    init(action: ShortcutAction, doubleTapInterval: TimeInterval = 0.4) {
+        self.action = action
+        self.doubleTapInterval = doubleTapInterval
+    }
+
+    var status: Status {
+        switch outcome {
+        case let .recorded(trigger): .recorded(trigger)
+        case .cancelled: .cancelled
+        case nil: .listening(preview: preview, isRefused: isRefused)
+        }
+    }
+
+    var nextDeadline: TimeInterval? {
+        guard outcome == nil, case let .tapped(_, releasedAt) = attempt else { return nil }
+        return releasedAt + doubleTapInterval
+    }
+
+    mutating func handle(_ event: InputEvent) {
+        if let nextDeadline, event.time > nextDeadline { advance(to: event.time) }
+        guard outcome == nil else { return }
+        let heldBefore = held
+        switch event.kind {
+        case let .keyDown(key, isRepeat: false):
+            press(key, flags: event.flags)
+        case let .keyUp(key):
+            if attempt == .key(key) { attempt = .tapped(.key(key), releasedAt: event.time) }
+        case .modifierDown:
+            held = event.flags
+            pressModifier()
+        case .modifierUp:
+            held = event.flags
+            releaseModifier(from: heldBefore, at: event.time)
+        case .keyDown(_, isRepeat: true), .mediaKeyDown, .mouseDown:
+            break
+        }
+    }
+
+    mutating func advance(to time: TimeInterval) {
+        guard let nextDeadline, time >= nextDeadline, case let .tapped(first, _) = attempt else { return }
+        finish(.chord(first.chord))
+    }
+
+    private var preview: KeyChord? {
+        switch attempt {
+        case .none: nil
+        case .modifiers: KeyChord(modifiers: held.keyedModifiers, key: nil)
+        case let .key(key): KeyChord(modifiers: ModifierSet(), key: key)
+        case let .tapped(first, _): first.chord
+        }
+    }
+
+    private mutating func press(_ key: KeyCode, flags: HeldModifiers) {
+        isRefused = false
+        var modifiers = flags.keyedModifiers
+        modifiers.function = held.function
+        let chord = KeyChord(modifiers: modifiers, key: key)
+        let isAlone = chord.modifiers == ModifierSet()
+
+        if isAlone, key == .escape {
+            outcome = .cancelled
+            return
+        }
+        if isAlone, case let .tapped(first, _) = attempt, first == .key(key) {
+            return finish(.doubleTap(first))
+        }
+        settleTap()
+        guard outcome == nil else { return }
+        if isAlone {
+            attempt = .key(key)
+        } else {
+            finish(.chord(chord))
+        }
+    }
+
+    private mutating func pressModifier() {
+        isRefused = false
+        switch attempt {
+        case let .tapped(first, _) where held.single == first:
+            finish(.doubleTap(first))
+        case .tapped:
+            settleTap()
+            if outcome == nil { attempt = .modifiers }
+        case .none, .modifiers:
+            attempt = .modifiers
+        case .key:
+            break
+        }
+    }
+
+    private mutating func releaseModifier(from heldBefore: HeldModifiers, at time: TimeInterval) {
+        guard attempt == .modifiers else { return }
+        if let single = heldBefore.single {
+            attempt = .tapped(single, releasedAt: time)
+        } else if let chord = KeyChord(modifiers: heldBefore.exactModifiers, key: nil) {
+            finish(.chord(chord))
+        }
+    }
+
+    private mutating func settleTap() {
+        guard case let .tapped(first, _) = attempt else { return }
+        finish(.chord(first.chord))
+    }
+
+    private mutating func finish(_ trigger: ShortcutTrigger) {
+        attempt = .none
+        if action.accepts(trigger) {
+            outcome = .recorded(trigger)
+        } else {
+            isRefused = true
+        }
+    }
+}
+
+private extension KeyCode {
+    static let escape = KeyCode(rawValue: UInt16(kVK_Escape))!
+}
+
+private extension HeldModifiers {
+    var keyedModifiers: ModifierSet {
+        modifierSet { $0 == .right ? .right : .either }
+    }
+
+    var exactModifiers: ModifierSet {
+        modifierSet { $0.keys.count == 1 ? $0.keys[0] : .either }
+    }
+
+    var single: SingleKey? {
+        let groups = [(SidedModifier.control, control), (.option, option), (.shift, shift), (.command, command)]
+        let keys = groups.flatMap { group, sides in sides.keys.map { SingleKey.modifier(group, $0) } } + (function ? [.function] : [])
+        return keys.count == 1 ? keys[0] : nil
+    }
+
+    private func modifierSet(_ side: (Sides) -> ModifierSide) -> ModifierSet {
+        func stored(_ sides: Sides) -> ModifierSide? { sides.isEmpty ? nil : side(sides) }
+        return ModifierSet(
+            control: stored(control), option: stored(option), shift: stored(shift), command: stored(command), function: function
+        )
+    }
+}
+
+private extension HeldModifiers.Sides {
+    var keys: [ModifierSide] {
+        (contains(.left) ? [.left] : []) + (contains(.right) ? [.right] : []) + (contains(.unsided) ? [.either] : [])
+    }
+}
