@@ -52,29 +52,44 @@ extension ShortcutSetting {
             return .off
         case let .stored(json):
             guard let shortcut = try? JSONDecoder().decode(LegacyCombo.self, from: Data(json.utf8)),
-                  let key = UInt16(exactly: shortcut.carbonKeyCode).flatMap(KeyCode.init(rawValue:))
+                  let chord = KeyChord(carbonKeyCode: shortcut.carbonKeyCode, carbonModifiers: shortcut.carbonModifiers)
             else { return .off }
-            let flags = shortcut.carbonModifiers
-            let modifiers = ModifierSet(
-                control: flags & controlKey != 0 ? .either : nil,
-                option: flags & optionKey != 0 ? .either : nil,
-                shift: flags & shiftKey != 0 ? .either : nil,
-                command: flags & cmdKey != 0 ? .either : nil
-            )
-            return .on(.chord(KeyChord(modifiers: modifiers, key: key)))
+            return .on(.chord(chord))
         }
     }
 
     private static func migrating(doubleTapKey data: Data?) -> Self {
         guard let data,
               let stored = try? JSONDecoder().decode(LegacyDoubleTapKey.self, from: data),
-              let code = UInt16(exactly: stored.keyCode)
+              let key = SingleKey(legacyKeyCode: stored.keyCode)
         else { return .off }
+        return .on(.doubleTap(key))
+    }
+}
+
+extension KeyChord {
+    init?(carbonKeyCode: Int, carbonModifiers flags: Int) {
+        guard let key = UInt16(exactly: carbonKeyCode).flatMap(KeyCode.init(rawValue:)) else { return nil }
+        let modifiers = ModifierSet(
+            control: flags & controlKey != 0 ? .either : nil,
+            option: flags & optionKey != 0 ? .either : nil,
+            shift: flags & shiftKey != 0 ? .either : nil,
+            command: flags & cmdKey != 0 ? .either : nil
+        )
+        self.init(modifiers: modifiers, key: key)
+    }
+}
+
+extension SingleKey {
+    init?(legacyKeyCode: Int) {
+        guard let code = UInt16(exactly: legacyKeyCode) else { return nil }
         if let modifier = ModifierKey(keyCode: code) {
-            return .on(.doubleTap(.eitherSide(of: modifier)))
+            self = .eitherSide(of: modifier)
+        } else if let key = KeyCode(rawValue: code) {
+            self = .key(key)
+        } else {
+            return nil
         }
-        // Caps Lock lands here. The legacy listener never fired on it.
-        return KeyCode(rawValue: code).map { .on(.doubleTap(.key($0))) } ?? .off
     }
 }
 

@@ -163,7 +163,7 @@ let package = Package(
             name: "AppFeature",
             dependencies: [
                 .shared, .ui, .modelDownloadFeature, .permissionsClient, .historyClient,
-                .windowClient, .foundationModelClient, .soundClient, .doubleTapClient,
+                .windowClient, .foundationModelClient, .soundClient, .shortcutClient,
                 .logClient, .playbackDuckingClient, .localCleanupClient, .cloudCleanupClient,
                 .systemContextClient, .cloudCleanupFeature, .keyboardShortcuts,
                 "Onboarding", "RouterFeature", "AudioClient", "PasteClient", "KeyboardClient",

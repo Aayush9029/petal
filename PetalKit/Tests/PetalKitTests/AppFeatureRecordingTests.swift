@@ -1,4 +1,5 @@
 import AudioClient
+import Carbon.HIToolbox
 import CustomDump
 import DependenciesTestSupport
 import DownloadClient
@@ -8,6 +9,7 @@ import HistoryClient
 import LogClient
 import PermissionsClient
 import Shared
+import ShortcutClient
 import SoundClient
 import Synchronization
 import SystemContextClient
@@ -21,12 +23,10 @@ struct AppFeatureRecordingTests {
     @Test
     func `releasing a held shortcut during the permission prompt still transcribes the intended model once`() async {
         let permission = AsyncGate()
-        let now = Mutex(Date(timeIntervalSince1970: 0))
         let capturedModels = Mutex<[ModelOption]>([])
         let starts = Mutex(0)
         let capture = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         let model = makeModel {
-            $0.date = DateGenerator { now.withLock { $0 } }
             $0.continuousClock = ImmediateClock()
             $0.permissionsClient.requestMicrophonePermission = {
                 await permission.wait()
@@ -45,12 +45,11 @@ struct AppFeatureRecordingTests {
             $0.historyClient.appendEntry = { $0.currentDays }
         }
 
-        let pressing = Task { await model.pushToTalkKeyDown() }
+        let pressing = Task { await model.pushToTalkKeyDown(at: pressTime) }
         await permission.waitUntilWaiting()
         await model.handleDeepLink(.start)
         model.selectedModelID = ModelOption.whisperLargeV3Turbo.rawValue
-        now.withLock { $0.addTimeInterval(2) }
-        await model.pushToTalkKeyUp()
+        await model.pushToTalkKeyUp(at: pressTime.addingTimeInterval(2))
         await permission.open()
         await pressing.value
 
@@ -75,11 +74,11 @@ struct AppFeatureRecordingTests {
         }
         model.modelDownloadViewModel.$selectedModelID.withLock { $0 = ModelOption.parakeetUnified06B.rawValue }
         var iterator = callbacks.stream.makeAsyncIterator()
-        await model.pushToTalkKeyDown()
+        await model.pushToTalkKeyDown(at: pressTime)
         let previous = try #require(await iterator.next())
         await model.handleDeepLink(.stop)
 
-        await model.pushToTalkKeyDown()
+        await model.pushToTalkKeyDown(at: pressTime.addingTimeInterval(5))
         let current = try #require(await iterator.next())
         await current("current words")
         await previous("stale words")
@@ -141,10 +140,168 @@ struct AppFeatureRecordingTests {
         }
         model.$duckSystemAudioDuringRecording.withLock { $0 = true }
 
-        await model.pushToTalkKeyDown()
+        await model.pushToTalkKeyDown(at: pressTime)
 
         expectNoDifference(events.withLock { $0 }, ["startDucking", "startRecording", "cancelRecording", "stopDucking"])
         expectNoDifference(model.sessionState, .idle)
+    }
+
+    @Test
+    func `a quick tap delivered late with its true times latches the recording`() async {
+        let log = RecordingLog()
+        let start = AsyncGate()
+        let model = makeRecordingModel(log: log) {
+            $0.date.now = pressTime.addingTimeInterval(5)
+            $0.audioClient.startRecording = { _ in
+                log.append("start")
+                await start.wait()
+            }
+        }
+
+        let pressing = Task { await model.pushToTalkKeyDown(at: pressTime) }
+        await start.waitUntilWaiting()
+        await model.pushToTalkKeyUp(at: pressTime.addingTimeInterval(0.1))
+        await start.open()
+        await pressing.value
+
+        expectNoDifference(log.entries, ["start"])
+        expectNoDifference(model.sessionState, .recording)
+        await model.handleDeepLink(.stop)
+    }
+
+    @Test
+    func `a held shortcut stops the recording when it is released`() async {
+        let log = RecordingLog()
+        let model = makeRecordingModel(log: log)
+
+        await model.pushToTalkKeyDown(at: pressTime)
+        expectNoDifference(model.sessionState, .recording)
+        await model.pushToTalkKeyUp(at: pressTime.addingTimeInterval(3))
+
+        expectNoDifference(log.entries, ["start", "stop"])
+        expectNoDifference(model.sessionState, .idle)
+    }
+
+    @Test
+    func `an abandoned press cancels the recording it started`() async {
+        let log = RecordingLog()
+        let model = makeRecordingModel(log: log)
+
+        await model.pushToTalkKeyDown(at: pressTime)
+        await model.pushToTalkAbandoned()
+
+        expectNoDifference(log.entries, ["start", "cancel"])
+        expectNoDifference(model.sessionState, .idle)
+    }
+
+    @Test
+    func `an abandoned press cancels the recording it started while the start is still in flight`() async {
+        let log = RecordingLog()
+        let start = AsyncGate()
+        let model = makeRecordingModel(log: log) {
+            $0.audioClient.startRecording = { _ in
+                log.append("start")
+                await start.wait()
+            }
+        }
+
+        let pressing = Task { await model.pushToTalkKeyDown(at: pressTime) }
+        await start.waitUntilWaiting()
+        await model.pushToTalkAbandoned()
+        await start.open()
+        await pressing.value
+
+        expectNoDifference(log.entries, ["start", "cancel"])
+        expectNoDifference(model.sessionState, .idle)
+    }
+
+    @Test
+    func `the shortcut event stream drives presses, releases and abandoned presses`() async {
+        let log = RecordingLog()
+        let events = AsyncStream<ShortcutEvent>.makeStream()
+        let model = makeRecordingModel(log: log) {
+            $0.shortcutClient.events = { events.stream }
+        }
+        model.listenForShortcutEvents()
+
+        events.continuation.yield(.pressed(.dictate, at: pressTime))
+        await waitUntil { model.sessionState == .recording }
+        events.continuation.yield(.released(.dictate, at: pressTime.addingTimeInterval(3)))
+        await waitUntil { model.isIdle }
+        events.continuation.yield(.pressed(.dictate, at: pressTime.addingTimeInterval(10)))
+        await waitUntil { model.sessionState == .recording }
+        events.continuation.yield(.abandoned(.dictate))
+        await waitUntil { model.isIdle }
+        events.continuation.finish()
+
+        expectNoDifference(log.entries, ["start", "stop", "start", "cancel"])
+    }
+
+    @Test
+    func `the stored shortcut is served with the Accessibility state, and nothing is served while it is off`() async {
+        let served = Mutex<[Served]>([])
+        let model = makeModel {
+            $0.shortcutClient.serve = { triggers, granted in served.withLock { $0.append(Served(triggers, granted)) } }
+            $0.permissionsClient.hasAccessibilityPermission = { true }
+        }
+        let fnTwice = ShortcutTrigger.doubleTap(.function)
+        model.$pushToTalkShortcut.withLock { $0 = .on(fnTwice) }
+
+        model.serveShortcuts()
+        await model.refreshPermissionStatusAsync()
+        model.$pushToTalkShortcut.withLock { $0 = .off }
+        model.serveShortcuts()
+
+        expectNoDifference(served.withLock { $0 }, [
+            Served([.dictate: fnTwice], false),
+            Served([.dictate: fnTwice], true),
+            Served([:], true),
+        ])
+    }
+
+    @Test
+    func `a shortcut recorded in Settings or onboarding is served at once`() {
+        let served = Mutex<[[ShortcutAction: ShortcutTrigger]]>([])
+        let model = makeModel {
+            $0.recordingShortcut = .liveValue
+            $0.shortcutClient.serve = { triggers, _ in served.withLock { $0.append(triggers) } }
+        }
+        let settings = withDependencies(from: model) { SettingsViewModel(appModel: model) }
+
+        settings.shortcut = .singleKey(keyCode: kVK_Function, isModifier: true, displayName: "fn")
+        model.beginOnboardingFlow()
+        model.onboardingModel?.shortcut = .singleKey(keyCode: kVK_ANSI_A, isModifier: false, displayName: "A")
+
+        expectNoDifference(served.withLock { $0 }, [
+            [.dictate: .doubleTap(.function)],
+            [.dictate: .doubleTap(.key(KeyCode(rawValue: UInt16(kVK_ANSI_A))!))],
+        ])
+    }
+
+    private func waitUntil(_ condition: () -> Bool) async {
+        while !condition(), !Task.isCancelled { await Task.yield() }
+    }
+
+    private func makeRecordingModel(
+        log: RecordingLog,
+        _ configure: (inout DependencyValues) -> Void = { _ in }
+    ) -> AppModel {
+        makeModel {
+            $0.continuousClock = ImmediateClock()
+            $0.audioClient.startRecording = { _ in log.append("start") }
+            $0.audioClient.isRecording = { true }
+            $0.audioClient.stopRecording = {
+                log.append("stop")
+                return FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+            }
+            $0.audioClient.cancelRecording = { log.append("cancel") }
+            $0.systemContextClient.focusedApp = { nil }
+            $0.transcriptionClient.audioDurationSeconds = { _ in 1 }
+            $0.transcriptionClient.transcribe = { _, _, _ in "" }
+            $0.historyClient.persistArtifacts = { _ in nil }
+            $0.historyClient.appendEntry = { $0.currentDays }
+            configure(&$0)
+        }
     }
 
     private func makeModel(_ configure: (inout DependencyValues) -> Void) -> AppModel {
@@ -160,5 +317,27 @@ struct AppFeatureRecordingTests {
             model.$hasCompletedSetup.withLock { $0 = true }
             return model
         }
+    }
+}
+
+private let pressTime = Date(timeIntervalSince1970: 0)
+
+private struct Served: Equatable, Sendable {
+    var triggers: [ShortcutAction: ShortcutTrigger]
+    var accessibilityGranted: Bool
+
+    init(_ triggers: [ShortcutAction: ShortcutTrigger], _ accessibilityGranted: Bool) {
+        self.triggers = triggers
+        self.accessibilityGranted = accessibilityGranted
+    }
+}
+
+private final class RecordingLog: Sendable {
+    private let storage = Mutex<[String]>([])
+
+    var entries: [String] { storage.withLock { $0 } }
+
+    func append(_ entry: String) {
+        storage.withLock { $0.append(entry) }
     }
 }

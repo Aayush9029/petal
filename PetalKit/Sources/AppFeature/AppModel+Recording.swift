@@ -2,6 +2,7 @@ import Foundation
 import KeyboardClient
 import KeyboardShortcuts
 import Shared
+import ShortcutClient
 import UI
 
 extension AppModel {
@@ -27,8 +28,8 @@ extension AppModel {
         case ending
     }
 
-    private enum RecordingTrigger {
-        case shortcut
+    private enum RecordingTrigger: Equatable {
+        case shortcut(pressedAt: Date)
         case deepLink
     }
 
@@ -41,7 +42,7 @@ extension AppModel {
         return false
     }
 
-    func pushToTalkKeyDown() async {
+    func pushToTalkKeyDown(at time: Date) async {
         if cancelConfirmationTimerTask != nil {
             dismissCancelRecordingConfirmation()
         }
@@ -53,7 +54,7 @@ extension AppModel {
         }
         switch recordingShortcut {
         case .idle:
-            await startRecording(.shortcut)
+            await startRecording(.shortcut(pressedAt: time))
         case .latched:
             await endRecording(.transcribe)
         case .pressed:
@@ -61,14 +62,19 @@ extension AppModel {
         }
     }
 
-    func pushToTalkKeyUp() async {
+    func pushToTalkKeyUp(at time: Date) async {
         guard cancelConfirmationTimerTask == nil, case let .pressed(start) = recordingShortcut else { return }
-        if now.timeIntervalSince(start) < pushToTalkThreshold.seconds {
+        if time.timeIntervalSince(start) < pushToTalkThreshold.seconds {
             recordingShortcut = .latched
             menuTransientMessage = nil
         } else {
             await endRecording(.transcribe)
         }
+    }
+
+    func pushToTalkAbandoned() async {
+        guard case .pressed = recordingShortcut else { return }
+        await endRecording(.cancel)
     }
 
     func startRecordingFromDeepLink() async {
@@ -101,7 +107,10 @@ extension AppModel {
         }
 
         recordingTransition = .starting(nil)
-        recordingShortcut = trigger == .shortcut ? .pressed(now) : .latched
+        recordingShortcut = switch trigger {
+        case let .shortcut(pressedAt): .pressed(pressedAt)
+        case .deepLink: .latched
+        }
         cancelAccessibilityFollowUp()
         await prepareAndStartRecording(trigger, model: selectedModelOption)
         guard case let .starting(end) = recordingTransition else { return }
@@ -301,34 +310,29 @@ extension AppModel {
         }
     }
 
-    func registerShortcutHandlers() {
+    func serveShortcuts() {
         guard !isPreviewMode else { return }
-        KeyboardShortcuts.removeAllHandlers()
-        let keyDown: @Sendable () -> Void = { [weak self] in
-            Task { @MainActor in await self?.pushToTalkKeyDown() }
-        }
-        let keyUp: @Sendable () -> Void = { [weak self] in
-            Task { @MainActor in await self?.pushToTalkKeyUp() }
-        }
+        let triggers = pushToTalkShortcut.trigger.map { [ShortcutAction.dictate: $0] } ?? [:]
+        shortcutClient.serve(triggers, accessibilityAuthorized)
+    }
 
-        switch shortcutTriggerMode {
-        case .combo:
-            doubleTapClient.stop()
-            KeyboardShortcuts.onKeyDown(for: .pushToTalk, action: keyDown)
-            KeyboardShortcuts.onKeyUp(for: .pushToTalk, action: keyUp)
-        case .doubleTap:
-            KeyboardShortcuts.disable(.pushToTalk)
-            let key = doubleTapKey
-            let interval = doubleTapInterval
-            if key.isConfigured {
-                doubleTapClient.start(key, interval, keyDown, keyUp)
-            } else {
-                doubleTapClient.stop()
+    func listenForShortcutEvents() {
+        let events = shortcutClient.events()
+        shortcutEventsTask = Task { [weak self] in
+            for await event in events {
+                Task { await self?.handleShortcutEvent(event) }
             }
         }
     }
 
-    // KeyboardShortcuts streams survive removeAllHandlers() when the recording binding changes.
+    private func handleShortcutEvent(_ event: ShortcutEvent) async {
+        switch event {
+        case let .pressed(.dictate, time): await pushToTalkKeyDown(at: time)
+        case let .released(.dictate, time): await pushToTalkKeyUp(at: time)
+        case .abandoned(.dictate): await pushToTalkAbandoned()
+        }
+    }
+
     func listenForPasteLastTranscriptionShortcut() {
         guard !isPreviewMode else { return }
         pasteLastTranscriptionTask = Task { [weak self] in
