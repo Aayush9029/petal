@@ -41,6 +41,40 @@ final class FastQwen3Tokenizer {
         return map
     }()
 
+    /// Slices the `"added_tokens": [...]` JSON array out of `tokenizer.json` without parsing the full multi-megabyte vocab map.
+    private static func extractAddedTokensArray(from data: Data) -> Data? {
+        let key = Data("\"added_tokens\"".utf8)
+        guard let keyRange = data.range(of: key) else { return nil }
+        return data.withUnsafeBytes { rawBuf -> Data? in
+            guard let ptr = rawBuf.bindMemory(to: UInt8.self).baseAddress else { return nil }
+            let count = rawBuf.count
+            var i = keyRange.upperBound
+            while i < count && ptr[i] != 0x5B { i += 1 } // '['
+            guard i < count else { return nil }
+            let start = i
+            var depth = 0
+            var inString = false
+            while i < count {
+                let b = ptr[i]
+                if inString {
+                    if b == 0x5C { i += 2; continue } // '\\'
+                    if b == 0x22 { inString = false }  // '"'
+                } else {
+                    if b == 0x22 { inString = true }
+                    else if b == 0x5B { depth += 1 }
+                    else if b == 0x5D {
+                        depth -= 1
+                        if depth == 0 {
+                            return data.subdata(in: start ..< (i + 1))
+                        }
+                    }
+                }
+                i += 1
+            }
+            return nil
+        }
+    }
+
     init(modelDir: URL) throws {
         self.modelDir = modelDir
         let vocabURL = modelDir.appendingPathComponent("vocab.json")
@@ -54,6 +88,19 @@ final class FastQwen3Tokenizer {
             for (k, v) in decoderDict {
                 if let id = Int(k), let d = v as? [String: Any], let content = d["content"] as? String {
                     loadedAdded[id] = content
+                }
+            }
+        }
+        // transformers 5.x exports omit added_tokens_decoder from tokenizer_config.json and store added_tokens in tokenizer.json.
+        if loadedAdded.isEmpty {
+            let tokenizerURL = modelDir.appendingPathComponent("tokenizer.json")
+            if let tokData = try? Data(contentsOf: tokenizerURL),
+               let arraySlice = Self.extractAddedTokensArray(from: tokData),
+               let addedList = try? JSONSerialization.jsonObject(with: arraySlice) as? [[String: Any]] {
+                for entry in addedList {
+                    if let id = entry["id"] as? Int, let content = entry["content"] as? String {
+                        loadedAdded[id] = content
+                    }
                 }
             }
         }

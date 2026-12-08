@@ -532,9 +532,10 @@ public class ModelDownloader {
     }
 
     private static func fetchModelFiles(repoId: String, revision: String = "main", subfolder: String? = nil) async throws -> [HuggingFaceTreeItem] {
-        var urlString = "https://huggingface.co/api/models/\(repoId)/tree/\(revision)"
-        if let subfolder {
-            urlString += "/\(subfolder)"
+        let encodedRevision = encodePathForURL(revision)
+        var urlString = "https://huggingface.co/api/models/\(repoId)/tree/\(encodedRevision)"
+        if let trimmed = subfolder?.trimmingCharacters(in: CharacterSet(charactersIn: "/")), !trimmed.isEmpty {
+            urlString += "/\(encodePathForURL(trimmed))"
         }
         urlString += "?recursive=1"
 
@@ -643,12 +644,17 @@ public class ModelDownloader {
 
         try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
 
-        let files = try await fetchModelFiles(repoId: repoId, revision: revision, subfolder: subfolder)
-        let prefix = subfolder.map { $0 + "/" } ?? ""
+        let normalizedSubfolder = subfolder?.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let effectiveSubfolder = (normalizedSubfolder?.isEmpty == false) ? normalizedSubfolder : nil
+        let files = try await fetchModelFiles(repoId: repoId, revision: revision, subfolder: effectiveSubfolder)
+        let prefix = effectiveSubfolder.map { $0 + "/" } ?? ""
+        let localRelativePath: (String) -> String = { path in
+            (!prefix.isEmpty && path.hasPrefix(prefix)) ? String(path.dropFirst(prefix.count)) : path
+        }
 
         let filteredFiles = files.filter { item in
             guard item.type == "file" else { return false }
-            let localPath = prefix.isEmpty ? item.path : String(item.path.dropFirst(prefix.count))
+            let localPath = localRelativePath(item.path)
             if let fileFilter {
                 return fileFilter(localPath)
             }
@@ -661,7 +667,7 @@ public class ModelDownloader {
 
         // Create subdirectories for nested files (e.g. .mlmodelc bundles)
         for file in filteredFiles {
-            let localPath = prefix.isEmpty ? file.path : String(file.path.dropFirst(prefix.count))
+            let localPath = localRelativePath(file.path)
             let parent = destination.appendingPathComponent((localPath as NSString).deletingLastPathComponent)
             if parent.path != destination.path {
                 try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
@@ -721,11 +727,12 @@ public class ModelDownloader {
         }
 
         // Submit each file as a download via RPC
+        let encodedRevision = encodePathForURL(revision)
         var gids: [String] = []
         for file in filteredFiles {
             let encodedPath = encodePathForURL(file.path)
-            let url = "https://huggingface.co/\(repoId)/resolve/\(revision)/\(encodedPath)?download=true"
-            let localPath = prefix.isEmpty ? file.path : String(file.path.dropFirst(prefix.count))
+            let url = "https://huggingface.co/\(repoId)/resolve/\(encodedRevision)/\(encodedPath)?download=true"
+            let localPath = localRelativePath(file.path)
             let gid = try await client.addUri([url], options: [
                 "out": localPath
             ])

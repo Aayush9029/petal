@@ -59,8 +59,9 @@ package enum SpeechModelFiles: Sendable {
         case let .cohere(artifacts):
             return artifacts.isDownloaded(at: directory)
         case .qwen:
-            let hasTokenizer = ModelWeights.hasContents(directory.appending(path: "tokenizer.json"))
-                || ["vocab.json", "merges.txt"].allSatisfy { ModelWeights.hasContents(directory.appending(path: $0)) }
+            let hasTokenizer = ModelWeights.hasContents(directory.appending(path: "vocab.json"))
+                && (ModelWeights.hasContents(directory.appending(path: "tokenizer.json"))
+                    || ModelWeights.hasContents(directory.appending(path: "merges.txt")))
             return hasTokenizer && ModelWeights.hasContents(directory.appending(path: "tokenizer_config.json"))
                 && ModelWeights.areComplete(at: directory)
         case .voxtral:

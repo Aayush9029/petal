@@ -391,6 +391,9 @@ model_dir_found() {
     cohere-transcribe)
       pattern='cohere-transcribe-03-2026-coreml'
       ;;
+    oruk-fourier-2b-8bit)
+      pattern='oruk-fourier-2b'
+      ;;
     qwen3-asr-0.6b-4bit)
       pattern='Qwen3-ASR-0.6B-4bit'
       ;;

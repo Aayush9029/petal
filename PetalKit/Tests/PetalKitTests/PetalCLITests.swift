@@ -41,7 +41,19 @@ struct PetalCLIParsingTests {
 
 @Suite
 struct PetalCLIModelResolutionTests {
-    let available: [ModelOption] = [.parakeetTDTCTC110M, .qwen3ASR17B8bit, .whisperLargeV3Turbo]
+    let available: [ModelOption] = [.parakeetTDTCTC110M, .qwen3ASR17B8bit, .orukFourier2B8bit, .whisperLargeV3Turbo]
+
+    @Test
+    func orukFourierResolvesWhenRequestedAndDownloaded() throws {
+        let model = try ModelResolution.resolve(
+            requestedID: "oruk-fourier-2b-8bit",
+            selectedModelID: ModelOption.qwen3ASR17B8bit.rawValue,
+            fileTranscriptionModelID: "",
+            available: available,
+            isDownloaded: { $0 == .orukFourier2B8bit }
+        )
+        #expect(model == .orukFourier2B8bit)
+    }
 
     @Test
     func readyFileModelWinsOverDictationModel() throws {

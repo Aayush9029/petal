@@ -14,7 +14,7 @@ func appleSpeechIsReadyWithoutAnInstalledDirectory() async throws {
     expectNoDifference(updates.value, [.init(fraction: 1, statusText: "No download required for this model.")])
 }
 
-@Test(arguments: [ModelOption.qwen3ASR17B8bit, .mini3b8bit])
+@Test(arguments: [ModelOption.qwen3ASR17B8bit, .orukFourier2B8bit, .mini3b8bit])
 func partialWeightsAndMissingTokenizersDoNotMakeAnInstallationReady(model: ModelOption) throws {
     let files = try #require(SpeechModelFiles(model))
     let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)

@@ -39,6 +39,38 @@ struct FastMLXTokenizerTests {
     }
 
     @Test
+    func fastQwen3TokenizerFallsBackToTokenizerJSONAddedTokens() throws {
+        let dir = URL.temporaryDirectory.appending(path: "petal-qwen3-tok-v5-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let vocabJSON = """
+        {
+          "Hello": 0,
+          "\\u0120world": 1
+        }
+        """
+        let configJSON = """
+        {
+          "tokenizer_class": "TokenizersBackend"
+        }
+        """
+        let tokenizerJSON = """
+        {
+          "added_tokens": [
+            { "id": 151704, "content": "<asr_text>" }
+          ]
+        }
+        """
+        try Data(vocabJSON.utf8).write(to: dir.appending(path: "vocab.json"))
+        try Data(configJSON.utf8).write(to: dir.appending(path: "tokenizer_config.json"))
+        try Data(tokenizerJSON.utf8).write(to: dir.appending(path: "tokenizer.json"))
+
+        let tokenizer = try FastQwen3Tokenizer(modelDir: dir)
+        #expect(tokenizer.decode(tokens: [151704, 0, 1]) == "<asr_text>Hello world")
+    }
+
+    @Test
     func fastTekkenTokenizerDecodesBase64VocabAndSkipsSpecialTokens() throws {
         let dir = URL.temporaryDirectory.appending(path: "petal-tekken-tok-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
