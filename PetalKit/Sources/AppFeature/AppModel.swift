@@ -100,6 +100,7 @@ public final class AppModel {
     @ObservationIgnored @Dependency(\.cloudCleanupClient) var cloudCleanupClient
     @ObservationIgnored @Dependency(\.shortcutClient) var shortcutClient
     @ObservationIgnored @Dependency(\.recordingShortcut) var recordingShortcutClient
+    @ObservationIgnored @Dependency(\.pasteShortcut) var pasteShortcut
     @ObservationIgnored @Dependency(\.windowClient) var windowClient
     @ObservationIgnored @Dependency(\.playbackDuckingClient) var playbackDuckingClient
     @ObservationIgnored @Dependency(\.systemContextClient) var systemContextClient
@@ -120,6 +121,7 @@ public final class AppModel {
     @ObservationIgnored var pasteLastTranscriptionTask: Task<Void, Never>?
     @ObservationIgnored var shortcutEventsTask: Task<Void, Never>?
     @ObservationIgnored var audioInterruptionsTask: Task<Void, Never>?
+    @ObservationIgnored var shortcutSuspensions = 0
     @ObservationIgnored var isShowingMiniDownload = false
     @ObservationIgnored var recordingSession: RecordingSession?
     @ObservationIgnored var streamingTask: Task<String, any Error>?

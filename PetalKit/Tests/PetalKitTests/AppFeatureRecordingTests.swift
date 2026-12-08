@@ -436,6 +436,47 @@ struct AppFeatureRecordingTests {
     }
 
     @Test
+    func `nothing is served and the paste hot key is off while a recorder captures`() {
+        let log = ServeLog()
+        let model = makeModel(log.record)
+        model.$pushToTalkShortcut.withLock { $0 = .on(fnAlone) }
+
+        let suspension = model.suspendShortcuts()
+        model.serveShortcuts()
+        suspension.end()
+        suspension.end()
+
+        expectNoDifference(log.entries, [.pasteHotKey(false), .served([:]), .served([:]), .pasteHotKey(true), .served([.dictate: fnAlone])])
+    }
+
+    @Test
+    func `a capture that goes away without ending still lets shortcuts be served again`() {
+        let log = ServeLog()
+        let model = makeModel(log.record)
+        model.$pushToTalkShortcut.withLock { $0 = .on(fnAlone) }
+
+        do { _ = model.suspendShortcuts() }
+
+        expectNoDifference(log.entries, [.pasteHotKey(false), .served([:]), .pasteHotKey(true), .served([.dictate: fnAlone])])
+    }
+
+    @Test
+    func `shortcuts stay paused until every recorder has stopped capturing`() {
+        let log = ServeLog()
+        let model = makeModel(log.record)
+        model.$pushToTalkShortcut.withLock { $0 = .on(fnAlone) }
+
+        let settings = model.suspendShortcuts()
+        let onboarding = model.suspendShortcuts()
+        settings.end()
+        onboarding.end()
+
+        expectNoDifference(log.entries, [
+            .pasteHotKey(false), .served([:]), .served([:]), .served([:]), .pasteHotKey(true), .served([.dictate: fnAlone]),
+        ])
+    }
+
+    @Test
     func `the stored shortcut is served again on every permission poll`() async {
         let clock = TestClock()
         let served = Mutex(0)
@@ -569,6 +610,23 @@ struct AppFeatureRecordingTests {
 }
 
 private let pressTime = Date(timeIntervalSince1970: 0)
+private let fnAlone = ShortcutTrigger.chord(SingleKey.function.chord)
+
+private final class ServeLog: Sendable {
+    enum Entry: Equatable {
+        case served([ShortcutAction: ShortcutTrigger])
+        case pasteHotKey(Bool)
+    }
+
+    private let storage = Mutex<[Entry]>([])
+
+    var entries: [Entry] { storage.withLock { $0 } }
+
+    func record(_ dependencies: inout DependencyValues) {
+        dependencies.shortcutClient.serve = { triggers, _ in self.storage.withLock { $0.append(.served(triggers)) } }
+        dependencies.pasteShortcut.setEnabled = { isEnabled in self.storage.withLock { $0.append(.pasteHotKey(isEnabled)) } }
+    }
+}
 
 private let optionCommandV = RecordedShortcut.combo(
     keyCode: kVK_ANSI_V, carbonModifiers: optionKey | cmdKey, displayNames: ["⌥", "⌘", "V"]

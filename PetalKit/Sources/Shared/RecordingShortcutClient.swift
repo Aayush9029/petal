@@ -53,11 +53,6 @@ extension ShortcutSetting {
             KeyChord(carbonKeyCode: keyCode, carbonModifiers: carbonModifiers).map { .on(.chord($0)) } ?? .off
         }
     }
-
-    func conflicts(with shortcut: KeyboardShortcuts.Shortcut) -> Bool {
-        guard case let .hotKey(keyCode, modifiers)? = trigger?.route else { return false }
-        return KeyboardShortcuts.Shortcut(carbonKeyCode: keyCode, carbonModifiers: modifiers) == shortcut
-    }
 }
 
 extension RecordedShortcut {
