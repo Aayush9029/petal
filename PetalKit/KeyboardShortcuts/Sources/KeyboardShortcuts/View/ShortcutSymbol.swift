@@ -8,15 +8,21 @@
 
 import SwiftUI
 
-struct ShortcutSymbol: View {
+public struct ShortcutSymbol: View {
     let symbol: String
     @Environment(\.colorScheme) private var colorScheme
 
-    var body: some View {
+    public init(symbol: String) {
+        self.symbol = symbol
+    }
+
+    public var body: some View {
         Text(symbol)
             .shortcutStyle()
             .foregroundColor(.primary)
-            .frame(width: 22, height: 22)
+            .fixedSize()
+            .padding(.horizontal, 4)
+            .frame(minWidth: 22, minHeight: 22)
             .visualEffect(.adaptive(.titlebar))
             .background {
                 ZStack {

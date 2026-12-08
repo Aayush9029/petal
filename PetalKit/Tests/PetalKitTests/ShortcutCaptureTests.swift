@@ -1,0 +1,307 @@
+import AppKit
+import Carbon.HIToolbox
+import Shared
+@testable import ShortcutClient
+import Testing
+
+@MainActor
+@Suite(.timeLimit(.minutes(1)))
+struct ShortcutCaptureTests {
+    private let capture = ShortcutCapture()
+    private let pauses = Pauses()
+    private let stored = Stored()
+    private let start = ProcessInfo.processInfo.systemUptime
+
+    @Test
+    func `a chord is stored at its key press, and the pause lasts until that key comes up`() {
+        var keyboard = EventKeyboard()
+        begin()
+        #expect(pauses.active == 1)
+
+        #expect(capture.handle(keyboard.press(.leftOption, at: start)) == nil)
+        #expect(capture.handle(keyboard.keyDown(kVK_Space, at: start + 0.1)) == nil)
+
+        #expect(stored.triggers == [optionSpace])
+        #expect(capture.phase == .confirmed)
+        #expect(pauses.active == 1)
+
+        #expect(capture.handle(keyboard.keyDown(kVK_Space, isRepeat: true, at: start + 0.6)) == nil)
+        #expect(capture.handle(keyboard.release(.leftOption, at: start + 0.7)) != nil)
+        #expect(pauses.active == 1)
+        #expect(capture.handle(keyboard.keyUp(kVK_Space, at: start + 0.8)) == nil)
+        #expect(pauses.active == 0)
+
+        #expect(capture.handle(keyboard.keyDown(kVK_Space, at: start + 1)) != nil)
+        #expect(stored.triggers == [optionSpace])
+    }
+
+    @Test
+    func `a lone Fn is stored when the wait for a second press ends, and the pause ends with it`() {
+        var keyboard = EventKeyboard()
+        begin()
+
+        _ = capture.handle(keyboard.press(.function, at: start))
+        _ = capture.handle(keyboard.release(.function, at: start + 0.1))
+        #expect(stored.triggers == [])
+        #expect(pauses.active == 1)
+
+        capture.advance(to: start + 0.6)
+
+        #expect(stored.triggers == [fnAlone])
+        #expect(capture.phase == .confirmed)
+        #expect(pauses.active == 0)
+    }
+
+    @Test
+    func `the capture's own timer ends the wait for a second press`() async {
+        var keyboard = EventKeyboard()
+        begin()
+        let now = ProcessInfo.processInfo.systemUptime
+
+        _ = capture.handle(keyboard.press(.function, at: now))
+        _ = capture.handle(keyboard.release(.function, at: now + 0.01))
+        await wait { !stored.triggers.isEmpty }
+
+        #expect(stored.triggers == [fnAlone])
+        #expect(ProcessInfo.processInfo.systemUptime - now >= 0.41)
+    }
+
+    @Test
+    func `a double-tap of Fn is stored at the second press`() {
+        var keyboard = EventKeyboard()
+        begin()
+
+        _ = capture.handle(keyboard.press(.function, at: start))
+        _ = capture.handle(keyboard.release(.function, at: start + 0.1))
+        _ = capture.handle(keyboard.press(.function, at: start + 0.3))
+
+        #expect(stored.triggers == [.doubleTap(.function)])
+        #expect(pauses.active == 0)
+    }
+
+    @Test
+    func `a lone letter stores nothing and leaves the capture open, and Escape then cancels it`() {
+        let keyboard = EventKeyboard()
+        begin()
+
+        _ = capture.handle(keyboard.keyDown(kVK_ANSI_A, at: start))
+        _ = capture.handle(keyboard.keyUp(kVK_ANSI_A, at: start + 0.1))
+        capture.advance(to: start + 0.6)
+
+        #expect(listeningStatus == .hint)
+        #expect(pauses.active == 1)
+
+        #expect(capture.handle(keyboard.keyDown(kVK_Escape, at: start + 1)) == nil)
+        #expect(capture.phase == .idle)
+        #expect(capture.handle(keyboard.keyDown(kVK_Escape, isRepeat: true, at: start + 1.5)) == nil)
+        #expect(capture.handle(keyboard.keyUp(kVK_Escape, at: start + 1.6)) == nil)
+
+        #expect(stored.triggers == [])
+        #expect(pauses.active == 0)
+    }
+
+    @Test
+    func `cancelling ends the pause and passes later events on`() {
+        var keyboard = EventKeyboard()
+        begin()
+        _ = capture.handle(keyboard.press(.leftOption, at: start))
+
+        capture.cancel()
+
+        #expect(capture.phase == .idle)
+        #expect(pauses.active == 0)
+        #expect(capture.handle(keyboard.keyDown(kVK_Space, at: start + 0.1)) != nil)
+        #expect(stored.triggers == [])
+    }
+
+    @Test
+    func `a capture that is released in the middle of a recording ends its pause`() {
+        var keyboard = EventKeyboard()
+        var capture: ShortcutCapture? = ShortcutCapture()
+        capture?.begin(for: .dictate, suspend: pauses.begin, store: stored.append)
+        _ = capture?.handle(keyboard.press(.leftOption, at: start))
+        #expect(pauses.active == 1)
+
+        capture = nil
+
+        #expect(pauses.active == 0)
+    }
+
+    @Test
+    func `a click on the recorder while it listens does not start again`() {
+        begin()
+        begin()
+
+        #expect(pauses.begun == 1)
+        #expect(pauses.active == 1)
+    }
+
+    @Test
+    func `a new recording can begin while the key of the last one is still down`() {
+        var keyboard = EventKeyboard()
+        begin()
+        _ = capture.handle(keyboard.press(.leftOption, at: start))
+        _ = capture.handle(keyboard.keyDown(kVK_Space, at: start + 0.1))
+
+        begin()
+
+        #expect(capture.isListening)
+        #expect(pauses.begun == 2)
+        #expect(pauses.active == 1)
+    }
+
+    @Test
+    func `the confirmation ends by itself`() async {
+        var keyboard = EventKeyboard()
+        begin()
+        _ = capture.handle(keyboard.press(.function, at: start))
+        _ = capture.handle(keyboard.release(.function, at: start + 0.1))
+        _ = capture.handle(keyboard.press(.function, at: start + 0.2))
+        #expect(capture.phase == .confirmed)
+
+        await wait { capture.phase != .confirmed }
+
+        #expect(capture.phase == .idle)
+    }
+
+    private func wait(until condition: () -> Bool) async {
+        let giveUp = ProcessInfo.processInfo.systemUptime + 5
+        while !condition(), ProcessInfo.processInfo.systemUptime < giveUp { try? await Task.sleep(for: .milliseconds(10)) }
+    }
+
+    private var listeningStatus: ShortcutRecording.Status? {
+        if case let .listening(recording) = capture.phase { recording.status } else { nil }
+    }
+
+    private func begin() {
+        capture.begin(for: .dictate, suspend: pauses.begin, store: stored.append)
+    }
+}
+
+@MainActor
+@Suite(.timeLimit(.minutes(1)))
+struct ShortcutCaptureLifetimeTests {
+    private let capture = ShortcutCapture()
+    private let pauses = Pauses()
+    private let stored = Stored()
+    private let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.titled], backing: .buffered, defer: true)
+    private let responder: CaptureResponderView
+
+    init() {
+        window.isReleasedWhenClosed = false
+        responder = CaptureResponderView(capture: capture)
+        window.contentView?.addSubview(responder)
+        capture.begin(for: .dictate, suspend: pauses.begin, store: stored.append)
+        window.makeFirstResponder(responder)
+    }
+
+    @Test
+    func `a recorder that listens is the first responder of its window`() {
+        #expect(window.firstResponder === responder)
+        #expect(capture.isListening)
+        #expect(pauses.active == 1)
+    }
+
+    @Test
+    func `closing the window in the middle of a recording ends the capture and the pause`() {
+        window.close()
+
+        expectEnded()
+    }
+
+    @Test
+    func `removing the recorder from its window ends the capture and the pause`() {
+        responder.removeFromSuperview()
+
+        expectEnded()
+    }
+
+    @Test
+    func `a window that stops being the key window ends the capture and the pause`() {
+        NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: window)
+
+        expectEnded()
+    }
+
+    @Test
+    func `another view that takes the keyboard ends the capture and the pause`() {
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 100, height: 22))
+        window.contentView?.addSubview(field)
+
+        window.makeFirstResponder(field)
+
+        expectEnded()
+    }
+
+    @Test
+    func `a recorder that does not listen refuses the keyboard`() {
+        capture.cancel()
+
+        #expect(!responder.acceptsFirstResponder)
+    }
+
+    private func expectEnded(sourceLocation: SourceLocation = #_sourceLocation) {
+        #expect(capture.phase == .idle, sourceLocation: sourceLocation)
+        #expect(pauses.active == 0, sourceLocation: sourceLocation)
+        #expect(stored.triggers == [], sourceLocation: sourceLocation)
+    }
+}
+
+@MainActor
+struct InputEventFromNSEventTests {
+    @Test
+    func `key events from AppKit read the same as the events of the matcher's keyboard`() {
+        var events = EventKeyboard()
+        var inputs = ShortcutKeyboard()
+        let space = KeyCode(rawValue: UInt16(kVK_Space))!
+        let f13 = KeyCode(rawValue: UInt16(kVK_F13))!
+
+        #expect(InputEvent(events.press(.rightOption, at: 1)) == inputs.press(.rightOption, at: 1))
+        #expect(InputEvent(events.press(.function, at: 2)) == inputs.press(.function, at: 2))
+        #expect(InputEvent(events.keyDown(kVK_Space, at: 3)) == inputs.press(space, at: 3))
+        #expect(InputEvent(events.keyDown(kVK_Space, isRepeat: true, at: 4)) == inputs.autoRepeat(space, at: 4))
+        #expect(InputEvent(events.keyUp(kVK_Space, at: 5)) == inputs.release(space, at: 5))
+        #expect(InputEvent(events.release(.rightOption, at: 6)) == inputs.release(.rightOption, at: 6))
+        #expect(InputEvent(events.release(.function, at: 7)) == inputs.release(.function, at: 7))
+        #expect(InputEvent(events.keyDown(kVK_F13, at: 8)) == inputs.press(f13, at: 8))
+    }
+
+    @Test
+    func `Caps Lock and events that are not from the keyboard are not input`() {
+        let capsLock = NSEvent.keyEvent(
+            with: .flagsChanged, location: .zero, modifierFlags: .capsLock, timestamp: 0, windowNumber: 0, context: nil,
+            characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: UInt16(kVK_CapsLock)
+        )!
+        let click = NSEvent.mouseEvent(
+            with: .leftMouseDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+            eventNumber: 0, clickCount: 1, pressure: 1
+        )!
+
+        #expect(InputEvent(capsLock) == nil)
+        #expect(InputEvent(click) == nil)
+    }
+}
+
+@MainActor
+private final class Pauses {
+    private(set) var begun = 0
+    private(set) var active = 0
+
+    func begin() -> ShortcutSuspension? {
+        begun += 1
+        active += 1
+        return ShortcutSuspension { [weak self] in self?.active -= 1 }
+    }
+}
+
+@MainActor
+private final class Stored {
+    private(set) var triggers: [ShortcutTrigger] = []
+
+    func append(_ trigger: ShortcutTrigger) {
+        triggers.append(trigger)
+    }
+}
+
+private let fnAlone = ShortcutTrigger.chord(SingleKey.function.chord)
+private let optionSpace = ShortcutTrigger.chord(KeyChord(modifiers: ModifierSet(option: .either), key: KeyCode(rawValue: UInt16(kVK_Space))!))
