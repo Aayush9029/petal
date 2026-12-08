@@ -101,6 +101,12 @@ public extension SharedKey where Self == AppStorageKey<ShortcutTriggerMode>.Defa
     }
 }
 
+public extension SharedKey where Self == AppStorageKey<ShortcutSetting>.Default {
+    static var pushToTalkShortcut: Self {
+        Self[.appStorage("push_to_talk_shortcut"), default: ShortcutSetting.legacyPushToTalk]
+    }
+}
+
 public extension SharedKey where Self == AppStorageKey<Double>.Default {
     static var doubleTapInterval: Self {
         Self[.appStorage("double_tap_interval"), default: 0.4]
