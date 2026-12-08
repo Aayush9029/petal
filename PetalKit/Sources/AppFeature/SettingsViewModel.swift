@@ -4,7 +4,6 @@ import Dependencies
 import Foundation
 import FoundationModelClient
 import HistoryClient
-import KeyboardShortcuts
 import LogClient
 import ModelDownloadFeature
 import Observation
