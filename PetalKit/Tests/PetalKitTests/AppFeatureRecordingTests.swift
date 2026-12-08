@@ -423,6 +423,19 @@ struct AppFeatureRecordingTests {
     }
 
     @Test
+    func `a stored trigger that dictation refuses, such as a bare letter written by hand, is not served`() {
+        let served = Mutex<[[ShortcutAction: ShortcutTrigger]]>([])
+        let model = makeModel {
+            $0.shortcutClient.serve = { triggers, _ in served.withLock { $0.append(triggers) } }
+        }
+        model.$pushToTalkShortcut.withLock { $0 = ShortcutSetting(rawValue: #"{"kind":"chord","key":0}"#)! }
+
+        model.serveShortcuts()
+
+        expectNoDifference(served.withLock { $0 }, [[:]])
+    }
+
+    @Test
     func `the stored shortcut is served again on every permission poll`() async {
         let clock = TestClock()
         let served = Mutex(0)
