@@ -6,6 +6,7 @@ import DownloadClient
 import FloatingCapsuleClient
 import Foundation
 import HistoryClient
+import KeyboardClient
 import LogClient
 import PermissionsClient
 import Shared
@@ -180,6 +181,91 @@ struct AppFeatureRecordingTests {
 
         expectNoDifference(log.entries, ["start", "stop"])
         expectNoDifference(model.sessionState, .idle)
+    }
+
+    @Test
+    func `a hands-free recording keeps running on the press and stops on the release`() async {
+        let log = RecordingLog()
+        let model = makeRecordingModel(log: log)
+        await model.pushToTalkKeyDown(at: pressTime)
+        await model.pushToTalkKeyUp(at: pressTime.addingTimeInterval(0.1))
+
+        await model.pushToTalkKeyDown(at: pressTime.addingTimeInterval(5))
+        expectNoDifference(log.entries, ["start"])
+        expectNoDifference(model.sessionState, .recording)
+        await model.pushToTalkKeyUp(at: pressTime.addingTimeInterval(5.1))
+
+        expectNoDifference(log.entries, ["start", "stop"])
+        expectNoDifference(model.sessionState, .idle)
+    }
+
+    @Test
+    func `an abandoned press disarms the stop and leaves a hands-free recording running`() async {
+        let log = RecordingLog()
+        let model = makeRecordingModel(log: log)
+        await model.pushToTalkKeyDown(at: pressTime)
+        await model.pushToTalkKeyUp(at: pressTime.addingTimeInterval(0.1))
+
+        await model.pushToTalkKeyDown(at: pressTime.addingTimeInterval(5))
+        await model.pushToTalkAbandoned()
+        await model.pushToTalkKeyUp(at: pressTime.addingTimeInterval(5.1))
+        expectNoDifference(log.entries, ["start"])
+        expectNoDifference(model.sessionState, .recording)
+
+        await model.pushToTalkKeyDown(at: pressTime.addingTimeInterval(9))
+        await model.pushToTalkKeyUp(at: pressTime.addingTimeInterval(9.1))
+        expectNoDifference(log.entries, ["start", "stop"])
+    }
+
+    @Test
+    func `a press while the cancel prompt shows dismisses the prompt, and its release stops a hands-free recording`() async throws {
+        let log = RecordingLog()
+        let prompt = AsyncGate()
+        let keys = Mutex<KeyPressHandler?>(nil)
+        let model = makeRecordingModel(log: log) {
+            $0.keyboardClient.start = { handler in keys.withLock { $0 = handler } }
+            $0.floatingCapsuleClient.showCancelConfirmation = { await prompt.wait() }
+        }
+        model.registerKeyboardMonitor()
+        let keyPressed = try #require(keys.withLock { $0 })
+        await model.pushToTalkKeyDown(at: pressTime)
+        await model.pushToTalkKeyUp(at: pressTime.addingTimeInterval(0.1))
+
+        #expect(keyPressed(.escape))
+        await model.pushToTalkKeyDown(at: pressTime.addingTimeInterval(5))
+        #expect(!keyPressed(.character("y")))
+        expectNoDifference(log.entries, ["start"])
+        await model.pushToTalkKeyUp(at: pressTime.addingTimeInterval(5.1))
+
+        expectNoDifference(log.entries, ["start", "stop"])
+        await prompt.open()
+    }
+
+    @Test
+    func `a release while the cancel prompt shows keeps a held recording running until the next press and release`() async throws {
+        let log = RecordingLog()
+        let prompt = AsyncGate()
+        let keys = Mutex<KeyPressHandler?>(nil)
+        let model = makeRecordingModel(log: log) {
+            $0.keyboardClient.start = { handler in keys.withLock { $0 = handler } }
+            $0.floatingCapsuleClient.showCancelConfirmation = { await prompt.wait() }
+        }
+        model.registerKeyboardMonitor()
+        let keyPressed = try #require(keys.withLock { $0 })
+        await model.pushToTalkKeyDown(at: pressTime)
+
+        #expect(keyPressed(.escape))
+        await model.pushToTalkKeyUp(at: pressTime.addingTimeInterval(3))
+        expectNoDifference(model.sessionState, .recording)
+        await model.pushToTalkKeyDown(at: pressTime.addingTimeInterval(5))
+        await model.pushToTalkAbandoned()
+        expectNoDifference(log.entries, ["start"])
+        expectNoDifference(model.sessionState, .recording)
+
+        await model.pushToTalkKeyDown(at: pressTime.addingTimeInterval(8))
+        await model.pushToTalkKeyUp(at: pressTime.addingTimeInterval(8.1))
+        expectNoDifference(log.entries, ["start", "stop"])
+        await prompt.open()
     }
 
     @Test

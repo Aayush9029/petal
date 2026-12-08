@@ -15,6 +15,7 @@ extension AppModel {
         case idle
         case pressed(Date)
         case latched
+        case stopArmed
     }
 
     enum RecordingEnd: Equatable {
@@ -55,26 +56,35 @@ extension AppModel {
         switch recordingShortcut {
         case .idle:
             await startRecording(.shortcut(pressedAt: time))
-        case .latched:
-            await endRecording(.transcribe)
-        case .pressed:
+        case .pressed, .latched:
+            recordingShortcut = .stopArmed
+        case .stopArmed:
             break
         }
     }
 
     func pushToTalkKeyUp(at time: Date) async {
-        guard cancelConfirmationTimerTask == nil, case let .pressed(start) = recordingShortcut else { return }
-        if time.timeIntervalSince(start) < pushToTalkThreshold.seconds {
+        guard cancelConfirmationTimerTask == nil else { return }
+        switch recordingShortcut {
+        case let .pressed(start) where time.timeIntervalSince(start) < pushToTalkThreshold.seconds:
             recordingShortcut = .latched
             menuTransientMessage = nil
-        } else {
+        case .pressed, .stopArmed:
             await endRecording(.transcribe)
+        case .idle, .latched:
+            break
         }
     }
 
     func pushToTalkAbandoned() async {
-        guard case .pressed = recordingShortcut else { return }
-        await endRecording(.cancel)
+        switch recordingShortcut {
+        case .pressed:
+            await endRecording(.cancel)
+        case .stopArmed:
+            recordingShortcut = .latched
+        case .idle, .latched:
+            break
+        }
     }
 
     func startRecordingFromDeepLink() async {
