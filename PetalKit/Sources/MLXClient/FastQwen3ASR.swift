@@ -255,7 +255,13 @@ private struct FastQwen3EncoderLayer {
     }
 
     @inline(__always)
-    func forward(_ x: MLXArray, preNormed: MLXArray, nextLNWeight: MLXArray, nextLNBias: MLXArray) -> (residual: MLXArray, nextNormed: MLXArray) {
+    func forward(
+        _ x: MLXArray,
+        preNormed: MLXArray,
+        mask: MLXFast.ScaledDotProductAttentionMaskMode = .none,
+        nextLNWeight: MLXArray,
+        nextLNBias: MLXArray
+    ) -> (residual: MLXArray, nextNormed: MLXArray) {
         let B = x.dim(0)
         let L = x.dim(1)
         let qkv = qkvProj(preNormed)
@@ -270,7 +276,7 @@ private struct FastQwen3EncoderLayer {
             .transposed(0, 2, 1, 3)
 
         let attn = MLXFast.scaledDotProductAttention(
-            queries: q, keys: k, values: v, scale: scale, mask: .none
+            queries: q, keys: k, values: v, scale: scale, mask: mask
         ).transposed(0, 2, 1, 3).reshaped(B, L, embedDim)
 
         let attnOut = outProj(attn)
@@ -371,14 +377,17 @@ private final class FastQwen3AudioEncoder {
         return all
     }
 
-    private func runTransformerBatch(_ batchIn: MLXArray) -> MLXArray {
+    private func runTransformerBatch(
+        _ batchIn: MLXArray,
+        mask: MLXFast.ScaledDotProductAttentionMaskMode = .none
+    ) -> MLXArray {
         var residual = batchIn
         var normed = MLXFast.layerNorm(residual, weight: layers[0].selfAttnLNWeight, bias: layers[0].selfAttnLNBias, eps: 1e-5)
         let lastIdx = layers.count - 1
         for i in 0..<layers.count {
             let nextW = (i < lastIdx) ? layers[i + 1].selfAttnLNWeight : lnPostW
             let nextB = (i < lastIdx) ? layers[i + 1].selfAttnLNBias : lnPostB
-            let out = layers[i].forward(residual, preNormed: normed, nextLNWeight: nextW, nextLNBias: nextB)
+            let out = layers[i].forward(residual, preNormed: normed, mask: mask, nextLNWeight: nextW, nextLNBias: nextB)
             residual = out.residual
             normed = out.nextNormed
         }
@@ -547,22 +556,33 @@ private final class FastQwen3AudioEncoder {
         let numFullWindows = totalTokens / fullWindowTokens
         let tailTokens = totalTokens % fullWindowTokens
 
-        var parts: [MLXArray] = []
-        if numFullWindows > 0 {
-            let fullBatch = hiddenStates[0..<(numFullWindows * fullWindowTokens)]
-                .reshaped(numFullWindows, fullWindowTokens, dModel)
-            let encodedFull = runTransformerBatch(fullBatch)
-            parts.append(encodedFull.reshaped(numFullWindows * fullWindowTokens, dModel))
-        }
-        if tailTokens > 0 {
-            let tailBatch = hiddenStates[(numFullWindows * fullWindowTokens)..<totalTokens]
-                .expandedDimensions(axis: 0)
-            let encodedTail = runTransformerBatch(tailBatch).squeezed(axis: 0)
-            parts.append(encodedTail)
+        var out: MLXArray
+        if tailTokens == 0 {
+            let fullBatch = hiddenStates.reshaped(numFullWindows, fullWindowTokens, dModel)
+            out = runTransformerBatch(fullBatch).reshaped(totalTokens, dModel)
+        } else if numFullWindows == 0 {
+            let tailBatch = hiddenStates.expandedDimensions(axis: 0)
+            out = runTransformerBatch(tailBatch).squeezed(axis: 0)
+        } else {
+            // Unify full + tail windows into one batched 24-layer pass with a boolean key mask
+            // so padded tail positions receive zero attention weight without reading encoder weights twice.
+            let numWindows = numFullWindows + 1
+            let padTokens = fullWindowTokens - tailTokens
+            let paddedHidden = MLX.padded(
+                hiddenStates,
+                widths: [IntOrPair((0, padTokens)), IntOrPair((0, 0))]
+            ).reshaped(numWindows, fullWindowTokens, dModel)
+            let validLens = MLXArray(
+                Array(repeating: Int32(fullWindowTokens), count: numFullWindows) + [Int32(tailTokens)]
+            ).reshaped(numWindows, 1, 1, 1)
+            let kPos = MLXArray(Int32(0)..<Int32(fullWindowTokens)).reshaped(1, 1, 1, fullWindowTokens)
+            let keyMask = kPos .< validLens
+
+            let encoded = runTransformerBatch(paddedHidden, mask: .array(keyMask))
+            out = encoded.reshaped(numWindows * fullWindowTokens, dModel)[0..<totalTokens]
         }
 
         // Post-processing (ln_post was already fused into the final encoder layer's residual+LayerNorm!)
-        var out = parts.count == 1 ? parts[0] : MLX.concatenated(parts, axis: 0)
         out = compiledGelu(proj1(out))
         return proj2(out)
     }
@@ -572,33 +592,28 @@ private final class FastQwen3AudioEncoder {
 
 private struct FastQwen3DecoderLayer: @unchecked Sendable {
     let inputNormW: MLXArray
-    let qProj: FastLinear
-    let kProj: FastLinear
-    let vProj: FastLinear
+    let qkvProj: FastLinear
     let qNormW: MLXArray
     let kNormW: MLXArray
     let oProj: FastLinear
     let postNormW: MLXArray
-    let gateProj: FastLinear
-    let upProj: FastLinear
+    let gateUpProj: FastLinear
     let downProj: FastLinear
 
     let numHeads: Int
     let numKvHeads: Int
     let headDim: Int
     let qDim: Int
+    let kvDim: Int
     let scale: Float
     let ropeTheta: Float
     let eps: Float
 
     var arrays: [MLXArray] {
         var all = [inputNormW, qNormW, kNormW, postNormW]
-        all.append(contentsOf: qProj.arrays)
-        all.append(contentsOf: kProj.arrays)
-        all.append(contentsOf: vProj.arrays)
+        all.append(contentsOf: qkvProj.arrays)
         all.append(contentsOf: oProj.arrays)
-        all.append(contentsOf: gateProj.arrays)
-        all.append(contentsOf: upProj.arrays)
+        all.append(contentsOf: gateUpProj.arrays)
         all.append(contentsOf: downProj.arrays)
         return all
     }
@@ -612,9 +627,10 @@ private struct FastQwen3DecoderLayer: @unchecked Sendable {
         ropeOffset: MLXArray? = nil,
         nextNormW: MLXArray
     ) -> (residual: MLXArray, nextNormed: MLXArray) {
-        var q = MLX.unflatten(qProj(normed), axis: -1, shape: [numHeads, headDim])
-        var k = MLX.unflatten(kProj(normed), axis: -1, shape: [numKvHeads, headDim])
-        let v = MLX.unflatten(vProj(normed), axis: -1, shape: [numKvHeads, headDim]).transposed(0, 2, 1, 3)
+        let qkvParts = MLX.split(qkvProj(normed), indices: [qDim, qDim + kvDim], axis: -1)
+        var q = MLX.unflatten(qkvParts[0], axis: -1, shape: [numHeads, headDim])
+        var k = MLX.unflatten(qkvParts[1], axis: -1, shape: [numKvHeads, headDim])
+        let v = MLX.unflatten(qkvParts[2], axis: -1, shape: [numKvHeads, headDim]).transposed(0, 2, 1, 3)
 
         q = MLXFast.rmsNorm(q, weight: qNormW, eps: eps).transposed(0, 2, 1, 3)
         k = MLXFast.rmsNorm(k, weight: kNormW, eps: eps).transposed(0, 2, 1, 3)
@@ -635,7 +651,7 @@ private struct FastQwen3DecoderLayer: @unchecked Sendable {
 
         let oOut = oProj(attnOut)
         let mid = compiledAddRMSNorm1e6([residual, oOut, postNormW])
-        let mlpOut = downProj(compiledSwiGLU(gateProj(mid[1]), upProj(mid[1])))
+        let mlpOut = downProj(compiledSwiGLUSplit(gateUpProj(mid[1])))
         let end = compiledAddRMSNorm1e6([mid[0], mlpOut, nextNormW])
         return (end[0], end[1])
     }
@@ -646,9 +662,10 @@ private struct FastQwen3DecoderLayer: @unchecked Sendable {
         normed: MLXArray,
         nextNormW: MLXArray
     ) -> (residual: MLXArray, nextNormed: MLXArray, k: MLXArray, v: MLXArray) {
-        var q = MLX.unflatten(qProj(normed), axis: -1, shape: [numHeads, headDim])
-        var k = MLX.unflatten(kProj(normed), axis: -1, shape: [numKvHeads, headDim])
-        let v = MLX.unflatten(vProj(normed), axis: -1, shape: [numKvHeads, headDim]).transposed(0, 2, 1, 3)
+        let qkvParts = MLX.split(qkvProj(normed), indices: [qDim, qDim + kvDim], axis: -1)
+        var q = MLX.unflatten(qkvParts[0], axis: -1, shape: [numHeads, headDim])
+        var k = MLX.unflatten(qkvParts[1], axis: -1, shape: [numKvHeads, headDim])
+        let v = MLX.unflatten(qkvParts[2], axis: -1, shape: [numKvHeads, headDim]).transposed(0, 2, 1, 3)
 
         q = MLXFast.rmsNorm(q, weight: qNormW, eps: eps).transposed(0, 2, 1, 3)
         k = MLXFast.rmsNorm(k, weight: kNormW, eps: eps).transposed(0, 2, 1, 3)
@@ -662,7 +679,7 @@ private struct FastQwen3DecoderLayer: @unchecked Sendable {
 
         let oOut = oProj(attnOut)
         let mid = compiledAddRMSNorm1e6([residual, oOut, postNormW])
-        let mlpOut = downProj(compiledSwiGLU(gateProj(mid[1]), upProj(mid[1])))
+        let mlpOut = downProj(compiledSwiGLUSplit(gateUpProj(mid[1])))
         let end = compiledAddRMSNorm1e6([mid[0], mlpOut, nextNormW])
         return (end[0], end[1], k, v)
     }
@@ -762,6 +779,7 @@ final class FastQwen3ASREngine: @unchecked Sendable {
 
         let tc = config.textConfig
         let qDim = tc.numAttentionHeads * tc.headDim
+        let kvDim = tc.numKeyValueHeads * tc.headDim
         let scale = pow(Float(tc.headDim), -0.5)
 
         var builtLayers: [FastQwen3DecoderLayer] = []
@@ -778,28 +796,28 @@ final class FastQwen3ASREngine: @unchecked Sendable {
             let qP = try FastLinear.load(prefix: "\(p).self_attn.q_proj", from: weights, groupSize: groupSize, bits: bits, mode: mode)
             let kP = try FastLinear.load(prefix: "\(p).self_attn.k_proj", from: weights, groupSize: groupSize, bits: bits, mode: mode)
             let vP = try FastLinear.load(prefix: "\(p).self_attn.v_proj", from: weights, groupSize: groupSize, bits: bits, mode: mode)
+            let qkvP = try FastLinear.fuse([qP, kP, vP])
             let oP = try FastLinear.load(prefix: "\(p).self_attn.o_proj", from: weights, groupSize: groupSize, bits: bits, mode: mode)
 
             let gateP = try FastLinear.load(prefix: "\(p).mlp.gate_proj", from: weights, groupSize: groupSize, bits: bits, mode: mode)
             let upP = try FastLinear.load(prefix: "\(p).mlp.up_proj", from: weights, groupSize: groupSize, bits: bits, mode: mode)
+            let gateUpP = try FastLinear.fuse([gateP, upP])
             let downP = try FastLinear.load(prefix: "\(p).mlp.down_proj", from: weights, groupSize: groupSize, bits: bits, mode: mode)
 
             builtLayers.append(FastQwen3DecoderLayer(
                 inputNormW: inNorm,
-                qProj: qP,
-                kProj: kP,
-                vProj: vP,
+                qkvProj: qkvP,
                 qNormW: qNorm,
                 kNormW: kNorm,
                 oProj: oP,
                 postNormW: postNorm,
-                gateProj: gateP,
-                upProj: upP,
+                gateUpProj: gateUpP,
                 downProj: downP,
                 numHeads: tc.numAttentionHeads,
                 numKvHeads: tc.numKeyValueHeads,
                 headDim: tc.headDim,
                 qDim: qDim,
+                kvDim: kvDim,
                 scale: scale,
                 ropeTheta: tc.ropeTheta,
                 eps: tc.rmsNormEps
@@ -837,19 +855,21 @@ final class FastQwen3ASREngine: @unchecked Sendable {
         if let lmHead { toEval.append(contentsOf: lmHead.arrays) }
         eval(toEval)
 
-        // Build shapeless-compiled L=1 decode segments (entry, N-1 bridges, exit).
-        // Traced ONCE during warmup (B=1) and reused with ZERO recompilation for any batch size B >= 1.
+        // Build shape-cached compiled L=1 decode segments (entry, N-1 bridges, exit).
+        // Cached per batch size B (B=1 traced during warmup; larger B cached on first multi-chunk decode).
+        // Using shape-specialized compile enables MLX.split over fused QKV and Gate+Up projections.
         let embRef = self.embedTokens
         let layer0 = builtLayers[0]
         let rmsEps = tc.rmsNormEps
-        self.compiledEntry = MLX.compile(shapeless: true) { args in
+        self.compiledEntry = MLX.compile { args in
             // args: [tokenIds [B, 1], posOffset [B] int32]
             let residual = embRef.embed(args[0])
             let posOffset = args[1]
             let normed = MLXFast.rmsNorm(residual, weight: layer0.inputNormW, eps: rmsEps)
-            var q = MLX.unflatten(layer0.qProj(normed), axis: -1, shape: [layer0.numHeads, layer0.headDim])
-            var k = MLX.unflatten(layer0.kProj(normed), axis: -1, shape: [layer0.numKvHeads, layer0.headDim])
-            let v = MLX.unflatten(layer0.vProj(normed), axis: -1, shape: [layer0.numKvHeads, layer0.headDim]).transposed(0, 2, 1, 3)
+            let qkvParts = MLX.split(layer0.qkvProj(normed), indices: [layer0.qDim, layer0.qDim + layer0.kvDim], axis: -1)
+            var q = MLX.unflatten(qkvParts[0], axis: -1, shape: [layer0.numHeads, layer0.headDim])
+            var k = MLX.unflatten(qkvParts[1], axis: -1, shape: [layer0.numKvHeads, layer0.headDim])
+            let v = MLX.unflatten(qkvParts[2], axis: -1, shape: [layer0.numKvHeads, layer0.headDim]).transposed(0, 2, 1, 3)
             q = MLXFast.rmsNorm(q, weight: layer0.qNormW, eps: rmsEps).transposed(0, 2, 1, 3)
             k = MLXFast.rmsNorm(k, weight: layer0.kNormW, eps: rmsEps).transposed(0, 2, 1, 3)
             q = MLXFast.RoPE(q, dimensions: layer0.headDim, traditional: false, base: layer0.ropeTheta, scale: 1.0, offset: posOffset)
@@ -862,19 +882,21 @@ final class FastQwen3ASREngine: @unchecked Sendable {
         for i in 0..<(builtLayers.count - 1) {
             let cur = builtLayers[i]
             let nxt = builtLayers[i + 1]
-            bridges.append(MLX.compile(shapeless: true) { args in
+            bridges.append(MLX.compile { args in
                 // args: [residual [B, 1, D], attnOut [B, H, 1, Dh], posOffset [B] int32]
                 let residual = args[0]
                 let attn = args[1].transposed(0, 2, 1, 3).flattened(start: 2, end: 3)
                 let posOffset = args[2]
                 let h = residual + cur.oProj(attn)
                 let postNormed = MLXFast.rmsNorm(h, weight: cur.postNormW, eps: rmsEps)
-                let act = silu(cur.gateProj(postNormed)) * cur.upProj(postNormed)
+                let gateUp = MLX.split(cur.gateUpProj(postNormed), parts: 2, axis: -1)
+                let act = silu(gateUp[0]) * gateUp[1]
                 let nextRes = h + cur.downProj(act)
                 let nextNormed = MLXFast.rmsNorm(nextRes, weight: nxt.inputNormW, eps: rmsEps)
-                var q = MLX.unflatten(nxt.qProj(nextNormed), axis: -1, shape: [nxt.numHeads, nxt.headDim])
-                var k = MLX.unflatten(nxt.kProj(nextNormed), axis: -1, shape: [nxt.numKvHeads, nxt.headDim])
-                let v = MLX.unflatten(nxt.vProj(nextNormed), axis: -1, shape: [nxt.numKvHeads, nxt.headDim]).transposed(0, 2, 1, 3)
+                let qkvParts = MLX.split(nxt.qkvProj(nextNormed), indices: [nxt.qDim, nxt.qDim + nxt.kvDim], axis: -1)
+                var q = MLX.unflatten(qkvParts[0], axis: -1, shape: [nxt.numHeads, nxt.headDim])
+                var k = MLX.unflatten(qkvParts[1], axis: -1, shape: [nxt.numKvHeads, nxt.headDim])
+                let v = MLX.unflatten(qkvParts[2], axis: -1, shape: [nxt.numKvHeads, nxt.headDim]).transposed(0, 2, 1, 3)
                 q = MLXFast.rmsNorm(q, weight: nxt.qNormW, eps: rmsEps).transposed(0, 2, 1, 3)
                 k = MLXFast.rmsNorm(k, weight: nxt.kNormW, eps: rmsEps).transposed(0, 2, 1, 3)
                 q = MLXFast.RoPE(q, dimensions: nxt.headDim, traditional: false, base: nxt.ropeTheta, scale: 1.0, offset: posOffset)
@@ -887,13 +909,14 @@ final class FastQwen3ASREngine: @unchecked Sendable {
         let lastLayer = builtLayers[builtLayers.count - 1]
         let finalW = SendableMLXArray(value: self.finalNormW)
         let lmHeadRef = self.lmHead
-        self.compiledExit = MLX.compile(shapeless: true) { args in
+        self.compiledExit = MLX.compile { args in
             // args: [residual [B, 1, D], attnOut [B, H, 1, Dh]]
             let residual = args[0]
             let attn = args[1].transposed(0, 2, 1, 3).flattened(start: 2, end: 3)
             let h = residual + lastLayer.oProj(attn)
             let postNormed = MLXFast.rmsNorm(h, weight: lastLayer.postNormW, eps: rmsEps)
-            let act = silu(lastLayer.gateProj(postNormed)) * lastLayer.upProj(postNormed)
+            let gateUp = MLX.split(lastLayer.gateUpProj(postNormed), parts: 2, axis: -1)
+            let act = silu(gateUp[0]) * gateUp[1]
             let finalRes = h + lastLayer.downProj(act)
             let finalNormed = MLXFast.rmsNorm(finalRes, weight: finalW.value, eps: rmsEps)
             let logits = lmHeadRef != nil ? lmHeadRef!(finalNormed) : embRef.asLinear(finalNormed)
@@ -901,7 +924,7 @@ final class FastQwen3ASREngine: @unchecked Sendable {
         }
     }
 
-    /// Minimal warmup that compiles all encoder, prefill, and shapeless decode Metal shaders.
+    /// Minimal warmup that compiles all encoder, prefill, and B=1 decode Metal shaders.
     func warmup() async {
         _ = await wiredTicket.start()
         let tinyAudio = MLXArray.zeros([3200], dtype: .float32)
@@ -1021,7 +1044,7 @@ final class FastQwen3ASREngine: @unchecked Sendable {
     }
 
     private func decodeOneToken(_ tokenArr: MLXArray, caches: [FastKVCache]) -> MLXArray {
-        // Use rank-1 [1] offset so B=1 and batched B>1 share the exact same shapeless-compiled graphs!
+        // Use rank-1 [1] offset so B=1 and batched B>1 share the same compiled graph signature.
         let posArr = MLXArray([Int32(caches[0].offset)])
         return decodeStepCompiled(tokenArr, posArr: posArr, mask: .none, caches: caches)
     }
@@ -1301,7 +1324,7 @@ final class FastQwen3ASREngine: @unchecked Sendable {
             guard var next = nextHolder else { break }
 
             // Compact the active batch whenever any chunk finishes so remaining steps run at smaller B
-            // (zero recompilation because all decode segments are shapeless-compiled).
+            // (shape-cached per active batch size B).
             if keepSlots.count < currentB {
                 let keepIdx = MLXArray(keepSlots.map(Int32.init))
                 next = next[keepIdx]
