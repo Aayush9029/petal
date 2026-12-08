@@ -1,11 +1,11 @@
 import Dependencies
 import Foundation
 import FoundationModelClient
-import KeyboardShortcuts
 import ModelDownloadFeature
 import Observation
 import PermissionsClient
 import Shared
+import ShortcutClient
 import SoundClient
 
 @MainActor
@@ -106,7 +106,7 @@ public final class OnboardingModel {
         case .welcome, .historyRetention: false
         case .cleanup: cleanupDownload.state.isActive
         case .model: selectedModelOption == nil
-        case .shortcut: !shortcut.isConfigured
+        case .shortcut: ShortcutAction.dictate.trigger(in: shortcut) == nil
         case .microphone: false
         case .accessibility: false
         case .download: modelDownloadViewModel.state.isActive
@@ -155,6 +155,7 @@ public final class OnboardingModel {
     public var onCompleted: (@MainActor () -> Void)?
     public var onMinimize: (@MainActor () -> Void)?
     public var onShortcutRecorded: (@MainActor () -> Void)?
+    public var suspendShortcuts: (@MainActor () -> ShortcutSuspension?)?
 
     @ObservationIgnored @Dependency(\.permissionsClient) private var permissionsClient
     @ObservationIgnored @Dependency(\.foundationModelClient) private var foundationModelClient
@@ -163,7 +164,7 @@ public final class OnboardingModel {
     @ObservationIgnored @Shared(.hasCompletedSetup) private var hasCompletedSetup
 
     @ObservationIgnored @Dependency(\.soundClient) private var soundClient
-    @ObservationIgnored @Dependency(\.recordingShortcut) private var recordingShortcut
+    @ObservationIgnored @Shared(.pushToTalkShortcut) private var pushToTalkShortcut: ShortcutSetting
     @ObservationIgnored @Dependency(\.date.now) private var now
     @ObservationIgnored private var lastPageTransitionDate: Date?
     @ObservationIgnored private let isPreviewMode: Bool
@@ -203,13 +204,10 @@ public final class OnboardingModel {
         cleanupModel.isLocal && !cleanupDownload.state.isDownloaded
     }
 
-    public var shortcut: RecordedShortcut {
-        get {
-            access(keyPath: \.shortcut)
-            return recordingShortcut.current()
-        }
+    public var shortcut: ShortcutSetting {
+        get { pushToTalkShortcut }
         set {
-            withMutation(keyPath: \.shortcut) { recordingShortcut.record(newValue) }
+            $pushToTalkShortcut.withLock { $0 = newValue }
             onShortcutRecorded?()
         }
     }

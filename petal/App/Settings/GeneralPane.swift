@@ -1,6 +1,7 @@
 import AppFeature
 import KeyboardShortcuts
 import Shared
+import ShortcutClient
 import SwiftUI
 
 struct GeneralPane: View {
@@ -15,7 +16,14 @@ struct GeneralPane: View {
                     symbol: "keyboard",
                     tint: .indigo
                 ) {
-                    UnifiedShortcutRecorder(shortcut: $viewModel.shortcut)
+                    VStack(alignment: .trailing, spacing: 4) {
+                        ShortcutRecorder(setting: $viewModel.shortcut, suspend: { viewModel.suspendShortcuts() })
+                        if viewModel.shortcutNeedsAccessibility {
+                            Text("This shortcut needs Accessibility access.")
+                                .font(.caption)
+                                .foregroundStyle(.orange)
+                        }
+                    }
                 }
 
                 SettingsCardDivider()

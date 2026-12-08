@@ -321,15 +321,16 @@ extension AppModel {
         }
     }
 
-    func shortcutRecorded() {
-        recordingShortcutClient.resolvePasteConflict()
-        serveShortcuts()
-    }
-
     func serveShortcuts() {
         guard !isPreviewMode else { return }
         let trigger = shortcutSuspensions > 0 ? nil : ShortcutAction.dictate.trigger(in: pushToTalkShortcut)
         shortcutClient.serve(trigger.map { [.dictate: $0] } ?? [:], accessibilityAuthorized)
+    }
+
+    func shortcutRecorded() {
+        guard !isPreviewMode else { return }
+        pasteShortcut.yield(to: pushToTalkShortcut)
+        serveShortcuts()
     }
 
     func suspendShortcuts() -> ShortcutSuspension {

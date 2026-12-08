@@ -12,6 +12,7 @@ import PasteClient
 import PermissionsClient
 import RouterFeature
 import Shared
+import ShortcutClient
 import SwiftNavigation
 
 @MainActor
@@ -40,7 +41,7 @@ public final class SettingsViewModel {
     @ObservationIgnored @Shared(.showLiveTranscript) public var showLiveTranscript
     @ObservationIgnored @Shared(.duckSystemAudioDuringRecording) public var duckSystemAudioDuringRecording
     @ObservationIgnored @Shared(.pushToTalkThreshold) public var pushToTalkThreshold: PushToTalkThreshold
-    @ObservationIgnored @SharedReader(.pushToTalkShortcut) private var pushToTalkShortcut: ShortcutSetting
+    @ObservationIgnored @Shared(.pushToTalkShortcut) private var pushToTalkShortcut: ShortcutSetting
     @ObservationIgnored @Shared(.selectedAudioInputDeviceID) private var selectedAudioInputDeviceID
     public var microphoneAuthorized: Bool { appModel.microphoneAuthorized }
     public var accessibilityAuthorized: Bool { appModel.accessibilityAuthorized }
@@ -71,15 +72,21 @@ public final class SettingsViewModel {
 
     public var logFileURL: URL? { logClient.logFileURL() }
 
-    public var shortcut: RecordedShortcut {
-        get {
-            access(keyPath: \.shortcut)
-            return recordingShortcut.current()
-        }
+    public var shortcut: ShortcutSetting {
+        get { pushToTalkShortcut }
         set {
-            withMutation(keyPath: \.shortcut) { recordingShortcut.record(newValue) }
+            $pushToTalkShortcut.withLock { $0 = newValue }
             appModel.shortcutRecorded()
         }
+    }
+
+    public func suspendShortcuts() -> ShortcutSuspension {
+        appModel.suspendShortcuts()
+    }
+
+    public var shortcutNeedsAccessibility: Bool {
+        guard !accessibilityAuthorized, case .eventTap? = ShortcutAction.dictate.trigger(in: pushToTalkShortcut)?.route else { return false }
+        return true
     }
 
     public var shortcutDescription: String {
@@ -145,7 +152,6 @@ public final class SettingsViewModel {
     private let appModel: AppModel
     @ObservationIgnored @Dependency(\.permissionsClient) private var permissionsClient
     @ObservationIgnored @Dependency(\.audioClient) private var audioClient
-    @ObservationIgnored @Dependency(\.recordingShortcut) private var recordingShortcut
     @ObservationIgnored @Dependency(\.pasteClient) private var pasteClient
     @ObservationIgnored @Dependency(\.foundationModelClient) private var foundationModelClient
     @ObservationIgnored @Dependency(\.logClient) private var logClient
