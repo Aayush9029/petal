@@ -32,21 +32,15 @@ public struct UnifiedShortcutRecorder: View {
     @Namespace private var namespace
 
     @State private var mode: Mode = .ready
-    @State private var symbolName = "xmark.circle.fill"
     @State private var delayedResetTask: Task<Void, Never>?
 
-    private enum Mode: Equatable {
+    enum Mode: Equatable {
         case ready
         case recording
-        case set([String])
+        case set([String], justRecorded: Bool = false)
 
         var isRecording: Bool {
             if case .recording = self { return true }
-            return false
-        }
-
-        var isSet: Bool {
-            if case .set = self { return true }
             return false
         }
 
@@ -54,6 +48,39 @@ public struct UnifiedShortcutRecorder: View {
             switch self {
             case .ready, .recording: return true
             case .set: return false
+            }
+        }
+
+        var trailingControl: TrailingControl? {
+            switch self {
+            case .ready: nil
+            case .recording: .cancelRecording
+            case .set(_, justRecorded: true): .recordedConfirmation
+            case .set(_, justRecorded: false): .clearShortcut
+            }
+        }
+
+        func clickingTrailingControl(shortcut: RecordedShortcut) -> (mode: Mode, shortcut: RecordedShortcut) {
+            switch trailingControl {
+            case nil, .recordedConfirmation:
+                (self, shortcut)
+            case .cancelRecording:
+                (shortcut.isConfigured ? .set(shortcut.displayNames) : .ready, shortcut)
+            case .clearShortcut:
+                (.ready, .unconfigured)
+            }
+        }
+    }
+
+    enum TrailingControl: Equatable {
+        case cancelRecording
+        case recordedConfirmation
+        case clearShortcut
+
+        var symbolName: String {
+            switch self {
+            case .recordedConfirmation: "checkmark.circle.fill"
+            case .cancelRecording, .clearShortcut: "xmark.circle.fill"
             }
         }
     }
@@ -108,7 +135,7 @@ public struct UnifiedShortcutRecorder: View {
                                 removal: .move(edge: .leading).combined(with: .opacity)
                             ))
 
-                        case let .set(displayNames):
+                        case let .set(displayNames, _):
                             HStack(spacing: 2) {
                                 ForEach(Array(displayNames.enumerated()), id: \.offset) { _, symbol in
                                     ShortcutSymbol(symbol: symbol)
@@ -127,22 +154,11 @@ public struct UnifiedShortcutRecorder: View {
                 }
                 .buttonStyle(.plain)
 
-                if mode != .ready {
+                if let control = mode.trailingControl {
                     Button(
-                        action: {
-                            if mode.isRecording {
-                                withAnimation(.spring(duration: 0.4)) {
-                                    mode = shortcut.isConfigured ? .set(shortcut.displayNames) : .ready
-                                }
-                            } else if mode.isSet {
-                                shortcut = .unconfigured
-                                withAnimation(.spring(duration: 0.4)) {
-                                    mode = .ready
-                                }
-                            }
-                        },
+                        action: trailingControlTapped,
                         label: {
-                            Image(systemName: symbolName)
+                            Image(systemName: control.symbolName)
                                 .fontWeight(.bold)
                                 .imageScale(.large)
                                 .foregroundColor(Color.secondary)
@@ -164,22 +180,30 @@ public struct UnifiedShortcutRecorder: View {
     private func activateRecorder() {
         guard !mode.isRecording else { return }
         delayedResetTask?.cancel()
-        symbolName = "xmark.circle.fill"
         withAnimation(.spring(duration: 0.4)) {
             mode = .recording
         }
     }
 
+    private func trailingControlTapped() {
+        let clicked = mode.clickingTrailingControl(shortcut: shortcut)
+        if clicked.shortcut != shortcut {
+            shortcut = clicked.shortcut
+        }
+        withAnimation(.spring(duration: 0.4)) {
+            mode = clicked.mode
+        }
+    }
+
     private func setRecorded(_ displayNames: [String]) {
         withAnimation(.spring(duration: 0.4)) {
-            mode = .set(displayNames)
-            symbolName = "checkmark.circle.fill"
+            mode = .set(displayNames, justRecorded: true)
         }
         delayedResetTask = Task {
             try? await Task.sleep(nanoseconds: 1_500_000_000)
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, mode == .set(displayNames, justRecorded: true) else { return }
             withAnimation(.default) {
-                symbolName = "xmark.circle.fill"
+                mode = .set(displayNames)
             }
         }
     }
