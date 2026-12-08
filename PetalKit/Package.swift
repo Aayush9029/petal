@@ -15,7 +15,6 @@ extension Target.Dependency {
     static let windowClient: Self = "WindowClient"
     static let foundationModelClient: Self = "FoundationModelClient"
     static let soundClient: Self = "SoundClient"
-    static let doubleTapClient: Self = "DoubleTapClient"
     static let shortcutClient: Self = "ShortcutClient"
     static let logClient: Self = "LogClient"
     static let playbackDuckingClient: Self = "PlaybackDuckingClient"
@@ -76,7 +75,6 @@ let package = Package(
         .library(name: "LogClient", targets: ["LogClient"]),
         .library(name: "PlaybackDuckingClient", targets: ["PlaybackDuckingClient"]),
         .library(name: "WindowClient", targets: ["WindowClient"]),
-        .library(name: "DoubleTapClient", targets: ["DoubleTapClient"]),
         .library(name: "ShortcutClient", targets: ["ShortcutClient"]),
         .library(name: "FoundationModelClient", targets: ["FoundationModelClient"]),
         .library(name: "LocalCleanupClient", targets: ["LocalCleanupClient"]),
@@ -332,12 +330,6 @@ let package = Package(
             dependencies: [
                 .dependencies,
                 .dependenciesMacros,
-            ]
-        ),
-        .target(
-            name: "DoubleTapClient",
-            dependencies: [
-                .shared,
             ]
         ),
         .target(

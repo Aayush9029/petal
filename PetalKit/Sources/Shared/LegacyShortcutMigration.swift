@@ -2,7 +2,7 @@ import Carbon.HIToolbox
 import Dependencies
 import Foundation
 
-/// The push-to-talk values releases up to 2.11 stored, read raw so the migration never touches `KeyboardShortcuts.Name.pushToTalk`, whose initializer writes Option-Space.
+/// The push-to-talk values releases up to 2.11 stored, read raw because a `KeyboardShortcuts.Name` with a default writes that default when it is created.
 struct LegacyShortcutDefaults: Hashable, Sendable {
     enum Combo: Hashable, Sendable {
         case absent
