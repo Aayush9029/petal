@@ -11,6 +11,7 @@ struct ShortcutRecording: Equatable, Sendable {
 
     enum Refusal: Equatable, Sendable {
         case needsModifier
+        case bothSides
     }
 
     private enum Attempt: Equatable {
@@ -127,8 +128,10 @@ struct ShortcutRecording: Equatable, Sendable {
         guard attempt == .modifiers else { return }
         if let single = heldBefore.single {
             attempt = .tapped(single, releasedAt: time)
-        } else if let chord = KeyChord(modifiers: heldBefore.exactModifiers, key: nil) {
-            finish(.chord(chord))
+        } else if let modifiers = heldBefore.exactModifiers {
+            if let chord = KeyChord(modifiers: modifiers, key: nil) { finish(.chord(chord)) }
+        } else {
+            refuse(.bothSides)
         }
     }
 
@@ -138,12 +141,17 @@ struct ShortcutRecording: Equatable, Sendable {
     }
 
     private mutating func finish(_ trigger: ShortcutTrigger) {
-        attempt = .none
         if action.accepts(trigger) {
+            attempt = .none
             outcome = .recorded(trigger)
         } else {
-            refusal = .needsModifier
+            refuse(.needsModifier)
         }
+    }
+
+    private mutating func refuse(_ reason: Refusal) {
+        attempt = .none
+        refusal = reason
     }
 }
 
@@ -156,8 +164,9 @@ private extension HeldModifiers {
         modifierSet { $0 == .right ? .right : .either }
     }
 
-    var exactModifiers: ModifierSet {
-        modifierSet { $0.keys.count == 1 ? $0.keys[0] : .either }
+    var exactModifiers: ModifierSet? {
+        guard ![control, option, shift, command].contains(where: { $0.isSuperset(of: [.left, .right]) }) else { return nil }
+        return modifierSet { $0.keys[0] }
     }
 
     var single: SingleKey? {

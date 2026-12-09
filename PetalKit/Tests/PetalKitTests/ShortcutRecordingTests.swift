@@ -144,11 +144,6 @@ private let modifierChords: [RecordingScenario] = [
         .at(0.1, .press(.leftShift), .showing(ModifierSet(control: .right, shift: .either))),
         .at(2, .release(.leftShift), .recorded(ModifierSet(control: .right, shift: .left))),
     ]),
-    RecordingScenario("both keys of one group are that group on either side", [
-        .at(0, .press(.leftCommand), .showing(ModifierSet(command: .either))),
-        .at(0.1, .press(.rightCommand), .showing(ModifierSet(command: .either))),
-        .at(0.3, .release(.leftCommand), .recorded(ModifierSet(command: .either))),
-    ]),
     RecordingScenario("Fn with Control", [
         .at(0, .press(.function), .showing(fn)),
         .at(0.1, .press(.leftControl), .showing(ModifierSet(control: .either, function: true))),
@@ -390,6 +385,28 @@ private let refusals: [RecordingScenario] = [
         .at(0.1, .keyUp(kVK_ANSI_A), .showing(ModifierSet(), kVK_ANSI_A)),
         .at(0.3, .press(.leftOption), .showing(ModifierSet(option: .either), refusal: .needsModifier)),
         .at(0.5, .keyDown(kVK_Space), .recorded(ModifierSet(option: .either), kVK_Space)),
+    ]),
+    RecordingScenario("both keys of one modifier pressed alone are refused, because one tap of either key would start dictation", [
+        .at(0, .press(.leftCommand), .showing(ModifierSet(command: .either))),
+        .at(0.1, .press(.rightCommand), .showing(ModifierSet(command: .either))),
+        .at(0.3, .release(.leftCommand), .refused(.bothSides)),
+        .at(0.4, .release(.rightCommand), .refused(.bothSides)),
+        .at(2, .advance, .refused(.bothSides)),
+    ]),
+    RecordingScenario("both keys of one modifier in a chord of modifiers are refused", [
+        .at(0, .press(.leftControl), .showing(ModifierSet(control: .either))),
+        .at(0.1, .press(.leftOption), .showing(ModifierSet(control: .either, option: .either))),
+        .at(0.2, .press(.rightOption), .showing(ModifierSet(control: .either, option: .either))),
+        .at(0.4, .release(.leftControl), .refused(.bothSides)),
+    ]),
+    RecordingScenario("after both keys of one modifier, one key alone records", [
+        .at(0, .press(.leftShift), .showing(ModifierSet(shift: .either))),
+        .at(0.1, .press(.rightShift), .showing(ModifierSet(shift: .either))),
+        .at(0.2, .release(.rightShift), .refused(.bothSides)),
+        .at(0.3, .release(.leftShift), .refused(.bothSides)),
+        .at(1, .press(.rightShift), .showing(ModifierSet(shift: .right))),
+        .at(1.1, .release(.rightShift), .showing(ModifierSet(shift: .right))),
+        .at(1.6, .advance, .recorded(ModifierSet(shift: .right))),
     ]),
     RecordingScenario("a modifier pressed while a letter is down belongs to no shortcut", [
         .at(0, .keyDown(kVK_ANSI_A), .showing(ModifierSet(), kVK_ANSI_A)),

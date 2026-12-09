@@ -179,6 +179,7 @@ extension ShortcutRecording.Refusal {
     var text: String {
         switch self {
         case .needsModifier: "Add ⌃, ⌥, ⌘ or fn to this key."
+        case .bothSides: "Use one side of that modifier."
         }
     }
 }
