@@ -39,7 +39,7 @@ struct ShortcutRecording: Equatable, Sendable {
     private var unseenKeyDowns = 0
     private var outcome: Outcome?
 
-    init(action: ShortcutAction, doubleTapInterval: TimeInterval = 0.4) {
+    init(action: ShortcutAction, doubleTapInterval: TimeInterval = ShortcutTrigger.doubleTapInterval) {
         self.action = action
         self.doubleTapInterval = doubleTapInterval
     }
