@@ -5,7 +5,8 @@ public struct KeyCode: RawRepresentable, Hashable, Sendable {
     public let rawValue: UInt16
 
     public init?(rawValue: UInt16) {
-        guard !(UInt16(kVK_RightCommand)...UInt16(kVK_Function)).contains(rawValue) else { return nil }
+        // macOS reports Caps Lock as a change of modifier flags, never as a key-down.
+        guard ModifierKey(keyCode: rawValue) == nil, rawValue != kVK_CapsLock else { return nil }
         self.rawValue = rawValue
     }
 

@@ -3,14 +3,14 @@ import Carbon.HIToolbox
 import Testing
 
 struct ShortcutTriggerTests {
-    @Test(arguments: UInt16(54)...63)
-    func `a modifier or Caps Lock key code is never a key`(code: UInt16) {
-        #expect(KeyCode(rawValue: code) == nil)
-    }
+    @Test
+    func `every key code from 0 to 127 is a key except the modifier keys and Caps Lock, which are 54 to 63`() {
+        let codes = UInt16(0)...127
+        let keys = codes.compactMap(KeyCode.init(rawValue:)).map(\.rawValue)
+        let notKeys = codes.filter { KeyCode(rawValue: $0) == nil }
 
-    @Test(arguments: [0, 53, 64, 105, 127])
-    func `every other key code is a key`(code: UInt16) {
-        #expect(KeyCode(rawValue: code)?.rawValue == code)
+        #expect(notKeys == Array(54...63))
+        #expect(keys == codes.filter { !notKeys.contains($0) })
     }
 
     @Test(arguments: [
