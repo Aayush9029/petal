@@ -36,8 +36,10 @@ private extension KeyChord {
 private extension KeyCode {
     func name(layoutName: (KeyCode) -> String?) -> String {
         if let name = Self.names[Int(rawValue)] { return name }
-        let printed = layoutName(self)?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased() ?? ""
-        return printed.isEmpty ? "Key \(rawValue)" : printed
+        let visible = String(String.UnicodeScalarView((layoutName(self) ?? "").unicodeScalars.filter(\.isVisible)))
+        guard !visible.isEmpty else { return "Key \(rawValue)" }
+        let upper = visible.uppercased()
+        return upper.count == visible.count ? upper : visible
     }
 
     static let names: [Int: String] = [
@@ -55,5 +57,16 @@ private extension KeyCode {
         kVK_ANSI_KeypadPlus: "Keypad +", kVK_ANSI_KeypadMinus: "Keypad -", kVK_ANSI_KeypadDivide: "Keypad /",
         kVK_ANSI_KeypadEquals: "Keypad =", kVK_ANSI_KeypadEnter: "Keypad Enter", kVK_ANSI_KeypadClear: "Keypad Clear",
         kVK_JIS_KeypadComma: "Keypad ,",
+        kVK_VolumeUp: "Volume Up", kVK_VolumeDown: "Volume Down", kVK_Mute: "Mute",
+        kVK_JIS_Eisu: "英数", kVK_JIS_Kana: "かな", kVK_ContextualMenu: "Menu",
     ]
+}
+
+private extension Unicode.Scalar {
+    var isVisible: Bool {
+        switch properties.generalCategory {
+        case .control, .format, .spaceSeparator, .lineSeparator, .paragraphSeparator, .privateUse, .surrogate, .unassigned: false
+        default: true
+        }
+    }
 }
