@@ -41,6 +41,7 @@ final class EventTapHost: Sendable {
     private let matcher: ShortcutMatcher
     private let emit: @Sendable ([ShortcutMatcher.Event]) -> Void
     private let mailbox = Mutex(Mailbox())
+    private let disables = DisableLimit()
 
     init(
         system: System = .live,
@@ -83,7 +84,7 @@ final class EventTapHost: Sendable {
     }
 
     private func run() {
-        let session = TapSession(system: system, matcher: matcher, emit: emit)
+        let session = TapSession(system: system, matcher: matcher, emit: emit, disables: disables)
         mailbox.withLock { $0.runLoop = CFRunLoopGetCurrent() }
         while true {
             let work = mailbox.withLock { mailbox in
@@ -131,11 +132,17 @@ final class TapSession {
     private var tap: Tap?
     private var timer: CFRunLoopTimer?
     private var timerDeadline: TimeInterval?
-    private var disables = DisableLimit()
+    private let disables: DisableLimit
 
-    fileprivate init(system: EventTapHost.System, matcher: ShortcutMatcher, emit: @escaping @Sendable ([ShortcutMatcher.Event]) -> Void) {
+    fileprivate init(
+        system: EventTapHost.System,
+        matcher: ShortcutMatcher,
+        emit: @escaping @Sendable ([ShortcutMatcher.Event]) -> Void,
+        disables: DisableLimit
+    ) {
         self.system = system
         self.emit = emit
+        self.disables = disables
         restingMatcher = matcher
         self.matcher = matcher
     }
@@ -154,7 +161,7 @@ final class TapSession {
         guard tap?.shape != shape else { return }
         removeTap()
         guard let shape else { return }
-        if install(shape) {
+        if disables.allowsTap(at: system.now()), install(shape) {
             resync()
         } else {
             stopServing()
@@ -304,12 +311,29 @@ extension EventTap {
     }
 }
 
-struct DisableLimit {
-    private var recent: [TimeInterval] = []
+final class DisableLimit: Sendable {
+    static let disablesAllowed = 3
+    static let window: TimeInterval = 10
+    static let backOff: TimeInterval = 60
 
-    mutating func allowsDisable(at time: TimeInterval) -> Bool {
-        recent = recent.filter { time - $0 < 10 } + [time]
-        return recent.count <= 3
+    private struct State {
+        var recent: [TimeInterval] = []
+        var backOffEnd: TimeInterval?
+    }
+
+    private let state = Mutex(State())
+
+    func allowsDisable(at time: TimeInterval) -> Bool {
+        state.withLock { state in
+            state.recent = state.recent.filter { time - $0 < Self.window } + [time]
+            guard state.recent.count > Self.disablesAllowed else { return true }
+            state.backOffEnd = time + Self.backOff
+            return false
+        }
+    }
+
+    func allowsTap(at time: TimeInterval) -> Bool {
+        state.withLock { state in state.backOffEnd.map { time >= $0 } ?? true }
     }
 }
 

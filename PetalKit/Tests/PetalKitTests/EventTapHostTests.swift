@@ -174,6 +174,39 @@ struct EventTapHostTests {
     }
 
     @Test
+    func `the limit counts the disables of the taps that came before`() {
+        rig.serve(.fn)
+        rig.disableTap()
+        rig.disableTap()
+        rig.serve(nil)
+        rig.serve(.fn)
+        #expect(rig.taps.map(\.isRemoved) == [true, false])
+
+        rig.disableTap()
+        rig.sync()
+        #expect(rig.taps.map(\.isRemoved) == [true, false])
+
+        rig.disableTap()
+        rig.wait(for: "the second tap to go") { $0.taps.map(\.isRemoved) == [true, true] }
+    }
+
+    @Test
+    func `after the limit removes the tap, no serve makes a tap for sixty seconds`() {
+        rig.serve(.fn)
+        for _ in 1...4 { rig.disableTap() }
+        rig.wait(for: "the tap to go") { $0.taps.map(\.isRemoved) == [true] }
+
+        rig.serve(.fn)
+        rig.system.update { $0.time += 59.9 }
+        rig.serve(.rightOptionSpace)
+        #expect(rig.taps.count == 1)
+
+        rig.system.update { $0.time += 0.2 }
+        rig.serve(.rightOptionSpace)
+        #expect(rig.taps.map(\.isRemoved) == [true, false])
+    }
+
+    @Test
     func `a fourth disable keeps the tap once the first is ten seconds old`() {
         rig.serve(.fn)
 
