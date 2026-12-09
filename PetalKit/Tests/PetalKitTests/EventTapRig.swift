@@ -54,6 +54,9 @@ final class EventTapRig: Sendable {
     func keyUp(_ code: Int) -> EventTap.Verdict? { system.deliver { $0.release(key(code), at: $1) } }
 
     @discardableResult
+    func mediaKey() -> EventTap.Verdict? { system.deliver { $0.mediaKey(at: $1) } }
+
+    @discardableResult
     func click() -> EventTap.Verdict? { system.deliver { $0.click(at: $1) } }
 
     func releaseUnseen(_ modifier: ModifierKey) { system.update { _ = $0.keyboard.release(modifier, at: $0.time) } }

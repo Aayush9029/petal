@@ -39,6 +39,10 @@ struct ShortcutKeyboard {
         return InputEvent(kind: .keyUp(key), flags: HeldModifiers(rawFlags: rawFlags(for: key)), time: time)
     }
 
+    func mediaKey(isRepeat: Bool = false, at time: TimeInterval) -> InputEvent {
+        InputEvent(kind: .mediaKeyDown(isRepeat: isRepeat), flags: HeldModifiers(rawFlags: rawFlags()), time: time)
+    }
+
     func click(at time: TimeInterval) -> InputEvent {
         InputEvent(kind: .mouseDown, flags: HeldModifiers(rawFlags: rawFlags()), time: time)
     }

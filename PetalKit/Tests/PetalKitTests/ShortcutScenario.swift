@@ -36,6 +36,8 @@ struct Step: Sendable {
         case keyDown(Int)
         case keyRepeat(Int)
         case keyUp(Int)
+        case mediaKey
+        case mediaKeyRepeat
         case click
         case post(Posted, flags: CGEventFlags)
         case advance
@@ -71,6 +73,8 @@ struct Step: Sendable {
         case let .keyDown(code): event = keyboard.press(key(code), at: time)
         case let .keyRepeat(code): event = keyboard.autoRepeat(key(code), at: time)
         case let .keyUp(code): event = keyboard.release(key(code), at: time)
+        case .mediaKey: event = keyboard.mediaKey(at: time)
+        case .mediaKeyRepeat: event = keyboard.mediaKey(isRepeat: true, at: time)
         case .click: event = keyboard.click(at: time)
         case let .post(posted, flags): event = posted.event(rawFlags: flags.rawValue, time: time)
         case .advance:

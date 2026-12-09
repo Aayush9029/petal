@@ -1,3 +1,4 @@
+import AppKit
 import CoreGraphics
 import Foundation
 import IOKit.hidsystem
@@ -7,6 +8,7 @@ struct InputEvent: Equatable, Sendable {
     enum Kind: Equatable, Sendable {
         case keyDown(KeyCode, isRepeat: Bool)
         case keyUp(KeyCode)
+        case mediaKeyDown(isRepeat: Bool)
         case modifierDown(ModifierKey)
         case modifierUp(ModifierKey)
         case mouseDown
@@ -49,10 +51,23 @@ extension InputEvent {
             self.init(kind: .keyUp(key), flags: flags, time: time)
         case .leftMouseDown, .rightMouseDown, .otherMouseDown:
             self.init(kind: .mouseDown, flags: flags, time: time)
+        case .scrollWheel:
+            guard event.getIntegerValueField(.scrollWheelEventMomentumPhase) == 0 else { return nil }
+            self.init(kind: .mouseDown, flags: flags, time: time)
+        case .systemDefined:
+            guard let systemEvent = NSEvent(cgEvent: event), systemEvent.subtype.rawValue == NX_SUBTYPE_AUX_CONTROL_BUTTONS else { return nil }
+            // The data of such an event holds NX_KEYDOWN or NX_KEYUP in bits 8 to 15, and bit 0 is set for a repeat.
+            let data = systemEvent.data1
+            guard (data >> 8) & 0xFF == NX_KEYDOWN else { return nil }
+            self.init(kind: .mediaKeyDown(isRepeat: data & 1 != 0), flags: flags, time: time)
         default:
             return nil
         }
     }
+}
+
+extension CGEventType {
+    static let systemDefined = CGEventType(rawValue: UInt32(NX_SYSDEFINED))!
 }
 
 struct HeldModifiers: Equatable, Sendable {

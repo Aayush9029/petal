@@ -91,9 +91,10 @@ private let keyedChords: [Scenario] = [
         .at(0.1, .keyDown(kVK_ANSI_A)),
         .at(0.2, .keyUp(kVK_ANSI_A)),
     ]),
-    Scenario("a modifier or a key added during the hold does not end it", .rightOptionSpace, [
+    Scenario("a modifier, a key or a media key added during the hold does not end it", .rightOptionSpace, [
         .at(0, .press(.rightOption)),
         .at(0.1, .keyDown(kVK_Space), .pressed(.dictate, at: 0.1), swallow: true),
+        .at(0.2, .mediaKey),
         .at(0.3, .press(.leftShift)),
         .at(0.4, .keyDown(kVK_ANSI_A)),
         .at(0.5, .keyUp(kVK_ANSI_A)),
@@ -217,6 +218,18 @@ private let modifierChords: [Scenario] = [
         .at(0.14, .keyUp(kVK_ANSI_C)),
         .at(0.2, .release(.rightCommand)),
     ]),
+    Scenario("a media key inside the window discards the press, so Fn with a volume key starts nothing", .fn, [
+        .at(0, .press(.function)),
+        .at(0.05, .mediaKey),
+        .at(0.12, .release(.function)),
+        .at(0.5, .advance),
+    ]),
+    Scenario("a media key inside the window discards the press of a chord that is held on", .rightCommand, [
+        .at(0, .press(.rightCommand)),
+        .at(0.05, .mediaKey),
+        .at(0.5, .advance),
+        .at(1, .release(.rightCommand)),
+    ]),
     Scenario("a click inside the window discards the press", .rightCommand, [
         .at(0, .press(.rightCommand)),
         .at(0.05, .click),
@@ -250,6 +263,12 @@ private let modifierChords: [Scenario] = [
         .at(1.5, .advance, .pressed(.dictate, at: 1)),
         .at(3, .release(.function), .released(.dictate, at: 3)),
     ]),
+    Scenario("a media key after the window and inside the chord window abandons the press", .fn, [
+        .at(0, .press(.function)),
+        .at(0.15, .advance, .pressed(.dictate, at: 0)),
+        .at(0.5, .mediaKey, .abandoned(.dictate)),
+        .at(0.9, .release(.function)),
+    ]),
     Scenario("a click after the window and inside the chord window abandons the press", .rightCommand, [
         .at(0, .press(.rightCommand)),
         .at(0.15, .advance, .pressed(.dictate, at: 0)),
@@ -273,11 +292,12 @@ private let modifierChords: [Scenario] = [
         .at(0.6, .release(.rightCommand)),
         .at(0.7, .release(.leftCommand)),
     ]),
-    Scenario("a key, a click and a modifier after the chord window are ignored", .rightCommand, [
+    Scenario("a key, a media key, a click and a modifier after the chord window are ignored", .rightCommand, [
         .at(0, .press(.rightCommand)),
         .at(0.15, .advance, .pressed(.dictate, at: 0)),
         .at(1.5, .keyDown(kVK_ANSI_C)),
         .at(1.6, .keyUp(kVK_ANSI_C)),
+        .at(1.8, .mediaKey),
         .at(2, .click),
         .at(2.5, .press(.leftShift)),
         .at(2.6, .release(.leftShift)),
@@ -296,6 +316,14 @@ private let modifierChords: [Scenario] = [
         .at(0.55, .keyRepeat(kVK_ANSI_A)),
         .at(0.6, .keyUp(kVK_ANSI_A)),
         .at(0.7, .advance, .pressed(.dictate, at: 0.5)),
+        .at(0.8, .release(.function), .released(.dictate, at: 0.8)),
+    ]),
+    Scenario("a repeat of a media key that was already down does not join", .fn, [
+        .at(0, .mediaKey),
+        .at(0.5, .press(.function)),
+        .at(0.55, .mediaKeyRepeat),
+        .at(0.7, .advance, .pressed(.dictate, at: 0.5)),
+        .at(0.75, .mediaKeyRepeat),
         .at(0.8, .release(.function), .released(.dictate, at: 0.8)),
     ]),
     Scenario("a modifier that is already down keeps the chord from starting", .fn, [

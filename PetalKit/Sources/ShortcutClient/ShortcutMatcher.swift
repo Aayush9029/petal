@@ -42,7 +42,7 @@ struct ShortcutMatcher {
         var events = advance(to: event.time)
         switch event.kind {
         case .modifierDown, .modifierUp: held = event.flags
-        case .keyDown, .keyUp, .mouseDown: break
+        case .keyDown, .keyUp, .mediaKeyDown, .mouseDown: break
         }
         events += eachSlot { [held, chordWindow, doubleTapInterval] in
             $0.handle(event, held: held, chordWindow: chordWindow, doubleTapInterval: doubleTapInterval)
@@ -100,7 +100,7 @@ struct ShortcutMatcher {
             return swallowedKeys.contains(key)
         case let .keyUp(key):
             return swallowedKeys.remove(key) != nil
-        case .modifierDown, .modifierUp, .mouseDown:
+        case .mediaKeyDown, .modifierDown, .modifierUp, .mouseDown:
             return false
         }
     }
@@ -318,11 +318,11 @@ private struct ModifierChord: Equatable {
             if held.matches(modifiers) { .completed } else if held.stillHolds(modifiers) { .joined } else { .lifted }
         case .modifierUp:
             held.stillHolds(modifiers) ? nil : .lifted
-        case .keyDown(_, isRepeat: false):
+        case .keyDown(_, isRepeat: false), .mediaKeyDown(isRepeat: false):
             .joined
         case .mouseDown:
             joinsOnMouseDown ? .joined : nil
-        case .keyDown(_, isRepeat: true), .keyUp:
+        case .keyDown(_, isRepeat: true), .keyUp, .mediaKeyDown(isRepeat: true):
             nil
         }
     }
@@ -403,7 +403,7 @@ private struct DoubleTap: Equatable {
             return event.modifiers(pressing: key, tracked: held).matches(ModifierSet()) ? [.down] : [.interruption]
         case let (.key(key), .keyUp(released)):
             return released == key ? [.up] : []
-        case (.modifier, .keyDown), (.key, .modifierDown):
+        case (.modifier, .keyDown), (.key, .modifierDown), (_, .mediaKeyDown):
             return [.interruption]
         case (.modifier, .keyUp), (.key, .modifierUp), (_, .mouseDown):
             return []

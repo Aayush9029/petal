@@ -1,5 +1,7 @@
+import AppKit
 import Carbon.HIToolbox
 import CoreGraphics
+import IOKit.hidsystem
 import Shared
 @testable import ShortcutClient
 import Testing
@@ -8,6 +10,7 @@ struct InputEventParserTests {
     private static let hardware: Int64 = 0
     private static let rightOption = ModifierKey.rightOption.systemFlags
     private static let f18 = KeyCode(rawValue: UInt16(kVK_F18))!
+    private static let systemDefined = CGEventType(rawValue: 14)!
 
     @Test
     func `a key-down is a press of that key with the event's flags and time`() throws {
@@ -90,6 +93,46 @@ struct InputEventParserTests {
     }
 
     @Test
+    func `a scroll that the user makes is a click with the event's flags`() throws {
+        let event = try scroll(flags: ModifierKey.leftControl.systemFlags)
+
+        #expect(InputEvent(type: .scrollWheel, event: event) == InputEvent(kind: .mouseDown, flags: HeldModifiers(control: .left), time: 1))
+    }
+
+    @Test(arguments: [1, 2, 3] as [Int64])
+    func `scrolling that goes on by momentum is nothing`(momentumPhase: Int64) throws {
+        #expect(try InputEvent(type: .scrollWheel, event: scroll(momentumPhase: momentumPhase)) == nil)
+    }
+
+    @Test
+    func `a media key that goes down is a press of a key that is not a trigger's, with the event's flags and time`() throws {
+        let event = try mediaKey(state: NX_KEYDOWN, flags: ModifierKey.function.systemFlags)
+
+        #expect(InputEvent(type: Self.systemDefined, event: event) == InputEvent(
+            kind: .mediaKeyDown(isRepeat: false),
+            flags: HeldModifiers(function: true),
+            time: 1
+        ))
+    }
+
+    @Test
+    func `a media key that repeats is a repeat`() throws {
+        let event = try mediaKey(state: NX_KEYDOWN, isRepeat: true)
+
+        #expect(InputEvent(type: Self.systemDefined, event: event)?.kind == .mediaKeyDown(isRepeat: true))
+    }
+
+    @Test
+    func `a media key that goes up is nothing`() throws {
+        #expect(try InputEvent(type: Self.systemDefined, event: mediaKey(state: NX_KEYUP)) == nil)
+    }
+
+    @Test(arguments: [NX_SUBTYPE_AUX_MOUSE_BUTTONS, NX_SUBTYPE_POWER_KEY, NX_SUBTYPE_MENU, 0])
+    func `a system-defined event that is not a media key is nothing`(subtype: Int32) throws {
+        #expect(try InputEvent(type: Self.systemDefined, event: mediaKey(state: NX_KEYDOWN, subtype: subtype)) == nil)
+    }
+
+    @Test
     func `an event that this process posted is nothing`() throws {
         let own = Int64(getpid())
 
@@ -97,6 +140,8 @@ struct InputEventParserTests {
         #expect(try InputEvent(type: .keyUp, event: key(kVK_F18, down: false, source: own)) == nil)
         #expect(try InputEvent(type: .flagsChanged, event: flagsChange(kVK_Function, flags: ModifierKey.function.systemFlags, source: own)) == nil)
         #expect(try InputEvent(type: .leftMouseDown, event: mouse(.leftMouseDown, .left, source: own)) == nil)
+        #expect(try InputEvent(type: .scrollWheel, event: scroll(source: own)) == nil)
+        #expect(try InputEvent(type: Self.systemDefined, event: mediaKey(state: NX_KEYDOWN, source: own)) == nil)
     }
 
     @Test
@@ -126,6 +171,33 @@ struct InputEventParserTests {
 
     private func mouse(_ type: CGEventType, _ button: CGMouseButton, flags: UInt64 = 0, source: Int64 = hardware) throws -> CGEvent {
         let event = try #require(CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: .zero, mouseButton: button))
+        return stamp(event, flags: flags, nanoseconds: 1_000_000_000, source: source)
+    }
+
+    private func scroll(momentumPhase: Int64 = 0, flags: UInt64 = 0, source: Int64 = hardware) throws -> CGEvent {
+        let event = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -3, wheel2: 0, wheel3: 0))
+        event.setIntegerValueField(.scrollWheelEventMomentumPhase, value: momentumPhase)
+        return stamp(event, flags: flags, nanoseconds: 1_000_000_000, source: source)
+    }
+
+    private func mediaKey(
+        state: Int32,
+        isRepeat: Bool = false,
+        subtype: Int32 = NX_SUBTYPE_AUX_CONTROL_BUTTONS,
+        flags: UInt64 = 0,
+        source: Int64 = hardware
+    ) throws -> CGEvent {
+        let event = try #require(NSEvent.otherEvent(
+            with: .systemDefined,
+            location: .zero,
+            modifierFlags: [],
+            timestamp: 0,
+            windowNumber: 0,
+            context: nil,
+            subtype: Int16(subtype),
+            data1: Int(NX_KEYTYPE_SOUND_UP) << 16 | Int(state) << 8 | (isRepeat ? 1 : 0),
+            data2: -1
+        )?.cgEvent)
         return stamp(event, flags: flags, nanoseconds: 1_000_000_000, source: source)
     }
 

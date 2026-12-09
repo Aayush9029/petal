@@ -132,7 +132,8 @@ private struct Run {
 
     private mutating func act() throws(Violation) {
         switch Int.random(in: 0 ..< 100, using: &random) {
-        case 0 ..< 62: try touchKeyboard()
+        case 0 ..< 58: try touchKeyboard()
+        case 58 ..< 62: try deliver(keyboard.mediaKey(isRepeat: chance(0.3), at: now), "media key")
         case 62 ..< 68: try deliver(keyboard.click(at: now), "click")
         case 68 ..< 78: try advance()
         case 78 ..< 86: try fireTimer()
@@ -282,7 +283,7 @@ private struct Run {
             try check(output.swallow == swallowedKeys.contains(key), "a repeat is swallowed exactly when its key-down was")
         case let .keyUp(key):
             try check(output.swallow == (swallowedKeys.remove(key) != nil), "a key-up is swallowed exactly when its key-down was")
-        case .modifierDown, .modifierUp, .mouseDown:
+        case .mediaKeyDown, .modifierDown, .modifierUp, .mouseDown:
             try check(!output.swallow, "only a key event is swallowed")
         }
     }

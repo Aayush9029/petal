@@ -112,8 +112,8 @@ final class TapSession {
         var seesMouseDown: Bool
 
         var mask: CGEventMask {
-            let keys: [CGEventType] = [.keyDown, .keyUp, .flagsChanged]
-            let clicks: [CGEventType] = seesMouseDown ? [.leftMouseDown, .rightMouseDown, .otherMouseDown] : []
+            let keys: [CGEventType] = [.keyDown, .keyUp, .flagsChanged, .systemDefined]
+            let clicks: [CGEventType] = seesMouseDown ? [.leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel] : []
             return (keys + clicks).reduce(0) { $0 | 1 << CGEventMask($1.rawValue) }
         }
     }

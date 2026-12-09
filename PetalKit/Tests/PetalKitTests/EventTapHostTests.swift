@@ -9,8 +9,8 @@ import Testing
 struct EventTapHostTests {
     private let rig = EventTapRig()
 
-    private static let keys = mask(.keyDown, .keyUp, .flagsChanged)
-    private static let keysAndClicks = keys | mask(.leftMouseDown, .rightMouseDown, .otherMouseDown)
+    private static let keys = mask(.keyDown, .keyUp, .flagsChanged, CGEventType(rawValue: 14)!)
+    private static let keysAndClicks = keys | mask(.leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel)
 
     @Test(arguments: [
         (ShortcutTrigger.fn, CGEventTapOptions.listenOnly, keys),
@@ -23,7 +23,7 @@ struct EventTapHostTests {
         (.fnTwice, .listenOnly, keys),
         (.aTwice, .listenOnly, keys),
     ])
-    func `the tap swallows only for a chord with a key, and sees clicks only for a modifier chord that is not Fn alone`(
+    func `the tap swallows only for a chord with a key, and sees clicks and scrolling only for a modifier chord that is not Fn alone`(
         trigger: ShortcutTrigger,
         options: CGEventTapOptions,
         mask: CGEventMask
@@ -80,6 +80,18 @@ struct EventTapHostTests {
         #expect(rig.release(.function) == .pass)
 
         #expect(rig.events == [.pressed(.dictate, at: rig.now), .released(.dictate, at: rig.now)])
+    }
+
+    @Test
+    func `a media key between the press and the release of a lone modifier discards the press`() {
+        let rig = EventTapRig(settleWindow: 5)
+        rig.serve(.fn)
+
+        rig.press(.function)
+        #expect(rig.mediaKey() == .pass)
+        rig.release(.function)
+
+        #expect(rig.events == [])
     }
 
     @Test
