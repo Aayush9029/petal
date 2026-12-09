@@ -446,7 +446,21 @@ struct AppFeatureRecordingTests {
         suspension.end()
         suspension.end()
 
-        expectNoDifference(log.entries, [.pasteHotKey(false), .served([:]), .served([:]), .pasteHotKey(true), .served([.dictate: fnAlone])])
+        expectNoDifference(log.entries, [.pasteHotKey(false), .served([:]), .served([:]), .served([.dictate: fnAlone]), .pasteHotKey(true)])
+    }
+
+    @Test
+    func `at the end of a pause dictation takes back its hot key before a paste shortcut stored on the same keys can`() {
+        let log = ServeLog()
+        let model = makeModel {
+            log.record(&$0)
+            $0.pasteShortcut.current = { KeyboardShortcuts.Shortcut(.space, modifiers: .option) }
+        }
+        model.$pushToTalkShortcut.withLock { $0 = .on(optionSpace) }
+
+        model.suspendShortcuts().end()
+
+        expectNoDifference(log.entries.suffix(2), [.served([.dictate: optionSpace]), .pasteHotKey(true)])
     }
 
     @Test
@@ -457,7 +471,7 @@ struct AppFeatureRecordingTests {
 
         do { _ = model.suspendShortcuts() }
 
-        expectNoDifference(log.entries, [.pasteHotKey(false), .served([:]), .pasteHotKey(true), .served([.dictate: fnAlone])])
+        expectNoDifference(log.entries, [.pasteHotKey(false), .served([:]), .served([.dictate: fnAlone]), .pasteHotKey(true)])
     }
 
     @Test
@@ -472,7 +486,7 @@ struct AppFeatureRecordingTests {
         onboarding.end()
 
         expectNoDifference(log.entries, [
-            .pasteHotKey(false), .served([:]), .served([:]), .served([:]), .pasteHotKey(true), .served([.dictate: fnAlone]),
+            .pasteHotKey(false), .served([:]), .served([:]), .served([:]), .served([.dictate: fnAlone]), .pasteHotKey(true),
         ])
     }
 
@@ -513,7 +527,7 @@ struct AppFeatureRecordingTests {
 
         #expect(log.entries.dropFirst().allSatisfy { $0 == .served([:]) })
         suspension.end()
-        #expect(log.entries.last == .served([.dictate: fnAlone]))
+        #expect(log.entries.suffix(2) == [.served([.dictate: fnAlone]), .pasteHotKey(true)])
     }
 
     @Test
@@ -547,7 +561,7 @@ struct AppFeatureRecordingTests {
         settings.suspendShortcuts().end()
         model.onboardingModel?.suspendShortcuts?()?.end()
 
-        let pause: [ShortcutStep] = [.pasteHotKey(false), .served([:]), .pasteHotKey(true), .served([.dictate: fnAlone])]
+        let pause: [ShortcutStep] = [.pasteHotKey(false), .served([:]), .served([.dictate: fnAlone]), .pasteHotKey(true)]
         expectNoDifference(log.entries, pause + pause)
     }
 

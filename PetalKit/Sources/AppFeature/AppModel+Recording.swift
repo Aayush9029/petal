@@ -341,8 +341,8 @@ extension AppModel {
         return ShortcutSuspension { [weak self] in
             guard let self else { return }
             shortcutSuspensions -= 1
-            if shortcutSuspensions == 0 { pasteShortcut.setEnabled(true) }
             serveShortcuts()
+            if shortcutSuspensions == 0 { pasteShortcut.setEnabled(true) }
         }
     }
 
