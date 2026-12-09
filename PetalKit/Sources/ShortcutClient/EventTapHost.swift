@@ -15,7 +15,8 @@ final class EventTapHost: Sendable {
 
         static let live = System(
             parse: { InputEvent(type: $0, event: $1) },
-            isKeyDown: { CGEventSource.keyState(.combinedSessionState, key: $0) },
+            // The session's state lacks a key whose event a session tap dropped, and the hardware's state lacks a key that an app posted.
+            isKeyDown: { CGEventSource.keyState(.hidSystemState, key: $0) || CGEventSource.keyState(.combinedSessionState, key: $0) },
             isTrusted: { AXIsProcessTrusted() },
             canListen: { CGPreflightListenEventAccess() },
             now: { InputEvent.now },
