@@ -323,6 +323,21 @@ struct EventTapHostTests {
     }
 
     @Test
+    func `a serve that arrives with the fourth disable does not keep the disabled tap, and a serve after sixty seconds makes a new one`() {
+        rig.serve(.fn)
+        for _ in 1...3 { rig.disableTap() }
+
+        rig.disableTap(thenServe: .fn)
+        rig.wait(for: "the tap to go") { $0.taps.map(\.isRemoved) == [true] }
+        rig.waitForThreadToEnd()
+
+        rig.system.update { $0.time += 60.1 }
+        rig.serve(.fn)
+        #expect(rig.taps.map(\.isRemoved) == [true, false])
+        #expect(rig.taps.last?.isEnabled == true)
+    }
+
+    @Test
     func `a fourth disable keeps the tap once the first is ten seconds old`() {
         rig.serve(.fn)
 

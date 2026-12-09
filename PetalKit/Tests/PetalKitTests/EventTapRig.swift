@@ -73,6 +73,16 @@ final class EventTapRig: Sendable {
         system.update { $0.disableLatestTap() }
     }
 
+    /// The system tells the tap that it was disabled, and a `serve` arrives before the tap's thread takes its work again.
+    func disableTap(thenServe trigger: ShortcutTrigger) {
+        system.update { state in
+            state.disableLatestTap()
+            state.afterDelivery = { [host] in host.serve([.dictate: trigger], accessibilityGranted: true) }
+        }
+        system.deliver(.tapDisabledByTimeout)
+        sync()
+    }
+
     /// The system disables the tap as soon as it has delivered the press, before a timer of the host can fire.
     func pressThenDisableTapWithoutNotice(_ modifier: ModifierKey) {
         system.update { $0.disablesTapAfterDelivery = true }
@@ -117,6 +127,7 @@ final class FakeTapSystem: @unchecked Sendable {
         var makesTaps = true
         var enabledReads = 0
         fileprivate var disablesTapAfterDelivery = false
+        fileprivate var afterDelivery: (@Sendable () -> Void)?
         fileprivate var receivers: [Receiver] = []
         fileprivate var threads: [Thread] = []
         fileprivate var arriving: InputEvent?
@@ -192,10 +203,13 @@ final class FakeTapSystem: @unchecked Sendable {
         let answer = Answer()
         CFRunLoopPerformBlock(receiver.runLoop, CFRunLoopMode.defaultMode.rawValue) {
             answer.value = receiver.receive(type, CGEvent(source: nil)!)
-            self.update { state in
+            let afterDelivery = self.update { state in
                 if state.disablesTapAfterDelivery { state.disableLatestTap() }
                 state.disablesTapAfterDelivery = false
+                defer { state.afterDelivery = nil }
+                return state.afterDelivery
             }
+            afterDelivery?()
             done.signal()
         }
         CFRunLoopWakeUp(receiver.runLoop)

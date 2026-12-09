@@ -163,6 +163,7 @@ final class TapSession {
     }
 
     fileprivate func converge() {
+        if !disables.allowsTap(at: system.now()) { removeTap() }
         let staysForSwallowedKey = tap?.shape.swallows == true && !matcher.canSwallow
         guard staysForSwallowedKey || tap?.shape != wantedShape else { return }
         resync()
