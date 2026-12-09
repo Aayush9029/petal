@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import Shared
 
@@ -19,6 +20,37 @@ extension InputEvent {
     init(modifier: ModifierKey, rawFlags: UInt64, time: TimeInterval) {
         let held = HeldModifiers(rawFlags: rawFlags)
         self.init(kind: held.isDown(modifier) ? .modifierDown(modifier) : .modifierUp(modifier), held: held, time: time)
+    }
+}
+
+extension InputEvent {
+    /// The time now on the clock of `time`. An event's timestamp counts nanoseconds on the uptime clock.
+    static var now: TimeInterval {
+        TimeInterval(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / TimeInterval(NSEC_PER_SEC)
+    }
+
+    init?(type: CGEventType, event: CGEvent) {
+        guard event.getIntegerValueField(.eventSourceUnixProcessID) != Int64(getpid()) else { return nil }
+        let rawFlags = event.flags.rawValue
+        let held = HeldModifiers(rawFlags: rawFlags)
+        let time = event.timestamp == 0 ? Self.now : TimeInterval(event.timestamp) / TimeInterval(NSEC_PER_SEC)
+        let keyCode = UInt16(exactly: event.getIntegerValueField(.keyboardEventKeycode))
+        switch type {
+        case .flagsChanged:
+            guard let modifier = keyCode.flatMap(ModifierKey.init(keyCode:)) else { return nil }
+            self.init(modifier: modifier, rawFlags: rawFlags, time: time)
+        case .keyDown:
+            guard let key = keyCode.flatMap(KeyCode.init(rawValue:)) else { return nil }
+            let isRepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
+            self.init(kind: .keyDown(key, isRepeat: isRepeat), held: held, time: time)
+        case .keyUp:
+            guard let key = keyCode.flatMap(KeyCode.init(rawValue:)) else { return nil }
+            self.init(kind: .keyUp(key), held: held, time: time)
+        case .leftMouseDown, .rightMouseDown, .otherMouseDown:
+            self.init(kind: .mouseDown, held: held, time: time)
+        default:
+            return nil
+        }
     }
 }
 
