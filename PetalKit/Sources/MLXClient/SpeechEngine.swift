@@ -224,7 +224,7 @@ actor SpeechEngine {
             try await manager.reset()
             return final
         } catch {
-            try? await manager.reset()
+            await withErrorReporting { try await manager.reset() }
             throw error
         }
     }

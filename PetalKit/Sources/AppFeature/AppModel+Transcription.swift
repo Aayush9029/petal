@@ -178,11 +178,11 @@ extension AppModel {
                 ownedRecording = nil
                 // The encoder owns the capture file after the capsule closes.
                 Task {
-                    await saveHistory(
+                    let saved = await saveHistory(
                         history, mode: mode.rawValue, text: text,
                         original: text == transcript ? nil : transcript, pasteResult: result
                     )
-                    try? FileManager.default.removeItem(at: audioURL)
+                    if saved { try? FileManager.default.removeItem(at: audioURL) }
                 }
 
                 switch result {
@@ -234,7 +234,11 @@ extension AppModel {
         let started = now
         if let stream {
             do {
-                let text = try await stream.value
+                let text = try await withTaskCancellationHandler {
+                    try await stream.value
+                } onCancel: {
+                    stream.cancel()
+                }
                 stopTranscriptionProgressTracking()
                 await floatingCapsuleClient.updateTranscriptionProgress(1)
                 return text

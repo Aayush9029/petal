@@ -150,6 +150,8 @@ private final class LiveFloatingCapsuleRuntime: NSObject {
         onTranscribe: @escaping @Sendable () -> Void,
         onCancel: @escaping @Sendable () -> Void
     ) {
+        // Only a dismissed cancel confirmation returns to the same session; any other phase starts a new one.
+        if state.phase != .confirmCancel { state.liveTranscript = "" }
         state.cancelCountdownActive = false
         state.onAccessibilityTapped = nil
         state.onRecordingTapped = onTranscribe

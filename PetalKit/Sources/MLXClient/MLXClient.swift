@@ -19,12 +19,12 @@ extension MLXClient: DependencyKey {
             prepareModelIfNeeded: { _ = try await runtime.engine(for: $0) },
             keepWarm: { await runtime.keepWarmIfLoaded(for: $0) },
             transcribe: { url, model in
-                let engine = try await runtime.engine(for: model)
+                let engine = try await runtime.engineUnlessCancelled(for: model)
                 try Task.checkCancellation()
                 return try await engine.transcribe(url)
             },
             transcribeStream: { audio, model, partial in
-                let engine = try await runtime.engine(for: model)
+                let engine = try await runtime.engineUnlessCancelled(for: model)
                 try Task.checkCancellation()
                 return try await engine.transcribe(audio, onPartial: partial)
             },
@@ -79,11 +79,28 @@ private actor SpeechModelCache {
         await loaded.engine.keepWarm()
     }
 
+    /// A cold load can take many seconds. The caller stops waiting on cancel, and the shared load continues.
+    nonisolated func engineUnlessCancelled(for model: ModelOption) async throws -> SpeechEngine {
+        let (result, continuation) = AsyncThrowingStream<SpeechEngine, any Error>.makeStream()
+        Task {
+            do {
+                continuation.yield(try await engine(for: model))
+                continuation.finish()
+            } catch {
+                continuation.finish(throwing: error)
+            }
+        }
+        for try await engine in result { return engine }
+        throw CancellationError()
+    }
+
     func unload() async {
         loaded = nil
-        if let engine = try? await current?.task.value {
+        // A request that arrives during the release must not lose its new entry.
+        let previous = current
+        current = nil
+        if let engine = try? await previous?.task.value {
             await engine.releaseMemory()
         }
-        current = nil
     }
 }

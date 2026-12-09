@@ -255,11 +255,11 @@ extension AppModel {
         stopGPUKeepWarm()
         guard !isPreviewMode, model == .cohereTranscribe2Nano else { return }
         let client = transcriptionClient
-        gpuKeepWarmTask = Task {
+        gpuKeepWarmTask = Task { [clock] in
             while !Task.isCancelled {
                 await client.keepWarm(model)
                 do {
-                    try await Task.sleep(for: .milliseconds(200))
+                    try await clock.sleep(for: .milliseconds(200))
                 } catch {
                     return
                 }
