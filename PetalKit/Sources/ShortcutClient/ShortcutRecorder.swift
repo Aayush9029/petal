@@ -12,7 +12,7 @@ public struct ShortcutRecorder: View {
     public init(
         setting: Binding<ShortcutSetting>,
         for action: ShortcutAction = .dictate,
-        suspend: @escaping @MainActor () -> ShortcutSuspension? = { nil }
+        suspend: @escaping @MainActor () -> ShortcutSuspension?
     ) {
         _setting = setting
         self.action = action
