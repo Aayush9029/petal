@@ -166,6 +166,80 @@ struct EventTapHostTests {
     }
 
     @Test
+    func `a swallowed key whose key-up never arrives keeps the tap only until the next serve`() {
+        rig.serve(.rightOptionSpace)
+        rig.press(.rightOption)
+        rig.keyDown(kVK_Space)
+        rig.serve(.fn)
+        rig.serve(.fn)
+        #expect(rig.taps.map(\.isRemoved) == [false])
+
+        rig.keyUpUnseen(kVK_Space)
+        rig.serve(.fn)
+        #expect(rig.taps.map(\.options) == [.defaultTap, .listenOnly])
+        #expect(rig.taps.map(\.isRemoved) == [true, false])
+
+        rig.serve(.rightOptionSpace)
+        rig.keyDown(kVK_Space)
+        rig.serve(nil)
+        rig.keyUpUnseen(kVK_Space)
+        rig.serve(nil)
+        #expect(rig.taps.map(\.isRemoved) == [true, true, true])
+    }
+
+    @Test
+    func `a tap that stays for a swallowed key stops swallowing when that key goes up, though the key of a double-tap is down`() {
+        rig.serve(.rightOptionSpace)
+        rig.press(.rightOption)
+        rig.keyDown(kVK_Space)
+        rig.serve(.aTwice)
+        rig.release(.rightOption)
+        rig.keyDown(kVK_ANSI_A)
+        rig.keyUp(kVK_ANSI_A)
+        rig.keyDown(kVK_ANSI_A)
+        #expect(rig.events == [.pressed(.dictate, at: rig.now), .abandoned(.dictate), .pressed(.dictate, at: rig.now)])
+
+        #expect(rig.keyUp(kVK_Space) == .drop)
+        rig.wait(for: "a tap that only listens") { $0.taps.map(\.options) == [.defaultTap, .listenOnly] }
+        #expect(rig.taps.map(\.isRemoved) == [true, false])
+
+        rig.keyUp(kVK_ANSI_A)
+        #expect(rig.events.last == .released(.dictate, at: rig.now))
+    }
+
+    @Test
+    func `a disable notice that finds the swallowed key up changes the tap at once`() {
+        rig.serve(.rightOptionSpace)
+        rig.press(.rightOption)
+        rig.keyDown(kVK_Space)
+        rig.serve(.fn)
+
+        rig.keyUpUnseen(kVK_Space)
+        rig.disableTap()
+
+        rig.wait(for: "a tap that only listens") { $0.taps.map(\.options) == [.defaultTap, .listenOnly] }
+        #expect(rig.taps.map(\.isRemoved) == [true, false])
+    }
+
+    @Test
+    func `the settle timer that finds the tap disabled and the swallowed key up changes the tap at once`() {
+        let rig = EventTapRig(settleWindow: 0.25)
+        rig.serve(.rightOptionSpace)
+        rig.press(.rightOption)
+        rig.keyDown(kVK_Space)
+        rig.serve(.fn)
+        rig.release(.rightOption)
+
+        rig.keyUpUnseen(kVK_Space)
+        rig.press(.function)
+        rig.disableTapWithoutNotice()
+
+        rig.wait(for: "a tap that only listens") { $0.taps.map(\.options) == [.defaultTap, .listenOnly] }
+        #expect(rig.taps.map(\.isRemoved) == [true, false])
+        #expect(rig.events == [.pressed(.dictate, at: rig.now), .abandoned(.dictate)])
+    }
+
+    @Test
     func `losing Accessibility without Input Monitoring abandons a held press and removes the tap`() {
         rig.serve(.rightOptionSpace)
         rig.press(.rightOption)

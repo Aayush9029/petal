@@ -200,7 +200,7 @@ private struct Run {
         try advance()
         try check(openPresses.isEmpty, "a press is still open after everything was released")
         try check(matcher.nextDeadline == nil, "a deadline is still pending after everything was released")
-        try check(matcher.keysOfInterest.isEmpty, "a key is still of interest after everything was released")
+        try check(!matcher.holdsSwallowedKey, "a key is still swallowed after everything was released")
     }
 
     private mutating func deliver(_ event: InputEvent, _ description: String) throws(Violation) {

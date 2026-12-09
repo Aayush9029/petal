@@ -65,8 +65,8 @@ struct ShortcutMatcher {
         slots.values.compactMap(\.settlingSince).min().map { $0 + settleWindow }
     }
 
-    var keysOfInterest: Set<KeyCode> {
-        swallowedKeys.union(slots.values.compactMap(\.secondPressKey))
+    var holdsSwallowedKey: Bool {
+        !swallowedKeys.isEmpty
     }
 
     var canSwallow: Bool {
@@ -162,10 +162,6 @@ private enum Slot: Equatable {
 
     var chordKey: KeyCode? {
         if case let .keyed(chord) = self { chord.key } else { nil }
-    }
-
-    var secondPressKey: KeyCode? {
-        if case let .doubleTap(tap) = self, case let .key(key) = tap.target, tap.state == .secondDown { key } else { nil }
     }
 
     var joinsOnMouseDown: Bool {

@@ -162,7 +162,8 @@ final class TapSession {
     }
 
     fileprivate func converge() {
-        guard tap?.shape != wantedShape else { return }
+        let staysForSwallowedKey = tap?.shape.swallows == true && !matcher.canSwallow
+        guard staysForSwallowedKey || tap?.shape != wantedShape else { return }
         resync()
         let shape = wantedShape
         guard tap?.shape != shape else { return }
@@ -184,11 +185,11 @@ final class TapSession {
         } else {
             stopServing()
         }
-        if tap.shape != wantedShape { convergeNow() }
+        convergeIfShapeChanged()
     }
 
     private var wantedShape: Shape? {
-        let holdsSwallowedKey = tap?.shape.swallows == true && !matcher.keysOfInterest.isEmpty
+        let holdsSwallowedKey = tap?.shape.swallows == true && matcher.holdsSwallowedKey
         let swallows = maySwallow && (matcher.canSwallow || holdsSwallowedKey)
         guard isServing || swallows else { return nil }
         return Shape(swallows: swallows, seesMouseDown: matcher.wantsMouseDown)
@@ -202,8 +203,12 @@ final class TapSession {
         guard let input = system.parse(type, event) else { return .pass }
         let output = matcher.handle(input)
         report(output.events)
-        if tap?.shape != wantedShape { convergeNow() }
+        convergeIfShapeChanged()
         return output.swallow && tap?.shape.swallows == true ? .drop : .pass
+    }
+
+    private func convergeIfShapeChanged() {
+        if tap?.shape != wantedShape { convergeNow() }
     }
 
     private func install(_ shape: Shape) -> Bool {
@@ -254,6 +259,7 @@ final class TapSession {
         // The system tells a tap that it was disabled only with a later event, and enabling the tap before that has no effect.
         if let tap, !tap.handle.isEnabled() {
             resync()
+            convergeIfShapeChanged()
             return
         }
         // The timer runs on the wall clock, so it can fire a moment before the deadline on the event clock.

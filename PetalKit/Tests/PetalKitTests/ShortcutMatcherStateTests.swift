@@ -36,31 +36,28 @@ struct ShortcutMatcherStateTests {
     }
 
     @Test
-    func `the keys of interest are the swallowed keys and the key of a double-tap in its second press`() {
+    func `a swallowed key is held from the key-down that pressed until its key-up, and a double-tap holds none`() {
         var matcher = ShortcutMatcher()
         var keyboard = ShortcutKeyboard()
         _ = matcher.setTriggers([.dictate: .rightOptionSpace])
-        #expect(matcher.keysOfInterest == [])
+        #expect(!matcher.holdsSwallowedKey)
 
         _ = matcher.handle(keyboard.press(.rightOption, at: 0))
         _ = matcher.handle(keyboard.press(key(kVK_ANSI_A), at: 0.1))
-        #expect(matcher.keysOfInterest == [])
+        #expect(!matcher.holdsSwallowedKey)
         _ = matcher.handle(keyboard.press(key(kVK_Space), at: 0.2))
-        #expect(matcher.keysOfInterest == [key(kVK_Space)])
+        #expect(matcher.holdsSwallowedKey)
         _ = matcher.handle(keyboard.release(.rightOption, at: 0.3))
-        #expect(matcher.keysOfInterest == [key(kVK_Space)])
+        #expect(matcher.holdsSwallowedKey)
         _ = matcher.handle(keyboard.release(key(kVK_Space), at: 0.4))
         _ = matcher.handle(keyboard.release(key(kVK_ANSI_A), at: 0.5))
-        #expect(matcher.keysOfInterest == [])
+        #expect(!matcher.holdsSwallowedKey)
 
         _ = matcher.setTriggers([.dictate: .aTwice])
         _ = matcher.handle(keyboard.press(key(kVK_ANSI_A), at: 1))
         _ = matcher.handle(keyboard.release(key(kVK_ANSI_A), at: 1.1))
-        #expect(matcher.keysOfInterest == [])
-        _ = matcher.handle(keyboard.press(key(kVK_ANSI_A), at: 1.2))
-        #expect(matcher.keysOfInterest == [key(kVK_ANSI_A)])
-        _ = matcher.handle(keyboard.release(key(kVK_ANSI_A), at: 1.3))
-        #expect(matcher.keysOfInterest == [])
+        #expect(matcher.handle(keyboard.press(key(kVK_ANSI_A), at: 1.2)).events == [.pressed(.dictate, at: 1.2)])
+        #expect(!matcher.holdsSwallowedKey)
     }
 
     @Test(arguments: [
