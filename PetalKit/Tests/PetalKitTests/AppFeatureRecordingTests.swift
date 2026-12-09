@@ -270,6 +270,32 @@ struct AppFeatureRecordingTests {
     }
 
     @Test
+    func `a release while the cancel prompt shows does not perform the stop that its press armed`() async throws {
+        let log = RecordingLog()
+        let prompt = AsyncGate()
+        let keys = Mutex<KeyPressHandler?>(nil)
+        let model = makeRecordingModel(log: log) {
+            $0.keyboardClient.start = { handler in keys.withLock { $0 = handler } }
+            $0.floatingCapsuleClient.showCancelConfirmation = { await prompt.wait() }
+        }
+        model.registerKeyboardMonitor()
+        let keyPressed = try #require(keys.withLock { $0 })
+        await model.pushToTalkKeyDown(at: pressTime)
+        await model.pushToTalkKeyUp(at: pressTime.addingTimeInterval(0.1))
+
+        await model.pushToTalkKeyDown(at: pressTime.addingTimeInterval(5))
+        #expect(keyPressed(.escape))
+        await model.pushToTalkKeyUp(at: pressTime.addingTimeInterval(5.1))
+        expectNoDifference(log.entries, ["start"])
+        expectNoDifference(model.sessionState, .recording)
+
+        await model.pushToTalkKeyDown(at: pressTime.addingTimeInterval(8))
+        await model.pushToTalkKeyUp(at: pressTime.addingTimeInterval(8.1))
+        expectNoDifference(log.entries, ["start", "stop"])
+        await prompt.open()
+    }
+
+    @Test
     func `an abandoned press cancels the recording it started`() async {
         let log = RecordingLog()
         let model = makeRecordingModel(log: log)

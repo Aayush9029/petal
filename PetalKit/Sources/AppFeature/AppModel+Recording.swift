@@ -56,23 +56,24 @@ extension AppModel {
         switch recordingShortcut {
         case .idle:
             await startRecording(.shortcut(pressedAt: time))
-        case .pressed, .latched:
+        case .latched:
             recordingShortcut = .stopArmed
-        case .stopArmed:
+        case .pressed, .stopArmed:
             break
         }
     }
 
     func pushToTalkKeyUp(at time: Date) async {
-        guard cancelConfirmationTimerTask == nil else { return }
         switch recordingShortcut {
+        case .idle, .latched:
+            break
+        case _ where cancelConfirmationTimerTask != nil:
+            recordingShortcut = .latched
         case let .pressed(start) where time.timeIntervalSince(start) < pushToTalkThreshold.seconds:
             recordingShortcut = .latched
             menuTransientMessage = nil
         case .pressed, .stopArmed:
             await endRecording(.transcribe)
-        case .idle, .latched:
-            break
         }
     }
 
