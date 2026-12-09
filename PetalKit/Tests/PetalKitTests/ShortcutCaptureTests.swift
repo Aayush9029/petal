@@ -63,7 +63,7 @@ struct ShortcutCaptureTests {
 
         _ = capture.handle(keyboard.press(.function, at: now))
         _ = capture.handle(keyboard.release(.function, at: now + 0.01))
-        await wait { !stored.triggers.isEmpty }
+        await waitUntil { !stored.triggers.isEmpty }
 
         #expect(stored.triggers == [fnAlone])
         #expect(ProcessInfo.processInfo.systemUptime - now >= 0.41)
@@ -207,7 +207,7 @@ struct ShortcutCaptureTests {
         _ = capture.handle(keyboard.press(.function, at: start + 0.2))
         #expect(capture.phase == .confirmed)
 
-        await wait { capture.phase != .confirmed }
+        await waitUntil { capture.phase != .confirmed }
 
         #expect(capture.phase == .idle)
     }
@@ -259,11 +259,6 @@ struct ShortcutCaptureTests {
         RecorderFace(trigger: ShortcutAction.dictate.acceptedTrigger(in: setting), phase: capture.phase) { _ in [] }
     }
 
-    private func wait(until condition: () -> Bool) async {
-        let giveUp = ProcessInfo.processInfo.systemUptime + 5
-        while !condition(), ProcessInfo.processInfo.systemUptime < giveUp { try? await Task.sleep(for: .milliseconds(10)) }
-    }
-
     private var listeningStatus: ShortcutRecording.Status? {
         if case let .listening(recording) = capture.phase { recording.status } else { nil }
     }
@@ -275,76 +270,202 @@ struct ShortcutCaptureTests {
 
 @MainActor
 @Suite(.timeLimit(.minutes(1)))
-struct ShortcutCaptureKeyDownCountTests {
-    private let systemKeyDowns = KeyDownCounter()
+struct ShortcutCaptureKeyStateTests {
+    enum Ending: CaseIterable {
+        case cancel, escape, tab, chord, singlePress
+    }
+
+    private let keyboardState = KeyboardState()
     private let capture: ShortcutCapture
     private let pauses = Pauses()
     private let stored = Stored()
     private let start = ProcessInfo.processInfo.systemUptime
 
     init() {
-        let systemKeyDowns = systemKeyDowns
+        let keyboardState = keyboardState
         capture = withDependencies {
-            $0.shortcutClient.systemKeyDownCount = { systemKeyDowns.total }
+            $0.shortcutClient.keysDown = { keyboardState.read() }
         } operation: {
             ShortcutCapture()
         }
-        capture.begin(for: .dictate, suspend: pauses.begin, store: stored.append)
     }
 
     @Test
-    func `a modifier released after a key-down that never reached Petal stores nothing and shows the hint`() {
+    func `a key held since before the capture began is no taken key, and Fn alone is stored`() {
         var keyboard = EventKeyboard()
-        _ = capture.handle(keyboard.press(.leftOption, at: start))
-        systemKeyDowns.add()
-        _ = capture.handle(keyboard.release(.leftOption, at: start + 0.2))
+        keyboardState.press(kVK_ANSI_A)
+        begin()
 
-        #expect(listeningStatus == .listening(preview: nil, refusal: .keyTaken))
-        capture.advance(to: start + 1)
-        #expect(stored.triggers == [])
-        #expect(pauses.active == 1)
-    }
-
-    @Test
-    func `a key-down that never reached Petal during the wait for a second press is caught when the wait ends`() {
-        var keyboard = EventKeyboard()
         _ = capture.handle(keyboard.press(.function, at: start))
         _ = capture.handle(keyboard.release(.function, at: start + 0.1))
-        systemKeyDowns.add()
-        capture.advance(to: start + 0.5)
+        capture.advance(to: start + 0.6)
 
-        #expect(listeningStatus == .listening(preview: nil, refusal: .keyTaken))
+        #expect(stored.triggers == [fnAlone])
+    }
+
+    @Test
+    func `Control and Option with a key that another app takes are refused when the first of them comes up`() {
+        var keyboard = EventKeyboard()
+        begin()
+        _ = capture.handle(keyboard.press(.leftControl, at: start))
+        _ = capture.handle(keyboard.press(.leftOption, at: start + 0.1))
+        keyboardState.press(kVK_Space)
+
+        _ = capture.handle(keyboard.release(.leftOption, at: start + 0.3))
+
+        #expect(listeningStatus == .refused(.keyTaken))
+        _ = capture.handle(keyboard.release(.leftControl, at: start + 0.4))
+        keyboardState.release(kVK_Space)
+        capture.advance(to: start + 1)
         #expect(stored.triggers == [])
     }
 
     @Test
-    func `key-downs and repeats that reach the recorder are no sign of a taken key`() {
-        let keyboard = EventKeyboard()
-        for (offset, isRepeat) in [(0.0, false), (0.5, true), (0.55, true)] {
-            systemKeyDowns.add()
-            _ = capture.handle(keyboard.keyDown(kVK_F13, isRepeat: isRepeat, at: start + offset))
-        }
-        _ = capture.handle(keyboard.keyUp(kVK_F13, at: start + 0.6))
+    func `a key that macOS takes while Fn waits for its second press is caught when the wait ends`() {
+        var keyboard = EventKeyboard()
+        begin()
+        _ = capture.handle(keyboard.press(.function, at: start))
+        _ = capture.handle(keyboard.release(.function, at: start + 0.1))
+        keyboardState.press(kVK_F5)
+
+        capture.advance(to: start + 0.5)
+
+        #expect(listeningStatus == .refused(.keyTaken))
+        #expect(stored.triggers == [])
+    }
+
+    @Test
+    func `one poll step sees a taken key come up, and the refusal lasts until Option is up`() {
+        var keyboard = EventKeyboard()
+        begin()
+        _ = capture.handle(keyboard.press(.leftOption, at: start))
+        keyboardState.press(kVK_Space)
+        capture.pollKeyboard()
+        #expect(listeningStatus == .showing(ModifierSet(option: .either)))
+        keyboardState.release(kVK_Space)
+        capture.pollKeyboard()
+        #expect(listeningStatus == .refused(.keyTaken))
+
+        _ = capture.handle(keyboard.press(.leftShift, at: start + 0.3))
+        _ = capture.handle(keyboard.release(.leftShift, at: start + 0.4))
+        _ = capture.handle(keyboard.release(.leftOption, at: start + 0.5))
         capture.advance(to: start + 1)
 
-        #expect(stored.triggers == [.chord(KeyChord(modifiers: ModifierSet(), key: KeyCode(rawValue: UInt16(kVK_F13))!))])
+        #expect(listeningStatus == .refused(.keyTaken))
+        #expect(stored.triggers == [])
+    }
+
+    @Test
+    func `the capture polls the keyboard by itself and catches a key taken between two events`() async {
+        var keyboard = EventKeyboard()
+        begin()
+        _ = capture.handle(keyboard.press(.leftOption, at: start))
+        let reads = keyboardState.reads
+        keyboardState.press(kVK_Space)
+        await waitUntil { keyboardState.reads >= reads + 2 }
+        keyboardState.release(kVK_Space)
+        await waitUntil { listeningStatus == .refused(.keyTaken) }
+
+        #expect(listeningStatus == .refused(.keyTaken))
+        _ = capture.handle(keyboard.release(.leftOption, at: start + 0.5))
+        capture.advance(to: start + 1)
+        #expect(stored.triggers == [])
+    }
+
+    @Test(arguments: Ending.allCases)
+    func `the poll stops when the capture ends`(ending: Ending) async {
+        var keyboard = EventKeyboard()
+        begin()
+        await waitUntil { keyboardState.reads >= 3 }
+        #expect(keyboardState.reads >= 3)
+
+        switch ending {
+        case .cancel:
+            capture.cancel()
+        case .escape:
+            _ = capture.handle(keyboard.keyDown(kVK_Escape, at: start))
+        case .tab:
+            _ = capture.handle(keyboard.keyDown(kVK_Tab, at: start))
+        case .chord:
+            _ = capture.handle(keyboard.press(.leftOption, at: start))
+            _ = capture.handle(keyboard.keyDown(kVK_Space, at: start + 0.1))
+        case .singlePress:
+            _ = capture.handle(keyboard.press(.function, at: start))
+            _ = capture.handle(keyboard.release(.function, at: start + 0.1))
+            capture.advance(to: start + 0.6)
+        }
+        #expect(!capture.isListening)
+        let reads = keyboardState.reads
+        try? await Task.sleep(for: .milliseconds(100))
+
+        #expect(keyboardState.reads == reads)
+    }
+
+    @Test
+    func `the poll stops when the capture is released`() async {
+        let keyboardState = keyboardState
+        var capture: ShortcutCapture? = withDependencies {
+            $0.shortcutClient.keysDown = { keyboardState.read() }
+        } operation: {
+            ShortcutCapture()
+        }
+        capture?.begin(for: .dictate, suspend: pauses.begin, store: stored.append)
+        await waitUntil { keyboardState.reads >= 3 }
+
+        capture = nil
+        let reads = keyboardState.reads
+        try? await Task.sleep(for: .milliseconds(100))
+
+        #expect(keyboardState.reads == reads)
+    }
+
+    @Test
+    func `F13 alone and F13 twice are stored while their key state leads their events`() {
+        let keyboard = EventKeyboard()
+        let f13 = KeyCode(rawValue: UInt16(kVK_F13))!
+        begin()
+        keyboardState.press(kVK_F13)
+        capture.pollKeyboard()
+        _ = capture.handle(keyboard.keyDown(kVK_F13, at: start))
+        _ = capture.handle(keyboard.keyDown(kVK_F13, isRepeat: true, at: start + 0.5))
+        keyboardState.release(kVK_F13)
+        capture.pollKeyboard()
+        _ = capture.handle(keyboard.keyUp(kVK_F13, at: start + 0.6))
+        capture.advance(to: start + 1)
+        #expect(stored.triggers == [.chord(KeyChord(modifiers: ModifierSet(), key: f13))])
+
+        begin()
+        for offset in [2.0, 2.2] {
+            keyboardState.press(kVK_F13)
+            capture.pollKeyboard()
+            _ = capture.handle(keyboard.keyDown(kVK_F13, at: start + offset))
+            keyboardState.release(kVK_F13)
+            capture.pollKeyboard()
+            _ = capture.handle(keyboard.keyUp(kVK_F13, at: start + offset + 0.1))
+        }
+        #expect(stored.triggers.last == .doubleTap(.key(f13)))
     }
 
     @Test
     func `a media key that AppKit delivers stores nothing and shows the hint`() {
         var keyboard = EventKeyboard()
+        begin()
         _ = capture.handle(keyboard.press(.leftOption, at: start))
 
         #expect(capture.handle(keyboard.mediaKey(at: start + 0.1)) == nil)
         _ = capture.handle(keyboard.release(.leftOption, at: start + 0.2))
         capture.advance(to: start + 1)
 
-        #expect(listeningStatus == .listening(preview: nil, refusal: .keyTaken))
+        #expect(listeningStatus == .refused(.keyTaken))
         #expect(stored.triggers == [])
     }
 
     private var listeningStatus: ShortcutRecording.Status? {
         if case let .listening(recording) = capture.phase { recording.status } else { nil }
+    }
+
+    private func begin() {
+        capture.begin(for: .dictate, suspend: pauses.begin, store: stored.append)
     }
 }
 
@@ -478,13 +599,30 @@ private final class SettingStore {
     }
 }
 
-private final class KeyDownCounter: Sendable {
-    private let count = Mutex<UInt32>(7000)
+@MainActor
+private func waitUntil(_ condition: () -> Bool) async {
+    let giveUp = ProcessInfo.processInfo.systemUptime + 5
+    while !condition(), ProcessInfo.processInfo.systemUptime < giveUp { try? await Task.sleep(for: .milliseconds(10)) }
+}
 
-    var total: UInt32 { count.withLock { $0 } }
+private final class KeyboardState: Sendable {
+    private let state = Mutex<(down: Set<KeyCode>, reads: Int)>(([], 0))
 
-    func add() {
-        count.withLock { $0 += 1 }
+    var reads: Int { state.withLock { $0.reads } }
+
+    func read() -> Set<KeyCode> {
+        state.withLock {
+            $0.reads += 1
+            return $0.down
+        }
+    }
+
+    func press(_ code: Int) {
+        state.withLock { _ = $0.down.insert(KeyCode(rawValue: UInt16(code))!) }
+    }
+
+    func release(_ code: Int) {
+        state.withLock { _ = $0.down.remove(KeyCode(rawValue: UInt16(code))!) }
     }
 }
 

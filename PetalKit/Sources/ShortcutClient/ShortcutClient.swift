@@ -10,8 +10,8 @@ public struct ShortcutClient: Sendable {
     public var events: @MainActor @Sendable () -> AsyncStream<ShortcutEvent> = { .finished }
     /// Makes the served shortcuts equal to `triggers`. Safe to call again with the same value, and retries anything that is not live.
     public var serve: @MainActor @Sendable (_ triggers: [ShortcutAction: ShortcutTrigger], _ accessibilityGranted: Bool) -> Void = { _, _ in }
-    /// Counts the key-downs of the keyboard, also those that never reach Petal. A key-down that an app posts is not counted.
-    public var systemKeyDownCount: @Sendable () -> UInt32 = { 0 }
+    /// The keys down on the keyboard now, modifiers apart, whichever app gets their events. A key that an app posts is not down here.
+    public var keysDown: @Sendable () -> Set<KeyCode> = { [] }
 }
 
 /// For each action, every `pressed` is followed by exactly one `released` or one `abandoned` before the next `pressed`.
@@ -27,7 +27,7 @@ extension ShortcutClient: DependencyKey {
         Self(
             events: { LiveShortcutEngine.shared.events() },
             serve: { LiveShortcutEngine.shared.serve($0, accessibilityGranted: $1) },
-            systemKeyDownCount: { CGEventSource.counterForEventType(.hidSystemState, eventType: .keyDown) }
+            keysDown: { Set(KeyCode.onKeyboard.filter { CGEventSource.keyState(.hidSystemState, key: $0.rawValue) }) }
         )
     }
 }
@@ -37,9 +37,13 @@ extension ShortcutClient: TestDependencyKey {
         Self(
             events: { .finished },
             serve: { _, _ in },
-            systemKeyDownCount: { 0 }
+            keysDown: { [] }
         )
     }
+}
+
+private extension KeyCode {
+    static let onKeyboard = (0 ... 127).compactMap(KeyCode.init(rawValue:))
 }
 
 public extension DependencyValues {

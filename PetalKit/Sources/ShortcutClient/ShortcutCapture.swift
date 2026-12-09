@@ -10,6 +10,10 @@ final class ShortcutCapture {
         case idle
         case listening(ShortcutRecording)
         case confirmed
+
+        var isListening: Bool {
+            if case .listening = self { true } else { false }
+        }
     }
 
     private(set) var phase = Phase.idle
@@ -18,12 +22,11 @@ final class ShortcutCapture {
     @ObservationIgnored private var suspension: ShortcutSuspension?
     @ObservationIgnored private var store: ((ShortcutTrigger) -> Void)?
     @ObservationIgnored private var timer: Task<Void, Never>?
+    @ObservationIgnored private var poll: Task<Void, Never>?
     @ObservationIgnored private var endingKeyCode: UInt16?
-    @ObservationIgnored @Dependency(\.shortcutClient.systemKeyDownCount) private var systemKeyDownCount
+    @ObservationIgnored @Dependency(\.shortcutClient.keysDown) private var keysDown
 
-    var isListening: Bool {
-        if case .listening = phase { true } else { false }
-    }
+    var isListening: Bool { phase.isListening }
 
     func begin(for action: ShortcutAction, suspend: () -> ShortcutSuspension?, store: @escaping (ShortcutTrigger) -> Void) {
         guard !isListening else { return }
@@ -34,9 +37,12 @@ final class ShortcutCapture {
             guard let self else { return event }
             return handle(event)
         }
-        var recording = ShortcutRecording(action: action)
-        recording.countSystemKeyDowns(systemKeyDownCount())
-        apply(recording)
+        apply(ShortcutRecording(action: action, keysDown: keysDown()))
+        poll = Task { [weak self] in
+            while (try? await Task.sleep(for: .milliseconds(10))) != nil, !Task.isCancelled, let self {
+                self.pollKeyboard()
+            }
+        }
     }
 
     func cancel() {
@@ -47,17 +53,23 @@ final class ShortcutCapture {
     func handle(_ event: NSEvent) -> NSEvent? {
         guard case var .listening(recording) = phase else { return swallowEndingKey(event) }
         guard let input = InputEvent(event) else { return event }
-        recording.countSystemKeyDowns(systemKeyDownCount())
-        recording.handle(input)
+        recording.handle(input, keysDown: keysDown())
         apply(recording, endedBy: event)
         return recording.status == .tabbedAway ? event : nil
     }
 
     func advance(to time: TimeInterval) {
         guard case var .listening(recording) = phase else { return }
-        recording.countSystemKeyDowns(systemKeyDownCount())
-        recording.advance(to: time)
+        recording.advance(to: time, keysDown: keysDown())
         apply(recording)
+    }
+
+    func pollKeyboard() {
+        let keysDown = keysDown()
+        guard case var .listening(recording) = phase else { return }
+        let before = recording
+        recording.observe(keysDown: keysDown)
+        if recording != before { apply(recording) }
     }
 
     private func apply(_ recording: ShortcutRecording, endedBy event: NSEvent? = nil) {
@@ -91,6 +103,10 @@ final class ShortcutCapture {
     private func enter(_ next: Phase) {
         timer?.cancel()
         timer = nil
+        if !next.isListening {
+            poll?.cancel()
+            poll = nil
+        }
         phase = next
     }
 

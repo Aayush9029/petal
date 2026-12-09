@@ -26,18 +26,18 @@ struct RecorderFaceTests {
     @Test
     func `while listening the recorder shows the prompt, the keys so far or the hint, and a control that cancels`() {
         var keyboard = ShortcutKeyboard()
-        var recording = ShortcutRecording(action: .dictate)
+        var recording = ShortcutRecording(action: .dictate, keysDown: [])
         expect(fnAlone, .listening(recording), shows: .prompt, trailing: .cancel)
 
-        recording.handle(keyboard.press(.leftControl, at: 0))
-        recording.handle(keyboard.press(.rightOption, at: 0.1))
+        recording.handle(keyboard.press(.leftControl, at: 0), keysDown: keyboard.keysDown)
+        recording.handle(keyboard.press(.rightOption, at: 0.1), keysDown: keyboard.keysDown)
         expect(fnAlone, .listening(recording), shows: .keys(["⌃", "Right ⌥"]), trailing: .cancel)
 
         keyboard = ShortcutKeyboard()
-        recording = ShortcutRecording(action: .dictate)
-        recording.handle(keyboard.press(KeyCode(rawValue: UInt16(kVK_ANSI_A))!, at: 1))
-        recording.handle(keyboard.release(KeyCode(rawValue: UInt16(kVK_ANSI_A))!, at: 1.1))
-        recording.advance(to: 2)
+        recording = ShortcutRecording(action: .dictate, keysDown: [])
+        recording.handle(keyboard.press(KeyCode(rawValue: UInt16(kVK_ANSI_A))!, at: 1), keysDown: keyboard.keysDown)
+        recording.handle(keyboard.release(KeyCode(rawValue: UInt16(kVK_ANSI_A))!, at: 1.1), keysDown: keyboard.keysDown)
+        recording.advance(to: 2, keysDown: keyboard.keysDown)
         expect(nil, .listening(recording), shows: .prompt, trailing: .cancel, hint: .needsModifier)
     }
 

@@ -7,29 +7,36 @@ import Testing
 
 struct RecordingScenario: CustomTestStringConvertible, Sendable {
     var testDescription: String
-    var recording: ShortcutRecording
+    var doubleTapInterval: TimeInterval
     var steps: [RecordingStep]
 
-    init(_ name: String, recording: ShortcutRecording = ShortcutRecording(action: .dictate), _ steps: [RecordingStep]) {
+    init(_ name: String, doubleTapInterval: TimeInterval = ShortcutTrigger.doubleTapInterval, _ steps: [RecordingStep]) {
         testDescription = name
-        self.recording = recording
+        self.doubleTapInterval = doubleTapInterval
         self.steps = steps
     }
 
-    func run(systemCountsKeyDowns: Bool = true) {
-        var recording = recording
+    func run(readsKeyState: Bool = true) {
         var keyboard = ShortcutKeyboard()
-        var systemKeyDowns: UInt32 = 0
-        var hasBegun = false
+        var recording: ShortcutRecording?
         for (index, step) in steps.enumerated() {
-            if step.expected != nil, !hasBegun {
-                recording.countSystemKeyDowns(systemKeyDowns)
-                hasBegun = true
+            if step.expected != nil, recording == nil {
+                recording = ShortcutRecording(
+                    action: .dictate, keysDown: readsKeyState ? keyboard.keysDown : [], doubleTapInterval: doubleTapInterval
+                )
             }
-            if systemCountsKeyDowns, step.action.isKeyDownOfTheKeyboard { systemKeyDowns += 1 }
-            step.run(on: &recording, &keyboard, systemKeyDowns: systemKeyDowns)
-            guard let expected = step.expected else { continue }
-            #expect(recording.status == expected, "step \(index + 1): \(step.action) at \(step.time)")
+            let event = step.action.event(on: &keyboard, at: step.time)
+            guard let expected = step.expected, var current = recording else { continue }
+            let keysDown = readsKeyState ? keyboard.keysDown : []
+            if let event {
+                current.handle(event, keysDown: keysDown)
+            } else if case .advance = step.action {
+                current.advance(to: step.time, keysDown: keysDown)
+            } else {
+                current.observe(keysDown: keysDown)
+            }
+            recording = current
+            #expect(current.status == expected, "step \(index + 1): \(step.action) at \(step.time)")
         }
     }
 }
@@ -43,13 +50,23 @@ struct RecordingStep: Sendable {
         case keyUp(Int)
         case post(ModifierKey, flags: CGEventFlags)
         case postKeyDown(Int)
+        case postKeyUp(Int)
         case mediaKey
+        case poll
         case advance
 
-        var isKeyDownOfTheKeyboard: Bool {
+        func event(on keyboard: inout ShortcutKeyboard, at time: TimeInterval) -> InputEvent? {
             switch self {
-            case .keyDown, .keyRepeat: true
-            case .press, .release, .keyUp, .post, .postKeyDown, .mediaKey, .advance: false
+            case let .press(modifier): keyboard.press(modifier, at: time)
+            case let .release(modifier): keyboard.release(modifier, at: time)
+            case let .keyDown(code): keyboard.press(key(code), at: time)
+            case let .keyRepeat(code): keyboard.autoRepeat(key(code), at: time)
+            case let .keyUp(code): keyboard.release(key(code), at: time)
+            case let .post(modifier, flags): InputEvent(modifier: modifier, rawFlags: flags.rawValue, time: time)
+            case let .postKeyDown(code): keyboard.posted(key(code), isDown: true, at: time)
+            case let .postKeyUp(code): keyboard.posted(key(code), isDown: false, at: time)
+            case .mediaKey: keyboard.mediaKey(at: time)
+            case .poll, .advance: nil
             }
         }
     }
@@ -64,24 +81,6 @@ struct RecordingStep: Sendable {
 
     static func unseen(at time: TimeInterval, _ action: Action) -> RecordingStep {
         RecordingStep(time: time, action: action, expected: nil)
-    }
-
-    func run(on recording: inout ShortcutRecording, _ keyboard: inout ShortcutKeyboard, systemKeyDowns: UInt32) {
-        let isSeen = expected != nil
-        if isSeen { recording.countSystemKeyDowns(systemKeyDowns) }
-        let event: InputEvent
-        switch action {
-        case let .press(modifier): event = keyboard.press(modifier, at: time)
-        case let .release(modifier): event = keyboard.release(modifier, at: time)
-        case let .keyDown(code): event = keyboard.press(key(code), at: time)
-        case let .keyRepeat(code): event = keyboard.autoRepeat(key(code), at: time)
-        case let .keyUp(code): event = keyboard.release(key(code), at: time)
-        case let .post(modifier, flags): event = InputEvent(modifier: modifier, rawFlags: flags.rawValue, time: time)
-        case let .postKeyDown(code): event = keyboard.press(key(code), at: time)
-        case .mediaKey: event = keyboard.mediaKey(at: time)
-        case .advance: return recording.advance(to: time)
-        }
-        if isSeen { recording.handle(event) }
     }
 }
 

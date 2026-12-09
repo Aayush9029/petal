@@ -34,15 +34,16 @@ struct ShortcutRecording: Equatable, Sendable {
     private let doubleTapInterval: TimeInterval
 
     private var held = HeldModifiers()
+    private var knownKeys: Set<KeyCode>
+    private var suspectKeys: Set<KeyCode> = []
     private var attempt = Attempt.none
     private var refusal: Refusal?
-    private var systemKeyDowns: UInt32?
-    private var unseenKeyDowns = 0
     private var outcome: Outcome?
 
-    init(action: ShortcutAction, doubleTapInterval: TimeInterval = ShortcutTrigger.doubleTapInterval) {
+    init(action: ShortcutAction, keysDown: Set<KeyCode>, doubleTapInterval: TimeInterval = ShortcutTrigger.doubleTapInterval) {
         self.action = action
         self.doubleTapInterval = doubleTapInterval
+        knownKeys = keysDown
     }
 
     var status: Status {
@@ -59,21 +60,21 @@ struct ShortcutRecording: Equatable, Sendable {
         return releasedAt + doubleTapInterval
     }
 
-    mutating func countSystemKeyDowns(_ total: UInt32) {
+    mutating func observe(keysDown: Set<KeyCode>) {
         guard outcome == nil else { return }
-        if let systemKeyDowns { unseenKeyDowns += Int(total &- systemKeyDowns) }
-        systemKeyDowns = total
+        knownKeys.formIntersection(keysDown)
+        let suspectWentUp = !suspectKeys.isSubset(of: keysDown)
+        suspectKeys = keysDown.subtracting(knownKeys)
+        if suspectWentUp { refuse(.keyTaken) }
     }
 
-    mutating func handle(_ event: InputEvent) {
+    mutating func handle(_ event: InputEvent, keysDown: Set<KeyCode>) {
         guard outcome == nil else { return }
-        switch event.kind {
-        case .keyDown, .mediaKeyDown:
-            unseenKeyDowns = max(0, unseenKeyDowns - 1)
-        case .keyUp, .modifierDown, .modifierUp, .mouseDown:
-            break
+        if case let .keyDown(key, isRepeat: false) = event.kind {
+            suspectKeys.remove(key)
+            knownKeys.insert(key)
         }
-        refuseIfKeyWentUnseen()
+        observe(keysDown: keysDown)
         if let nextDeadline, event.time > nextDeadline { settleTap() }
         guard outcome == nil else { return }
         let heldBefore = held
@@ -97,9 +98,9 @@ struct ShortcutRecording: Equatable, Sendable {
         }
     }
 
-    mutating func advance(to time: TimeInterval) {
+    mutating func advance(to time: TimeInterval, keysDown: Set<KeyCode>) {
         guard outcome == nil else { return }
-        refuseIfKeyWentUnseen()
+        observe(keysDown: keysDown)
         if let nextDeadline, time >= nextDeadline { settleTap() }
     }
 
@@ -184,7 +185,9 @@ struct ShortcutRecording: Equatable, Sendable {
     }
 
     private mutating func finish(_ trigger: ShortcutTrigger) {
-        if action.accepts(trigger) {
+        if !suspectKeys.isEmpty, !trigger.hasKey {
+            refuse(.keyTaken)
+        } else if action.accepts(trigger) {
             attempt = .none
             outcome = .recorded(trigger)
         } else {
@@ -192,15 +195,18 @@ struct ShortcutRecording: Equatable, Sendable {
         }
     }
 
-    private mutating func refuseIfKeyWentUnseen() {
-        guard unseenKeyDowns > 0 else { return }
-        unseenKeyDowns = 0
-        refuse(.keyTaken)
-    }
-
     private mutating func refuse(_ reason: Refusal) {
         attempt = held == HeldModifiers() ? .none : .spent
         refusal = reason
+    }
+}
+
+private extension ShortcutTrigger {
+    var hasKey: Bool {
+        switch self {
+        case let .chord(chord): chord.key != nil
+        case let .doubleTap(single): single.chord.key != nil
+        }
     }
 }
 
