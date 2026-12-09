@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import IOKit.hidsystem
 import Shared
 
 struct InputEvent: Equatable, Sendable {
@@ -12,14 +13,14 @@ struct InputEvent: Equatable, Sendable {
     }
 
     var kind: Kind
-    var held: HeldModifiers
+    var flags: HeldModifiers
     var time: TimeInterval
 }
 
 extension InputEvent {
     init(modifier: ModifierKey, rawFlags: UInt64, time: TimeInterval) {
-        let held = HeldModifiers(rawFlags: rawFlags)
-        self.init(kind: held.isDown(modifier) ? .modifierDown(modifier) : .modifierUp(modifier), held: held, time: time)
+        let flags = HeldModifiers(rawFlags: rawFlags)
+        self.init(kind: flags.isDown(modifier) ? .modifierDown(modifier) : .modifierUp(modifier), flags: flags, time: time)
     }
 }
 
@@ -32,8 +33,8 @@ extension InputEvent {
     init?(type: CGEventType, event: CGEvent) {
         guard event.getIntegerValueField(.eventSourceUnixProcessID) != Int64(getpid()) else { return nil }
         let rawFlags = event.flags.rawValue
-        let held = HeldModifiers(rawFlags: rawFlags)
-        let time = event.timestamp == 0 ? Self.now : TimeInterval(event.timestamp) / TimeInterval(NSEC_PER_SEC)
+        let flags = HeldModifiers(rawFlags: rawFlags)
+        let time = TimeInterval(event.timestamp) / TimeInterval(NSEC_PER_SEC)
         let keyCode = UInt16(exactly: event.getIntegerValueField(.keyboardEventKeycode))
         switch type {
         case .flagsChanged:
@@ -42,12 +43,12 @@ extension InputEvent {
         case .keyDown:
             guard let key = keyCode.flatMap(KeyCode.init(rawValue:)) else { return nil }
             let isRepeat = event.getIntegerValueField(.keyboardEventAutorepeat) != 0
-            self.init(kind: .keyDown(key, isRepeat: isRepeat), held: held, time: time)
+            self.init(kind: .keyDown(key, isRepeat: isRepeat), flags: flags, time: time)
         case .keyUp:
             guard let key = keyCode.flatMap(KeyCode.init(rawValue:)) else { return nil }
-            self.init(kind: .keyUp(key), held: held, time: time)
+            self.init(kind: .keyUp(key), flags: flags, time: time)
         case .leftMouseDown, .rightMouseDown, .otherMouseDown:
-            self.init(kind: .mouseDown, held: held, time: time)
+            self.init(kind: .mouseDown, flags: flags, time: time)
         default:
             return nil
         }
@@ -73,11 +74,11 @@ struct HeldModifiers: Equatable, Sendable {
 
 extension HeldModifiers {
     init(rawFlags: UInt64) {
-        control = Sides(rawFlags, left: 0x1, right: 0x2000, group: 0x4_0000)
-        option = Sides(rawFlags, left: 0x20, right: 0x40, group: 0x8_0000)
-        shift = Sides(rawFlags, left: 0x2, right: 0x4, group: 0x2_0000)
-        command = Sides(rawFlags, left: 0x8, right: 0x10, group: 0x10_0000)
-        function = rawFlags & 0x80_0000 != 0
+        control = Sides(rawFlags, left: NX_DEVICELCTLKEYMASK, right: NX_DEVICERCTLKEYMASK, group: .maskControl)
+        option = Sides(rawFlags, left: NX_DEVICELALTKEYMASK, right: NX_DEVICERALTKEYMASK, group: .maskAlternate)
+        shift = Sides(rawFlags, left: NX_DEVICELSHIFTKEYMASK, right: NX_DEVICERSHIFTKEYMASK, group: .maskShift)
+        command = Sides(rawFlags, left: NX_DEVICELCMDKEYMASK, right: NX_DEVICERCMDKEYMASK, group: .maskCommand)
+        function = CGEventFlags(rawValue: rawFlags).contains(.maskSecondaryFn)
     }
 
     init(modifierKeysDown: Set<ModifierKey>) {
@@ -123,11 +124,11 @@ extension HeldModifiers {
 }
 
 private extension HeldModifiers.Sides {
-    init(_ rawFlags: UInt64, left: UInt64, right: UInt64, group: UInt64) {
+    init(_ rawFlags: UInt64, left: Int32, right: Int32, group: CGEventFlags) {
         self = []
-        if rawFlags & left != 0 { insert(.left) }
-        if rawFlags & right != 0 { insert(.right) }
-        if isEmpty, rawFlags & group != 0 { insert(.unsided) }
+        if rawFlags & UInt64(left) != 0 { insert(.left) }
+        if rawFlags & UInt64(right) != 0 { insert(.right) }
+        if isEmpty, rawFlags & group.rawValue != 0 { insert(.unsided) }
     }
 }
 

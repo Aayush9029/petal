@@ -235,9 +235,8 @@ private struct Run {
     }
 
     private mutating func resync() throws(Violation) {
-        let keysDown = keyboard.keysDown.intersection(matcher.keysOfInterest)
-        let events = matcher.resync(held: keyboard.held, keysDown: keysDown, at: now)
-        swallowedKeys.formIntersection(keysDown)
+        let events = matcher.resync(held: keyboard.held, isKeyDown: keyboard.keysDown.contains, at: now)
+        swallowedKeys.formIntersection(keyboard.keysDown)
         note("resync -> \(events)")
         try check(events)
     }

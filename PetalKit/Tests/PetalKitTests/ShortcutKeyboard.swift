@@ -27,20 +27,20 @@ struct ShortcutKeyboard {
 
     mutating func press(_ key: KeyCode, at time: TimeInterval) -> InputEvent {
         keysDown.insert(key)
-        return InputEvent(kind: .keyDown(key, isRepeat: false), held: HeldModifiers(rawFlags: rawFlags(for: key)), time: time)
+        return InputEvent(kind: .keyDown(key, isRepeat: false), flags: HeldModifiers(rawFlags: rawFlags(for: key)), time: time)
     }
 
     func autoRepeat(_ key: KeyCode, at time: TimeInterval) -> InputEvent {
-        InputEvent(kind: .keyDown(key, isRepeat: true), held: HeldModifiers(rawFlags: rawFlags(for: key)), time: time)
+        InputEvent(kind: .keyDown(key, isRepeat: true), flags: HeldModifiers(rawFlags: rawFlags(for: key)), time: time)
     }
 
     mutating func release(_ key: KeyCode, at time: TimeInterval) -> InputEvent {
         keysDown.remove(key)
-        return InputEvent(kind: .keyUp(key), held: HeldModifiers(rawFlags: rawFlags(for: key)), time: time)
+        return InputEvent(kind: .keyUp(key), flags: HeldModifiers(rawFlags: rawFlags(for: key)), time: time)
     }
 
     func click(at time: TimeInterval) -> InputEvent {
-        InputEvent(kind: .mouseDown, held: HeldModifiers(rawFlags: rawFlags()), time: time)
+        InputEvent(kind: .mouseDown, flags: HeldModifiers(rawFlags: rawFlags()), time: time)
     }
 
     private func rawFlags(for key: KeyCode? = nil) -> UInt64 {

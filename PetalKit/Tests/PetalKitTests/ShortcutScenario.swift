@@ -78,8 +78,8 @@ struct Step: Sendable {
         case let .setTriggers(trigger):
             return ShortcutMatcher.Output(events: matcher.setTriggers(trigger.map { [.dictate: $0] } ?? [:]), swallow: false)
         case .resync:
-            let keysDown = keyboard.keysDown.intersection(matcher.keysOfInterest)
-            return ShortcutMatcher.Output(events: matcher.resync(held: keyboard.held, keysDown: keysDown, at: time), swallow: false)
+            let events = matcher.resync(held: keyboard.held, isKeyDown: keyboard.keysDown.contains, at: time)
+            return ShortcutMatcher.Output(events: events, swallow: false)
         }
         return isDelivered ? matcher.handle(event) : nil
     }
@@ -87,12 +87,12 @@ struct Step: Sendable {
 
 private extension Step.Posted {
     func event(rawFlags: UInt64, time: TimeInterval) -> InputEvent {
-        let held = HeldModifiers(rawFlags: rawFlags)
+        let flags = HeldModifiers(rawFlags: rawFlags)
         return switch self {
-        case let .keyDown(code): InputEvent(kind: .keyDown(key(code), isRepeat: false), held: held, time: time)
-        case let .keyUp(code): InputEvent(kind: .keyUp(key(code)), held: held, time: time)
+        case let .keyDown(code): InputEvent(kind: .keyDown(key(code), isRepeat: false), flags: flags, time: time)
+        case let .keyUp(code): InputEvent(kind: .keyUp(key(code)), flags: flags, time: time)
         case let .modifier(modifier): InputEvent(modifier: modifier, rawFlags: rawFlags, time: time)
-        case .click: InputEvent(kind: .mouseDown, held: held, time: time)
+        case .click: InputEvent(kind: .mouseDown, flags: flags, time: time)
         }
     }
 }

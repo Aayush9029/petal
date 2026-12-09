@@ -41,7 +41,7 @@ struct ShortcutMatcher {
     mutating func handle(_ event: InputEvent) -> Output {
         var events = advance(to: event.time)
         switch event.kind {
-        case .modifierDown, .modifierUp: held = event.held
+        case .modifierDown, .modifierUp: held = event.flags
         case .keyDown, .keyUp, .mouseDown: break
         }
         events += eachSlot { [held, chordWindow, doubleTapInterval] in
@@ -55,10 +55,10 @@ struct ShortcutMatcher {
         eachSlot { [settleWindow] in $0.settle(at: time, window: settleWindow) }
     }
 
-    mutating func resync(held: HeldModifiers, keysDown: Set<KeyCode>, at time: TimeInterval) -> [Event] {
+    mutating func resync(held: HeldModifiers, isKeyDown: (KeyCode) -> Bool, at time: TimeInterval) -> [Event] {
         self.held = held
-        swallowedKeys.formIntersection(keysDown)
-        return eachSlot { $0.resync(held: held, keysDown: keysDown, at: time) }
+        swallowedKeys = swallowedKeys.filter(isKeyDown)
+        return eachSlot { $0.resync(held: held, isKeyDown: isKeyDown, at: time) }
     }
 
     var nextDeadline: TimeInterval? {
@@ -192,17 +192,17 @@ private enum Slot: Equatable {
         return chord.settle(at: time, window: window)
     }
 
-    mutating func resync(held: HeldModifiers, keysDown: Set<KeyCode>, at time: TimeInterval) -> [Edge] {
+    mutating func resync(held: HeldModifiers, isKeyDown: (KeyCode) -> Bool, at time: TimeInterval) -> [Edge] {
         switch self {
         case var .keyed(chord):
             defer { self = .keyed(chord) }
-            return chord.resync(held: held, keysDown: keysDown, at: time)
+            return chord.resync(held: held, isKeyDown: isKeyDown, at: time)
         case var .modifierOnly(chord):
             defer { self = .modifierOnly(chord) }
             return chord.resync(held: held, at: time)
         case var .doubleTap(tap):
             defer { self = .doubleTap(tap) }
-            return tap.resync(held: held, keysDown: keysDown, at: time)
+            return tap.resync(held: held, isKeyDown: isKeyDown, at: time)
         }
     }
 }
@@ -221,7 +221,7 @@ private struct KeyedChord: Equatable {
         switch (event.kind, state) {
         case (.keyDown(key, isRepeat: false), _):
             let missedRelease: [Edge] = state == .down ? [.released(at: event.time)] : []
-            guard event.modifiers(pressing: key, held: held).matches(modifiers) else {
+            guard event.modifiers(pressing: key, tracked: held).matches(modifiers) else {
                 state = .up
                 return missedRelease
             }
@@ -239,8 +239,8 @@ private struct KeyedChord: Equatable {
         }
     }
 
-    mutating func resync(held: HeldModifiers, keysDown: Set<KeyCode>, at time: TimeInterval) -> [Edge] {
-        guard state == .down, !(keysDown.contains(key) && held.stillHolds(modifiers)) else { return [] }
+    mutating func resync(held: HeldModifiers, isKeyDown: (KeyCode) -> Bool, at time: TimeInterval) -> [Edge] {
+        guard state == .down, !(isKeyDown(key) && held.stillHolds(modifiers)) else { return [] }
         state = .up
         return [.released(at: time)]
     }
@@ -379,10 +379,10 @@ private struct DoubleTap: Equatable {
         return edges
     }
 
-    mutating func resync(held: HeldModifiers, keysDown: Set<KeyCode>, at time: TimeInterval) -> [Edge] {
+    mutating func resync(held: HeldModifiers, isKeyDown: (KeyCode) -> Bool, at time: TimeInterval) -> [Edge] {
         let wasPressed = state == .secondDown
         let isDown = switch target {
-        case let .key(key): keysDown.contains(key)
+        case let .key(key): isKeyDown(key)
         case let .modifier(modifier): held.stillHolds(modifier)
         }
         if wasPressed, isDown { return [] }
@@ -400,7 +400,7 @@ private struct DoubleTap: Equatable {
         case let (.key(key), .keyDown(pressed, isRepeat)):
             if pressed != key { return [.interruption] }
             if isRepeat { return [] }
-            return event.modifiers(pressing: key, held: held).matches(ModifierSet()) ? [.down] : [.interruption]
+            return event.modifiers(pressing: key, tracked: held).matches(ModifierSet()) ? [.down] : [.interruption]
         case let (.key(key), .keyUp(released)):
             return released == key ? [.up] : []
         case (.modifier, .keyDown), (.key, .modifierDown):
@@ -412,8 +412,8 @@ private struct DoubleTap: Equatable {
 }
 
 private extension InputEvent {
-    func modifiers(pressing key: KeyCode, held tracked: HeldModifiers) -> HeldModifiers {
-        var modifiers = held
+    func modifiers(pressing key: KeyCode, tracked: HeldModifiers) -> HeldModifiers {
+        var modifiers = flags
         modifiers.function = tracked.function && !key.isFnFlagged
         return modifiers
     }

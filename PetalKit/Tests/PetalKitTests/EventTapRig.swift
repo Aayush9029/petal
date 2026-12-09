@@ -30,8 +30,8 @@ final class EventTapRig: Sendable {
     /// Returns when the host has taken everything that was sent to it before, and has converged after it.
     func sync(sourceLocation: SourceLocation = #_sourceLocation) {
         let done = DispatchSemaphore(value: 0)
-        host.perform { [host] _ in
-            host.perform(startingThread: false) { _ in done.signal() }
+        host.performStartingThread { [host] _ in
+            host.performIfThreadRuns { _ in done.signal() }
         }
         if done.wait(timeout: .now() + 5) != .success {
             Issue.record("the host did not take its work", sourceLocation: sourceLocation)
@@ -39,22 +39,22 @@ final class EventTapRig: Sendable {
     }
 
     @discardableResult
-    func press(_ modifier: ModifierKey) -> Bool? { system.deliver { $0.press(modifier, at: $1) } }
+    func press(_ modifier: ModifierKey) -> EventTap.Verdict? { system.deliver { $0.press(modifier, at: $1) } }
 
     @discardableResult
-    func release(_ modifier: ModifierKey) -> Bool? { system.deliver { $0.release(modifier, at: $1) } }
+    func release(_ modifier: ModifierKey) -> EventTap.Verdict? { system.deliver { $0.release(modifier, at: $1) } }
 
     @discardableResult
-    func keyDown(_ code: Int) -> Bool? { system.deliver { $0.press(key(code), at: $1) } }
+    func keyDown(_ code: Int) -> EventTap.Verdict? { system.deliver { $0.press(key(code), at: $1) } }
 
     @discardableResult
-    func keyRepeat(_ code: Int) -> Bool? { system.deliver { $0.autoRepeat(key(code), at: $1) } }
+    func keyRepeat(_ code: Int) -> EventTap.Verdict? { system.deliver { $0.autoRepeat(key(code), at: $1) } }
 
     @discardableResult
-    func keyUp(_ code: Int) -> Bool? { system.deliver { $0.release(key(code), at: $1) } }
+    func keyUp(_ code: Int) -> EventTap.Verdict? { system.deliver { $0.release(key(code), at: $1) } }
 
     @discardableResult
-    func click() -> Bool? { system.deliver { $0.click(at: $1) } }
+    func click() -> EventTap.Verdict? { system.deliver { $0.click(at: $1) } }
 
     func releaseUnseen(_ modifier: ModifierKey) { system.update { _ = $0.keyboard.release(modifier, at: $0.time) } }
 
@@ -106,7 +106,7 @@ final class FakeTapSystem: @unchecked Sendable {
 
     fileprivate struct Receiver: @unchecked Sendable {
         // Called only on the thread of `runLoop`.
-        let receive: (CGEventType, CGEvent) -> Bool
+        let receive: (CGEventType, CGEvent) -> EventTap.Verdict
         let runLoop: CFRunLoop
     }
 
@@ -150,13 +150,13 @@ final class FakeTapSystem: @unchecked Sendable {
         }
     }
 
-    /// Delivers on the tap's thread, inside its run loop, as the system does. Returns whether the host dropped the event.
+    /// Delivers on the tap's thread, inside its run loop, as the system does. Returns what the host answered.
     @discardableResult
     func deliver(
         _ type: CGEventType = .null,
         sourceLocation: SourceLocation = #_sourceLocation,
         _ input: ((inout ShortcutKeyboard, TimeInterval) -> InputEvent)? = nil
-    ) -> Bool? {
+    ) -> EventTap.Verdict? {
         let receiver = update { state -> Receiver? in
             state.arriving = input?(&state.keyboard, state.time)
             return state.taps.last?.isRemoved == false ? state.receivers.last : nil
@@ -166,9 +166,9 @@ final class FakeTapSystem: @unchecked Sendable {
             return nil
         }
         let done = DispatchSemaphore(value: 0)
-        let dropped = Verdict()
+        let answer = Answer()
         CFRunLoopPerformBlock(receiver.runLoop, CFRunLoopMode.defaultMode.rawValue) {
-            dropped.value = receiver.receive(type, CGEvent(source: nil)!)
+            answer.value = receiver.receive(type, CGEvent(source: nil)!)
             done.signal()
         }
         CFRunLoopWakeUp(receiver.runLoop)
@@ -176,10 +176,14 @@ final class FakeTapSystem: @unchecked Sendable {
             Issue.record("the tap's thread did not take the event", sourceLocation: sourceLocation)
             return nil
         }
-        return dropped.value
+        return answer.value
     }
 
-    private func makeTap(options: CGEventTapOptions, mask: CGEventMask, receive: @escaping (CGEventType, CGEvent) -> Bool) -> EventTap? {
+    private func makeTap(
+        options: CGEventTapOptions,
+        mask: CGEventMask,
+        receive: @escaping (CGEventType, CGEvent) -> EventTap.Verdict
+    ) -> EventTap? {
         let runLoop = CFRunLoopGetCurrent()!
         // A run loop with no source returns at once. The port of a real tap is the source that keeps the host's thread waiting.
         var context = CFRunLoopSourceContext()
@@ -206,9 +210,9 @@ final class FakeTapSystem: @unchecked Sendable {
         }
     }
 
-    private final class Verdict: @unchecked Sendable {
+    private final class Answer: @unchecked Sendable {
         // Written on the tap's thread before `done` is signalled, and read after it.
-        var value: Bool?
+        var value: EventTap.Verdict?
     }
 }
 

@@ -15,7 +15,7 @@ struct InputEventParserTests {
 
         #expect(InputEvent(type: .keyDown, event: event) == InputEvent(
             kind: .keyDown(Self.f18, isRepeat: false),
-            held: HeldModifiers(option: .right),
+            flags: HeldModifiers(option: .right),
             time: 2.5
         ))
     }
@@ -32,7 +32,7 @@ struct InputEventParserTests {
     func `a key-up is a release of that key`() throws {
         let event = try key(kVK_F18, down: false, flags: Self.rightOption)
 
-        #expect(InputEvent(type: .keyUp, event: event) == InputEvent(kind: .keyUp(Self.f18), held: HeldModifiers(option: .right), time: 1))
+        #expect(InputEvent(type: .keyUp, event: event) == InputEvent(kind: .keyUp(Self.f18), flags: HeldModifiers(option: .right), time: 1))
     }
 
     @Test(arguments: [
@@ -76,7 +76,7 @@ struct InputEventParserTests {
     func `a mouse-down of any button is a click with the event's flags`(type: CGEventType, button: CGMouseButton) throws {
         let event = try mouse(type, button, flags: ModifierKey.leftCommand.systemFlags)
 
-        #expect(InputEvent(type: type, event: event) == InputEvent(kind: .mouseDown, held: HeldModifiers(command: .left), time: 1))
+        #expect(InputEvent(type: type, event: event) == InputEvent(kind: .mouseDown, flags: HeldModifiers(command: .left), time: 1))
     }
 
     @Test(arguments: [
@@ -104,16 +104,6 @@ struct InputEventParserTests {
         let event = try key(kVK_F18, down: true, source: Int64(getpid()) + 1)
 
         #expect(InputEvent(type: .keyDown, event: event)?.kind == .keyDown(Self.f18, isRepeat: false))
-    }
-
-    @Test
-    func `an event with no timestamp gets the time now`() throws {
-        let event = try key(kVK_F18, down: true, nanoseconds: 0)
-
-        let before = InputEvent.now
-        let time = try #require(InputEvent(type: .keyDown, event: event)).time
-        #expect(before <= time)
-        #expect(time <= InputEvent.now)
     }
 
     private func key(

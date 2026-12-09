@@ -75,9 +75,9 @@ struct EventTapHostTests {
     func `a lone modifier that is held is pressed by the settle timer and released by its release`() {
         rig.serve(.fn)
 
-        #expect(rig.press(.function) == false)
+        #expect(rig.press(.function) == .pass)
         rig.wait(for: "the press") { !$0.events.isEmpty }
-        #expect(rig.release(.function) == false)
+        #expect(rig.release(.function) == .pass)
 
         #expect(rig.events == [.pressed(.dictate, at: rig.now), .released(.dictate, at: rig.now)])
     }
@@ -86,13 +86,13 @@ struct EventTapHostTests {
     func `the key of a chord is dropped with its repeats and its key-up, and nothing else is`() {
         rig.serve(.rightOptionSpace)
 
-        #expect(rig.press(.rightOption) == false)
-        #expect(rig.keyDown(kVK_ANSI_A) == false)
-        #expect(rig.keyDown(kVK_Space) == true)
-        #expect(rig.keyRepeat(kVK_Space) == true)
-        #expect(rig.keyUp(kVK_Space) == true)
-        #expect(rig.keyUp(kVK_ANSI_A) == false)
-        #expect(rig.release(.rightOption) == false)
+        #expect(rig.press(.rightOption) == .pass)
+        #expect(rig.keyDown(kVK_ANSI_A) == .pass)
+        #expect(rig.keyDown(kVK_Space) == .drop)
+        #expect(rig.keyRepeat(kVK_Space) == .drop)
+        #expect(rig.keyUp(kVK_Space) == .drop)
+        #expect(rig.keyUp(kVK_ANSI_A) == .pass)
+        #expect(rig.release(.rightOption) == .pass)
 
         #expect(rig.events == [.pressed(.dictate, at: rig.now), .released(.dictate, at: rig.now)])
     }
@@ -106,9 +106,9 @@ struct EventTapHostTests {
         rig.serve(nil)
         #expect(rig.events == [.pressed(.dictate, at: rig.now), .abandoned(.dictate)])
         #expect(rig.taps.map(\.isRemoved) == [false])
-        #expect(rig.keyRepeat(kVK_Space) == true)
+        #expect(rig.keyRepeat(kVK_Space) == .drop)
 
-        #expect(rig.keyUp(kVK_Space) == true)
+        #expect(rig.keyUp(kVK_Space) == .drop)
         rig.wait(for: "the tap to go with the key-up") { $0.taps.map(\.isRemoved) == [true] }
     }
 

@@ -111,7 +111,7 @@ struct InputEventTests {
     func `a modifier event is a press when its flags show the key down`(key: ModifierKey, rawFlags: UInt64, expected: InputEvent.Kind) {
         let event = InputEvent(modifier: key, rawFlags: rawFlags, time: 3)
 
-        #expect(event == InputEvent(kind: expected, held: HeldModifiers(rawFlags: rawFlags), time: 3))
+        #expect(event == InputEvent(kind: expected, flags: HeldModifiers(rawFlags: rawFlags), time: 3))
     }
 }
 

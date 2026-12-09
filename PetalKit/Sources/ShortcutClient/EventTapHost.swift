@@ -10,7 +10,7 @@ final class EventTapHost: Sendable {
         var isKeyDown: @Sendable (CGKeyCode) -> Bool
         var isTrusted: @Sendable () -> Bool
         var now: @Sendable () -> TimeInterval
-        var makeTap: @Sendable (CGEventTapOptions, CGEventMask, _ receive: @escaping (CGEventType, CGEvent) -> Bool) -> EventTap?
+        var makeTap: @Sendable (CGEventTapOptions, CGEventMask, _ receive: @escaping (CGEventType, CGEvent) -> EventTap.Verdict) -> EventTap?
 
         static let live = System(
             parse: { InputEvent(type: $0, event: $1) },
@@ -25,6 +25,14 @@ final class EventTapHost: Sendable {
         var isRunning = false
         var runLoop: CFRunLoop?
         var work: [@Sendable (TapSession) -> Void] = []
+
+        mutating func post(_ work: @escaping @Sendable (TapSession) -> Void) {
+            self.work.append(work)
+            guard let runLoop else { return }
+            // The block stays queued if the thread is between two runs of its loop, so the wake-up is never lost.
+            CFRunLoopPerformBlock(runLoop, CFRunLoopMode.defaultMode.rawValue) { convergeNow() }
+            CFRunLoopWakeUp(runLoop)
+        }
     }
 
     static let threadName = "Petal shortcut event tap"
@@ -45,27 +53,28 @@ final class EventTapHost: Sendable {
     }
 
     func serve(_ triggers: [ShortcutAction: ShortcutTrigger], accessibilityGranted: Bool) {
-        if accessibilityGranted {
-            perform(startingThread: !triggers.isEmpty) { $0.serve(triggers) }
+        if !accessibilityGranted {
+            performIfThreadRuns { $0.stopServing() }
+        } else if triggers.isEmpty {
+            performIfThreadRuns { $0.serve(triggers) }
         } else {
-            perform(startingThread: false) { $0.stopServing() }
+            performStartingThread { $0.serve(triggers) }
         }
     }
 
-    func perform(startingThread: Bool = true, _ work: @escaping @Sendable (TapSession) -> Void) {
-        let mustStart = mailbox.withLock { mailbox in
-            guard mailbox.isRunning || startingThread else { return false }
-            mailbox.work.append(work)
-            if let runLoop = mailbox.runLoop {
-                // The block stays queued if the thread is between two runs of its loop, so the wake-up is never lost.
-                CFRunLoopPerformBlock(runLoop, CFRunLoopMode.defaultMode.rawValue) { CFRunLoopStop(CFRunLoopGetCurrent()) }
-                CFRunLoopWakeUp(runLoop)
-            }
-            let mustStart = !mailbox.isRunning
-            mailbox.isRunning = true
-            return mustStart
+    func performIfThreadRuns(_ work: @escaping @Sendable (TapSession) -> Void) {
+        mailbox.withLock { mailbox in
+            if mailbox.isRunning { mailbox.post(work) }
         }
-        guard mustStart else { return }
+    }
+
+    func performStartingThread(_ work: @escaping @Sendable (TapSession) -> Void) {
+        let wasRunning = mailbox.withLock { mailbox in
+            defer { mailbox.isRunning = true }
+            mailbox.post(work)
+            return mailbox.isRunning
+        }
+        guard !wasRunning else { return }
         let thread = Thread { [self] in run() }
         thread.name = Self.threadName
         // An active tap holds every key event of the session until its callback returns.
@@ -156,7 +165,7 @@ final class TapSession {
         guard let tap else { return }
         guard system.isTrusted(), disables.allowsDisable(at: system.now()) else {
             stopServing()
-            CFRunLoopStop(CFRunLoopGetCurrent())
+            convergeNow()
             return
         }
         tap.handle.enable()
@@ -169,16 +178,16 @@ final class TapSession {
         return Shape(swallows: matcher.canSwallow || holdsSwallowedKey, seesMouseDown: matcher.wantsMouseDown)
     }
 
-    private func receive(_ type: CGEventType, _ event: CGEvent) -> Bool {
+    private func receive(_ type: CGEventType, _ event: CGEvent) -> EventTap.Verdict {
         if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
             tapWasDisabled()
-            return false
+            return .pass
         }
-        guard let input = system.parse(type, event) else { return false }
+        guard let input = system.parse(type, event) else { return .pass }
         let output = matcher.handle(input)
         report(output.events)
-        if tap?.shape != wantedShape { CFRunLoopStop(CFRunLoopGetCurrent()) }
-        return output.swallow
+        if tap?.shape != wantedShape { convergeNow() }
+        return output.swallow ? .drop : .pass
     }
 
     private func install(_ shape: Shape) -> Bool {
@@ -202,8 +211,8 @@ final class TapSession {
 
     private func resync() {
         let modifiersDown = ModifierKey.allCases.filter { system.isKeyDown($0.keyCode) }
-        let keysDown = matcher.keysOfInterest.filter { system.isKeyDown($0.rawValue) }
-        report(matcher.resync(held: HeldModifiers(modifierKeysDown: Set(modifiersDown)), keysDown: keysDown, at: system.now()))
+        let held = HeldModifiers(modifierKeysDown: Set(modifiersDown))
+        report(matcher.resync(held: held, isKeyDown: { system.isKeyDown($0.rawValue) }, at: system.now()))
     }
 
     private func report(_ events: [ShortcutMatcher.Event]) {
@@ -236,14 +245,23 @@ final class TapSession {
     }
 }
 
+private func convergeNow() {
+    CFRunLoopStop(CFRunLoopGetCurrent())
+}
+
 struct EventTap {
+    enum Verdict {
+        case pass
+        case drop
+    }
+
     var enable: () -> Void
     var isEnabled: () -> Bool
     var remove: () -> Void
 }
 
 extension EventTap {
-    static func live(options: CGEventTapOptions, mask: CGEventMask, receive: @escaping (CGEventType, CGEvent) -> Bool) -> EventTap? {
+    static func live(options: CGEventTapOptions, mask: CGEventMask, receive: @escaping (CGEventType, CGEvent) -> Verdict) -> EventTap? {
         let receiver = Unmanaged.passRetained(Receiver(receive))
         guard let port = CGEvent.tapCreate(
             tap: .cgSessionEventTap,
@@ -253,8 +271,10 @@ extension EventTap {
             callback: { _, type, event, receiver in
                 guard let receiver else { return Unmanaged.passUnretained(event) }
                 let receive = Unmanaged<Receiver>.fromOpaque(receiver).takeUnretainedValue().receive
-                let drops = autoreleasepool { receive(type, event) }
-                return drops ? nil : Unmanaged.passUnretained(event)
+                switch autoreleasepool(invoking: { receive(type, event) }) {
+                case .pass: return Unmanaged.passUnretained(event)
+                case .drop: return nil
+                }
             },
             userInfo: receiver.toOpaque()
         ), let source = CFMachPortCreateRunLoopSource(nil, port, 0) else {
@@ -276,9 +296,9 @@ extension EventTap {
     }
 
     private final class Receiver {
-        let receive: (CGEventType, CGEvent) -> Bool
+        let receive: (CGEventType, CGEvent) -> Verdict
 
-        init(_ receive: @escaping (CGEventType, CGEvent) -> Bool) {
+        init(_ receive: @escaping (CGEventType, CGEvent) -> Verdict) {
             self.receive = receive
         }
     }
