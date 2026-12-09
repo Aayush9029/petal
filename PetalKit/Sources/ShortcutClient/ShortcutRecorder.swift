@@ -33,7 +33,7 @@ public struct ShortcutRecorder: View {
                     }
                     .buttonStyle(.plain)
 
-                    // Each control is its own branch, so SwiftUI gives it its own identity: a press that begins on one cannot end on the next.
+                    // SwiftUI gives each branch its own identity, so a press that begins on one control cannot end on the next.
                     switch face.trailing {
                     case .cancel?: trailingButton(.cancel)
                     case .confirmed?: trailingButton(.confirmed)

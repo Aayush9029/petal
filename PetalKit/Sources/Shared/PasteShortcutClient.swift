@@ -46,15 +46,23 @@ public extension DependencyValues {
 }
 
 extension ShortcutSetting {
-    /// The paste hot key fires on its key with its modifier groups on either side, whatever Fn does, so it fires on every
-    /// press of a dictation chord or double-tap with that key and those groups.
-    func conflicts(with shortcut: KeyboardShortcuts.Shortcut) -> Bool {
-        let chord: KeyChord? = switch trigger {
-        case let .chord(chord)?: chord
-        case let .doubleTap(single)?: single.chord
-        case nil: nil
+    func conflicts(with paste: KeyboardShortcuts.Shortcut) -> Bool {
+        trigger.map { paste.fires(on: $0.onePress) } ?? false
+    }
+}
+
+private extension ShortcutTrigger {
+    var onePress: KeyChord {
+        switch self {
+        case let .chord(chord): chord
+        case let .doubleTap(single): single.chord
         }
-        guard let chord, let key = chord.key else { return false }
-        return Int(key.rawValue) == shortcut.carbonKeyCode && chord.modifiers.carbonModifiers == shortcut.carbonModifiers
+    }
+}
+
+private extension KeyboardShortcuts.Shortcut {
+    func fires(on chord: KeyChord) -> Bool {
+        guard let key = chord.key else { return false }
+        return carbonKeyCode == Int(key.rawValue) && carbonModifiers == chord.modifiers.carbonModifiers
     }
 }

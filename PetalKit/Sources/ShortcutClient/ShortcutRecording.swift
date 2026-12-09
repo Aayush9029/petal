@@ -68,7 +68,6 @@ struct ShortcutRecording: Equatable, Sendable {
         guard outcome == nil else { return }
         switch event.kind {
         case .keyDown, .mediaKeyDown:
-            // A key-down that another app posts is not in the system's count, so it must not offset one that is.
             unseenKeyDowns = max(0, unseenKeyDowns - 1)
         case .keyUp, .modifierDown, .modifierUp, .mouseDown:
             break

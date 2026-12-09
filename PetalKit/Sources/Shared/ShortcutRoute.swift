@@ -15,7 +15,7 @@ public extension ShortcutTrigger {
     }
 }
 
-public extension ModifierSet {
+extension ModifierSet {
     /// The four groups as Carbon flags. Carbon has no sides and no Fn.
     var carbonModifiers: Int {
         [(SidedModifier.control, controlKey), (.option, optionKey), (.shift, shiftKey), (.command, cmdKey)]
