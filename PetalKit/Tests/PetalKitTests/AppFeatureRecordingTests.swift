@@ -7,6 +7,7 @@ import FloatingCapsuleClient
 import Foundation
 import HistoryClient
 import KeyboardClient
+import KeyboardShortcuts
 import LogClient
 import PermissionsClient
 import Shared
@@ -364,22 +365,29 @@ struct AppFeatureRecordingTests {
     }
 
     @Test
-    func `a shortcut recorded in Settings or onboarding is served at once`() {
-        let served = Mutex<[[ShortcutAction: ShortcutTrigger]]>([])
-        let model = makeModel {
-            $0.recordingShortcut = .liveValue
-            $0.shortcutClient.serve = { triggers, _ in served.withLock { $0.append(triggers) } }
-        }
+    func `a shortcut recorded in Settings is served only after the paste shortcut that holds its keys is cleared`() {
+        let steps = ShortcutSteps()
+        let model = makeShortcutModel(steps: steps)
         let settings = withDependencies(from: model) { SettingsViewModel(appModel: model) }
 
-        settings.shortcut = .singleKey(keyCode: kVK_Function, isModifier: true, displayName: "fn")
-        model.beginOnboardingFlow()
-        model.onboardingModel?.shortcut = .singleKey(keyCode: kVK_ANSI_A, isModifier: false, displayName: "A")
+        settings.shortcut = optionCommandV
+        settings.pasteLastTranscriptionShortcutRecorded()
 
-        expectNoDifference(served.withLock { $0 }, [
-            [.dictate: .doubleTap(.function)],
-            [.dictate: .doubleTap(.key(KeyCode(rawValue: UInt16(kVK_ANSI_A))!))],
+        expectNoDifference(steps.entries, [
+            .clearPasteConflict, .serve([.dictate: optionCommandVTrigger]),
+            .clearPasteConflict, .serve([.dictate: optionCommandVTrigger]),
         ])
+    }
+
+    @Test
+    func `a shortcut recorded in onboarding is served only after the paste shortcut that holds its keys is cleared`() {
+        let steps = ShortcutSteps()
+        let model = makeShortcutModel(steps: steps)
+
+        model.beginOnboardingFlow()
+        model.onboardingModel?.shortcut = optionCommandV
+
+        expectNoDifference(steps.entries, [.clearPasteConflict, .serve([.dictate: optionCommandVTrigger])])
     }
 
     private func waitUntil(_ condition: () -> Bool) async {
@@ -408,6 +416,14 @@ struct AppFeatureRecordingTests {
         }
     }
 
+    private func makeShortcutModel(steps: ShortcutSteps) -> AppModel {
+        makeModel {
+            $0.recordingShortcut = .liveValue
+            $0.recordingShortcut.resolvePasteConflict = { steps.append(.clearPasteConflict) }
+            $0.shortcutClient.serve = { triggers, _ in steps.append(.serve(triggers)) }
+        }
+    }
+
     private func makeModel(_ configure: (inout DependencyValues) -> Void) -> AppModel {
         withDependencies {
             $0.uuid = .incrementing
@@ -426,6 +442,19 @@ struct AppFeatureRecordingTests {
 
 private let pressTime = Date(timeIntervalSince1970: 0)
 
+private let optionCommandV = RecordedShortcut.combo(
+    keyCode: kVK_ANSI_V, carbonModifiers: optionKey | cmdKey, displayNames: ["⌥", "⌘", "V"]
+)
+
+private let optionCommandVTrigger = ShortcutTrigger.chord(
+    KeyChord(modifiers: ModifierSet(option: .either, command: .either), key: KeyCode(rawValue: UInt16(kVK_ANSI_V))!)
+)
+
+private enum ShortcutStep: Equatable, Sendable {
+    case clearPasteConflict
+    case serve([ShortcutAction: ShortcutTrigger])
+}
+
 private struct Served: Equatable, Sendable {
     var triggers: [ShortcutAction: ShortcutTrigger]
     var accessibilityGranted: Bool
@@ -436,12 +465,15 @@ private struct Served: Equatable, Sendable {
     }
 }
 
-private final class RecordingLog: Sendable {
-    private let storage = Mutex<[String]>([])
+private typealias RecordingLog = Log<String>
+private typealias ShortcutSteps = Log<ShortcutStep>
 
-    var entries: [String] { storage.withLock { $0 } }
+private final class Log<Entry: Sendable>: Sendable {
+    private let storage = Mutex<[Entry]>([])
 
-    func append(_ entry: String) {
+    var entries: [Entry] { storage.withLock { $0 } }
+
+    func append(_ entry: Entry) {
         storage.withLock { $0.append(entry) }
     }
 }

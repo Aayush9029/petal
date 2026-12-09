@@ -320,6 +320,11 @@ extension AppModel {
         }
     }
 
+    func shortcutRecorded() {
+        recordingShortcutClient.resolvePasteConflict()
+        serveShortcuts()
+    }
+
     func serveShortcuts() {
         guard !isPreviewMode else { return }
         let triggers = pushToTalkShortcut.trigger.map { [ShortcutAction.dictate: $0] } ?? [:]

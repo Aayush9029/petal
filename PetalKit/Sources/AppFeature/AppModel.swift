@@ -98,6 +98,7 @@ public final class AppModel {
     @ObservationIgnored @Dependency(\.localCleanupClient) var localCleanupClient
     @ObservationIgnored @Dependency(\.cloudCleanupClient) var cloudCleanupClient
     @ObservationIgnored @Dependency(\.shortcutClient) var shortcutClient
+    @ObservationIgnored @Dependency(\.recordingShortcut) var recordingShortcutClient
     @ObservationIgnored @Dependency(\.windowClient) var windowClient
     @ObservationIgnored @Dependency(\.playbackDuckingClient) var playbackDuckingClient
     @ObservationIgnored @Dependency(\.systemContextClient) var systemContextClient
@@ -404,7 +405,7 @@ public final class AppModel {
             self?.minimizeToMiniDownload()
         }
         model.onShortcutRecorded = { [weak self] in
-            self?.serveShortcuts()
+            self?.shortcutRecorded()
         }
         onboardingModel = model
     }

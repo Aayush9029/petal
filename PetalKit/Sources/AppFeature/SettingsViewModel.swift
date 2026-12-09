@@ -77,8 +77,7 @@ public final class SettingsViewModel {
         }
         set {
             withMutation(keyPath: \.shortcut) { recordingShortcut.record(newValue) }
-            if case .combo = newValue { recordingShortcut.resolvePasteConflict() }
-            appModel.serveShortcuts()
+            appModel.shortcutRecorded()
         }
     }
 
@@ -324,6 +323,6 @@ public final class SettingsViewModel {
     }
 
     public func pasteLastTranscriptionShortcutRecorded() {
-        recordingShortcut.resolvePasteConflict()
+        appModel.shortcutRecorded()
     }
 }
