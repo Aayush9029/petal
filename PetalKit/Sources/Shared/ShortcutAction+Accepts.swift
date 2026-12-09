@@ -19,13 +19,19 @@ public extension ShortcutAction {
         switch self {
         case .dictate:
             guard case let .chord(chord) = trigger, let key = chord.key, !key.mayStandAlone else { return true }
-            var modifiers = chord.modifiers
-            modifiers.shift = nil
-            return modifiers != ModifierSet()
+            return chord.modifiers.hasModifierOtherThanShift
         }
     }
 
     func trigger(in setting: ShortcutSetting) -> ShortcutTrigger? {
         setting.trigger.flatMap { accepts($0) ? $0 : nil }
+    }
+}
+
+public extension ModifierSet {
+    var hasModifierOtherThanShift: Bool {
+        var others = self
+        others.shift = nil
+        return others != ModifierSet()
     }
 }
