@@ -495,6 +495,28 @@ struct AppFeatureRecordingTests {
     }
 
     @Test
+    func `a permission poll while a recorder captures serves no shortcut`() async {
+        let clock = TestClock()
+        let log = ServeLog()
+        let model = makeModel {
+            log.record(&$0)
+            $0.continuousClock = clock
+        }
+        model.$pushToTalkShortcut.withLock { $0 = .on(fnAlone) }
+        let suspension = model.suspendShortcuts()
+
+        model.startPermissionMonitoring()
+        await waitUntil { log.entries.count >= 3 }
+        let afterFirstPoll = log.entries.count
+        await clock.advance(by: .seconds(10))
+        await waitUntil { log.entries.count > afterFirstPoll }
+
+        #expect(log.entries.dropFirst().allSatisfy { $0 == .served([:]) })
+        suspension.end()
+        #expect(log.entries.last == .served([.dictate: fnAlone]))
+    }
+
+    @Test
     func `a shortcut recorded in Settings or Onboarding is stored and served at once`() {
         let log = ServeLog()
         let model = makeModel(log.record)
