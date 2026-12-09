@@ -639,6 +639,8 @@ final public class AudioConverter: Sendable {
     }
 
     private func configure(_ converter: AVAudioConverter) {
+        // Mix all channels when converting stereo/multichannel audio to mono; the default drops channels 2+.
+        converter.downmix = true
         switch resamplerQuality {
         case .fast:
             converter.sampleRateConverterAlgorithm = AVSampleRateConverterAlgorithm_Normal

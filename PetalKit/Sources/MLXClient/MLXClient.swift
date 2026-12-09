@@ -6,6 +6,7 @@ import Shared
 @DependencyClient
 public struct MLXClient: Sendable {
     public var prepareModelIfNeeded: @Sendable (ModelOption) async throws -> Void
+    public var keepWarm: @Sendable (ModelOption) async -> Void = { _ in }
     public var transcribe: @Sendable (URL, ModelOption) async throws -> String
     public var transcribeStream: @Sendable (AudioSampleStream, ModelOption, @escaping @Sendable (String) async -> Void) async throws -> String
     public var unloadModel: @Sendable () async -> Void
@@ -16,6 +17,7 @@ extension MLXClient: DependencyKey {
         let runtime = SpeechModelCache()
         return Self(
             prepareModelIfNeeded: { _ = try await runtime.engine(for: $0) },
+            keepWarm: { await runtime.keepWarmIfLoaded(for: $0) },
             transcribe: { url, model in
                 let engine = try await runtime.engine(for: model)
                 try Task.checkCancellation()
@@ -42,12 +44,14 @@ public extension DependencyValues {
 
 private actor SpeechModelCache {
     private var current: (model: ModelOption, task: Task<SpeechEngine, Error>)?
+    private var loaded: (model: ModelOption, engine: SpeechEngine)?
 
     private var preparationFinished: Task<Void, Never>?
 
     func engine(for model: ModelOption) async throws -> SpeechEngine {
         if let current, current.model == model { return try await current.task.value }
 
+        loaded = nil
         let previous = preparationFinished
         let previousEngine = current
         let task = Task {
@@ -61,14 +65,22 @@ private actor SpeechModelCache {
         preparationFinished = Task { _ = await task.result }
         current = (model, task)
         do {
-            return try await task.value
+            let engine = try await task.value
+            if current?.task == task { loaded = (model, engine) }
+            return engine
         } catch {
             if current?.task == task { current = nil }
             throw error
         }
     }
 
+    func keepWarmIfLoaded(for model: ModelOption) async {
+        guard let loaded, loaded.model == model else { return }
+        await loaded.engine.keepWarm()
+    }
+
     func unload() async {
+        loaded = nil
         if let engine = try? await current?.task.value {
             await engine.releaseMemory()
         }

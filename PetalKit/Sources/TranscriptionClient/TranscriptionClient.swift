@@ -16,6 +16,7 @@ public enum TranscriptionStage: Equatable, Sendable {
 @DependencyClient
 public struct TranscriptionClient: Sendable {
     public var prepareModelIfNeeded: @Sendable (ModelOption) async throws -> Void
+    public var keepWarm: @Sendable (ModelOption) async -> Void = { _ in }
     public var importAudio: @Sendable (_ source: URL, _ destination: URL) async throws -> Void
     public var transcribe: @Sendable (URL, ModelOption, @escaping @Sendable (TranscriptionStage) async -> Void) async throws -> String
     public var transcribeStream: @Sendable (AudioSampleStream, ModelOption, @escaping @Sendable (String) async -> Void) async throws -> String
@@ -35,6 +36,11 @@ extension TranscriptionClient: DependencyKey {
                 guard option.requiresDownload else { return }
                 @Dependency(\.mlxClient) var mlx
                 try await mlx.prepareModelIfNeeded(option)
+            },
+            keepWarm: { option in
+                guard option == .cohereTranscribe2Nano else { return }
+                @Dependency(\.mlxClient) var mlx
+                await mlx.keepWarm(option)
             },
             importAudio: { try await TranscriptionAudio.importFile(from: $0, to: $1) },
             transcribe: { url, model, stage in

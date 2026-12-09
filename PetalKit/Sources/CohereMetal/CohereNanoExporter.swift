@@ -277,15 +277,13 @@ public enum CohereNanoExporter {
         let pnc = try tokenID("<|pnc|>")
         let unklang = try tokenID("<|unklang|>")
 
-        var prompts: [String: [Int]] = [:]
+        var prompts: [String: [String: [Int]]] = [:]
         for mode in ["verbatim", "clean"] {
             let modeID = try tokenID("<|\(mode)|>")
-            let enID = try tokenID("<|en|>")
-            prompts[mode] = [wordBoundary, startOfContext, startOfTranscript, pnc, modeID, enID]
-            prompts["\(mode):auto"] = [wordBoundary, startOfContext, startOfTranscript, pnc, modeID, unklang]
+            prompts["auto", default: [:]][mode] = [wordBoundary, startOfContext, startOfTranscript, pnc, modeID, unklang]
             for lang in supportedLanguages {
                 if let langID = pieceToId["<|\(lang)|>"] {
-                    prompts["\(mode):\(lang)"] = [wordBoundary, startOfContext, startOfTranscript, pnc, modeID, langID]
+                    prompts[lang, default: [:]][mode] = [wordBoundary, startOfContext, startOfTranscript, pnc, modeID, langID]
                 }
             }
         }
@@ -474,7 +472,7 @@ public enum CohereNanoExporter {
             guard fd >= 0 else { throw EngineError.missingModel(url.path) }
             defer { close(fd) }
             var st = stat()
-            fstat(fd, &st)
+            guard fstat(fd, &st) == 0 else { throw EngineError.badModel("cannot stat safetensors") }
             let length = Int(st.st_size)
             guard length > 8 else { throw EngineError.badModel("safetensors file too small") }
             guard let ptr = mmap(nil, length, PROT_READ, MAP_PRIVATE, fd, 0), ptr != MAP_FAILED else {
@@ -615,7 +613,7 @@ public enum CohereNanoExporter {
             let decoder: Decoder
             let eos: Int
             let max_length: Int
-            let prompts: [String: [Int]]
+            let prompts: [String: [String: [Int]]]
         }
         struct Entry: Encodable {
             let offset: Int

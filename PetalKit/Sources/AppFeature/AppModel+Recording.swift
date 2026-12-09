@@ -147,12 +147,14 @@ extension AppModel {
                 try await startAudioCapture(session)
             }
             sessionState = .recording
+            startGPUKeepWarmIfNeeded(for: session.model)
             prepareCleanupModelIfNeeded()
             let message = trigger == .deepLink ? "Recording started from deep link" : "Recording started"
             logClient.debug("AppModel", message)
             Task { await soundClient.play(.recordingStarted) }
             await showRecordingCapsule()
         } catch {
+            stopGPUKeepWarm()
             recordingSession = nil
             if error is CancellationError {
                 sessionState = .idle
@@ -249,7 +251,29 @@ extension AppModel {
         _ = await task?.result
     }
 
+    func startGPUKeepWarmIfNeeded(for model: ModelOption) {
+        stopGPUKeepWarm()
+        guard !isPreviewMode, model == .cohereTranscribe2Nano else { return }
+        let client = transcriptionClient
+        gpuKeepWarmTask = Task {
+            while !Task.isCancelled {
+                await client.keepWarm(model)
+                do {
+                    try await Task.sleep(for: .milliseconds(200))
+                } catch {
+                    return
+                }
+            }
+        }
+    }
+
+    func stopGPUKeepWarm() {
+        gpuKeepWarmTask?.cancel()
+        gpuKeepWarmTask = nil
+    }
+
     private func endRecording(_ action: RecordingEnd) async {
+        stopGPUKeepWarm()
         recordingShortcut = .idle
         if case .starting(nil) = recordingTransition {
             recordingTransition = .starting(action)

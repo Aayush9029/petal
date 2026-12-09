@@ -113,6 +113,7 @@ public final class AppModel {
     @ObservationIgnored var accessibilityFollowUpTask: Task<Void, Never>?
     @ObservationIgnored var permissionMonitorTask: Task<Void, Never>?
     @ObservationIgnored var warmupTask: Task<Void, Never>?
+    @ObservationIgnored var gpuKeepWarmTask: Task<Void, Never>?
     @ObservationIgnored var cleanupWarmupTask: Task<Void, Never>?
     @ObservationIgnored var pasteLastTranscriptionTask: Task<Void, Never>?
     @ObservationIgnored var isShowingMiniDownload = false
@@ -583,6 +584,7 @@ public final class AppModel {
         cancelConfirmationTimerTask?.cancel()
         accessibilityFollowUpTask?.cancel()
         warmupTask?.cancel()
+        gpuKeepWarmTask?.cancel()
         cleanupWarmupTask?.cancel()
         permissionMonitorTask?.cancel()
         pasteLastTranscriptionTask?.cancel()

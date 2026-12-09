@@ -44,6 +44,7 @@ actor SpeechEngine {
                 ? directory
                 : try CohereNanoExporter.ensureExported(from: directory)
             let engine = try CohereMetal.Engine(folder: metalDir)
+            try? engine.keepWarm()
             backend = .cohereNano(engine)
         case let .cohere(artifacts):
             let models = try await CoherePipeline.loadModels(
@@ -114,6 +115,11 @@ actor SpeechEngine {
         }
         _ = try await AutoTokenizerWrapper.from(modelFolder: snapshot)
         return try await WhisperKit(modelFolder: directory.path, tokenizerFolder: snapshot, download: false)
+    }
+
+    func keepWarm() {
+        guard case let .cohereNano(engine) = backend else { return }
+        try? engine.keepWarm()
     }
 
     func releaseMemory() async {
