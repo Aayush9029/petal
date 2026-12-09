@@ -9,11 +9,15 @@ final class EventTapHost: Sendable {
         var parse: @Sendable (CGEventType, CGEvent) -> InputEvent?
         var isKeyDown: @Sendable (CGKeyCode) -> Bool
         var isTrusted: @Sendable () -> Bool
+        var now: @Sendable () -> TimeInterval
+        var makeTap: @Sendable (CGEventTapOptions, CGEventMask, _ receive: @escaping (CGEventType, CGEvent) -> Bool) -> EventTap?
 
         static let live = System(
             parse: { InputEvent(type: $0, event: $1) },
             isKeyDown: { CGEventSource.keyState(.combinedSessionState, key: $0) },
-            isTrusted: { AXIsProcessTrusted() }
+            isTrusted: { AXIsProcessTrusted() },
+            now: { InputEvent.now },
+            makeTap: EventTap.live
         )
     }
 
@@ -106,8 +110,7 @@ final class TapSession {
     }
 
     private struct Tap {
-        let port: CFMachPort
-        let source: CFRunLoopSource
+        let handle: EventTap
         let shape: Shape
     }
 
@@ -151,12 +154,12 @@ final class TapSession {
 
     func tapWasDisabled() {
         guard let tap else { return }
-        guard system.isTrusted(), disables.allowsDisable(at: InputEvent.now) else {
+        guard system.isTrusted(), disables.allowsDisable(at: system.now()) else {
             stopServing()
             CFRunLoopStop(CFRunLoopGetCurrent())
             return
         }
-        CGEvent.tapEnable(tap: tap.port, enable: true)
+        tap.handle.enable()
         resync()
     }
 
@@ -179,32 +182,15 @@ final class TapSession {
     }
 
     private func install(_ shape: Shape) -> Bool {
-        let callback: CGEventTapCallBack = { _, type, event, userInfo in
-            guard let userInfo else { return Unmanaged.passUnretained(event) }
-            let session = Unmanaged<TapSession>.fromOpaque(userInfo).takeUnretainedValue()
-            let drops = autoreleasepool { session.receive(type, event) }
-            return drops ? nil : Unmanaged.passUnretained(event)
-        }
-        guard let port = CGEvent.tapCreate(
-            tap: .cgSessionEventTap,
-            place: .headInsertEventTap,
-            options: shape.swallows ? .defaultTap : .listenOnly,
-            eventsOfInterest: shape.mask,
-            callback: callback,
-            userInfo: Unmanaged.passUnretained(self).toOpaque()
-        ), let source = CFMachPortCreateRunLoopSource(nil, port, 0) else { return false }
-        CFRunLoopAddSource(CFRunLoopGetCurrent(), source, .defaultMode)
-        CGEvent.tapEnable(tap: port, enable: true)
-        tap = Tap(port: port, source: source, shape: shape)
+        let options: CGEventTapOptions = shape.swallows ? .defaultTap : .listenOnly
+        guard let handle = system.makeTap(options, shape.mask, { [unowned self] in receive($0, $1) }) else { return false }
+        tap = Tap(handle: handle, shape: shape)
         return true
     }
 
     private func removeTap() {
-        guard let tap else { return }
-        CGEvent.tapEnable(tap: tap.port, enable: false)
-        CFRunLoopRemoveSource(CFRunLoopGetCurrent(), tap.source, .defaultMode)
-        CFMachPortInvalidate(tap.port)
-        self.tap = nil
+        tap?.handle.remove()
+        tap = nil
     }
 
     fileprivate func stopServing() {
@@ -217,7 +203,7 @@ final class TapSession {
     private func resync() {
         let modifiersDown = ModifierKey.allCases.filter { system.isKeyDown($0.keyCode) }
         let keysDown = matcher.keysOfInterest.filter { system.isKeyDown($0.rawValue) }
-        report(matcher.resync(held: HeldModifiers(modifierKeysDown: Set(modifiersDown)), keysDown: keysDown, at: InputEvent.now))
+        report(matcher.resync(held: HeldModifiers(modifierKeysDown: Set(modifiersDown)), keysDown: keysDown, at: system.now()))
     }
 
     private func report(_ events: [ShortcutMatcher.Event]) {
@@ -231,7 +217,7 @@ final class TapSession {
         if let timer { CFRunLoopTimerInvalidate(timer) }
         timerDeadline = deadline
         timer = deadline.flatMap { deadline in
-            let fireDate = CFAbsoluteTimeGetCurrent() + deadline - InputEvent.now
+            let fireDate = CFAbsoluteTimeGetCurrent() + deadline - system.now()
             return CFRunLoopTimerCreateWithHandler(nil, fireDate, 0, 0, 0) { [weak self] _ in self?.settle(at: deadline) }
         }
         if let timer { CFRunLoopAddTimer(CFRunLoopGetCurrent(), timer, .defaultMode) }
@@ -241,12 +227,60 @@ final class TapSession {
         timer = nil
         timerDeadline = nil
         // The system tells a tap that it was disabled only with a later event, and enabling the tap before that has no effect.
-        if let tap, !CGEvent.tapIsEnabled(tap: tap.port) {
+        if let tap, !tap.handle.isEnabled() {
             resync()
             return
         }
         // The timer runs on the wall clock, so it can fire a moment before the deadline on the event clock.
-        report(matcher.advance(to: max(deadline, InputEvent.now)))
+        report(matcher.advance(to: max(deadline, system.now())))
+    }
+}
+
+struct EventTap {
+    var enable: () -> Void
+    var isEnabled: () -> Bool
+    var remove: () -> Void
+}
+
+extension EventTap {
+    static func live(options: CGEventTapOptions, mask: CGEventMask, receive: @escaping (CGEventType, CGEvent) -> Bool) -> EventTap? {
+        let receiver = Unmanaged.passRetained(Receiver(receive))
+        guard let port = CGEvent.tapCreate(
+            tap: .cgSessionEventTap,
+            place: .headInsertEventTap,
+            options: options,
+            eventsOfInterest: mask,
+            callback: { _, type, event, receiver in
+                guard let receiver else { return Unmanaged.passUnretained(event) }
+                let receive = Unmanaged<Receiver>.fromOpaque(receiver).takeUnretainedValue().receive
+                let drops = autoreleasepool { receive(type, event) }
+                return drops ? nil : Unmanaged.passUnretained(event)
+            },
+            userInfo: receiver.toOpaque()
+        ), let source = CFMachPortCreateRunLoopSource(nil, port, 0) else {
+            receiver.release()
+            return nil
+        }
+        CFRunLoopAddSource(CFRunLoopGetCurrent(), source, .defaultMode)
+        CGEvent.tapEnable(tap: port, enable: true)
+        return EventTap(
+            enable: { CGEvent.tapEnable(tap: port, enable: true) },
+            isEnabled: { CGEvent.tapIsEnabled(tap: port) },
+            remove: {
+                CGEvent.tapEnable(tap: port, enable: false)
+                CFRunLoopRemoveSource(CFRunLoopGetCurrent(), source, .defaultMode)
+                CFMachPortInvalidate(port)
+                receiver.release()
+            }
+        )
+    }
+
+    private final class Receiver {
+        let receive: (CGEventType, CGEvent) -> Bool
+
+        init(_ receive: @escaping (CGEventType, CGEvent) -> Bool) {
+            self.receive = receive
+        }
     }
 }
 

@@ -57,6 +57,18 @@ private let doubleTaps: [Scenario] = [
         .at(0.6, .press(.rightCommand), .pressed(.dictate, at: 0.6)),
         .at(0.7, .release(.rightCommand), .released(.dictate, at: 0.7)),
     ]),
+    Scenario("only the left key counts for a modifier that names the left side", .leftCommandTwice, [
+        .at(0, .press(.rightCommand)),
+        .at(0.1, .release(.rightCommand)),
+        .at(0.2, .press(.rightCommand)),
+        .at(0.3, .release(.rightCommand)),
+        .at(0.4, .press(.leftCommand)),
+        .at(0.5, .release(.leftCommand)),
+        .at(0.6, .press(.leftCommand), .pressed(.dictate, at: 0.6)),
+        .at(0.7, .press(.rightCommand)),
+        .at(0.8, .release(.leftCommand), .released(.dictate, at: 0.8)),
+        .at(0.9, .release(.rightCommand)),
+    ]),
     Scenario("Fn twice", .fnTwice, [
         .at(0, .press(.function)),
         .at(0.1, .release(.function)),

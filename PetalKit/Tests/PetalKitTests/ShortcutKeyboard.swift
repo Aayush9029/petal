@@ -10,6 +10,11 @@ struct ShortcutKeyboard {
 
     var held: HeldModifiers { HeldModifiers(modifierKeysDown: modifiersDown) }
 
+    func isDown(_ keyCode: UInt16) -> Bool {
+        if let modifier = ModifierKey(keyCode: keyCode) { return modifiersDown.contains(modifier) }
+        return KeyCode(rawValue: keyCode).map(keysDown.contains) ?? false
+    }
+
     mutating func press(_ modifier: ModifierKey, at time: TimeInterval) -> InputEvent {
         modifiersDown.insert(modifier)
         return InputEvent(modifier: modifier, rawFlags: rawFlags(), time: time)
