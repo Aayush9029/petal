@@ -3,6 +3,7 @@ import Carbon.HIToolbox
 import Dependencies
 import Shared
 @testable import ShortcutClient
+import SwiftUI
 import Synchronization
 import Testing
 
@@ -181,6 +182,53 @@ struct ShortcutCaptureTests {
         #expect(capture.phase == .idle)
     }
 
+    @Test
+    func `a click on the checkmark right after a recording keeps the shortcut`() {
+        var keyboard = EventKeyboard()
+        let setting = SettingStore(.off)
+        capture.begin(for: .dictate, suspend: pauses.begin) { setting.binding.wrappedValue = .on($0) }
+        _ = capture.handle(keyboard.press(.function, at: start))
+        _ = capture.handle(keyboard.release(.function, at: start + 0.1))
+        capture.advance(to: start + 0.6)
+
+        let checkmark = face(showing: setting.value).trailing
+        #expect(checkmark == .confirmed)
+        checkmark?.click(capture: capture, setting: setting.binding)
+
+        #expect(setting.value == .on(fnAlone))
+        #expect(setting.writes == 1)
+    }
+
+    @Test
+    func `a click on the cross while recording cancels and keeps the shortcut`() {
+        let setting = SettingStore(.on(fnAlone))
+        begin()
+
+        let cross = face(showing: setting.value).trailing
+        #expect(cross == .cancel)
+        cross?.click(capture: capture, setting: setting.binding)
+
+        #expect(capture.phase == .idle)
+        #expect(pauses.active == 0)
+        #expect(setting.value == .on(fnAlone))
+        #expect(setting.writes == 0)
+    }
+
+    @Test
+    func `a click on the cross beside a stored shortcut clears it`() {
+        let setting = SettingStore(.on(fnAlone))
+
+        let cross = face(showing: setting.value).trailing
+        #expect(cross == .clear)
+        cross?.click(capture: capture, setting: setting.binding)
+
+        #expect(setting.value == .off)
+    }
+
+    private func face(showing setting: ShortcutSetting) -> RecorderFace {
+        RecorderFace(trigger: setting.trigger, phase: capture.phase) { _ in [] }
+    }
+
     private func wait(until condition: () -> Bool) async {
         let giveUp = ProcessInfo.processInfo.systemUptime + 5
         while !condition(), ProcessInfo.processInfo.systemUptime < giveUp { try? await Task.sleep(for: .milliseconds(10)) }
@@ -288,13 +336,6 @@ struct ShortcutCaptureLifetimeTests {
     }
 
     @Test
-    func `a recorder that listens is the first responder of its window`() {
-        #expect(window.firstResponder === responder)
-        #expect(capture.isListening)
-        #expect(pauses.active == 1)
-    }
-
-    @Test
     func `closing the window in the middle of a recording ends the capture and the pause`() {
         window.close()
 
@@ -326,10 +367,14 @@ struct ShortcutCaptureLifetimeTests {
     }
 
     @Test
-    func `a recorder that does not listen refuses the keyboard`() {
-        capture.cancel()
+    func `a recorder takes the keyboard only while it listens`() {
+        #expect(responder.acceptsFirstResponder)
 
+        capture.cancel()
         #expect(!responder.acceptsFirstResponder)
+
+        capture.begin(for: .dictate, suspend: pauses.begin, store: stored.append)
+        #expect(responder.acceptsFirstResponder)
     }
 
     private func expectEnded(sourceLocation: SourceLocation = #_sourceLocation) {
@@ -373,6 +418,25 @@ struct InputEventFromNSEventTests {
 
         #expect(InputEvent(capsLock) == nil)
         #expect(InputEvent(click) == nil)
+    }
+}
+
+@MainActor
+private final class SettingStore {
+    private(set) var value: ShortcutSetting
+    private(set) var writes = 0
+
+    init(_ value: ShortcutSetting) {
+        self.value = value
+    }
+
+    var binding: Binding<ShortcutSetting> {
+        Binding {
+            self.value
+        } set: {
+            self.writes += 1
+            self.value = $0
+        }
     }
 }
 

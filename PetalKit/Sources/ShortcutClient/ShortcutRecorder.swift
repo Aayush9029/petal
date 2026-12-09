@@ -35,7 +35,7 @@ public struct ShortcutRecorder: View {
 
                     if let trailing = face.trailing {
                         Button {
-                            perform(trailing)
+                            trailing.click(capture: capture, setting: $setting)
                         } label: {
                             Image(systemName: trailing.symbolName)
                                 .fontWeight(.bold)
@@ -103,14 +103,6 @@ public struct ShortcutRecorder: View {
     private func record() {
         capture.begin(for: action, suspend: suspend) { setting = .on($0) }
     }
-
-    private func perform(_ trailing: RecorderFace.Trailing) {
-        switch trailing {
-        case .cancel: capture.cancel()
-        case .confirmed: break
-        case .clear: setting = .off
-        }
-    }
 }
 
 struct RecorderFace: Equatable {
@@ -141,6 +133,15 @@ struct RecorderFace: Equatable {
             case .cancel: "Cancel recording"
             case .confirmed: "Shortcut saved"
             case .clear: "Clear shortcut"
+            }
+        }
+
+        @MainActor
+        func click(capture: ShortcutCapture, setting: Binding<ShortcutSetting>) {
+            switch self {
+            case .cancel: capture.cancel()
+            case .confirmed: break
+            case .clear: setting.wrappedValue = .off
             }
         }
     }
