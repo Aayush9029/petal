@@ -30,7 +30,49 @@ struct ShortcutRecordingAgreementTests {
             }
         }
         #expect(recorded > 2000)
-        #expect(refusedForTakenKeys > 2000)
+        #expect(refusedForTakenKeys > 500)
+    }
+
+    @Test
+    func `the key state stops nothing but a store of a shortcut without a key`() {
+        var random = SplitMix64(state: 2028)
+        var stopped = 0
+        for _ in 0 ..< 20000 {
+            let gesture = Gesture(using: &random)
+            let run = gesture.record(readingKeyState: true)
+            let blind = gesture.record(readingKeyState: false)
+            guard let step = run.statuses.indices.first(where: { $0 < blind.statuses.count && run.statuses[$0] != blind.statuses[$0] }) else { continue }
+            stopped += 1
+            let blindBefore = step > 0 ? blind.statuses[step - 1] : .waiting
+            let storeWithoutKey = blind.statuses[step].storesShortcutWithoutKey
+            let pressWithoutKey = blindBefore.showsPressWithoutKey || (run.modifierHeld[step] && !blindBefore.showsKey)
+            if !storeWithoutKey, run.statuses[step] != .refused(.keyTaken) || !pressWithoutKey {
+                Issue.record("step \(step + 1) ends in \(run.statuses[step]) instead of \(blind.statuses[step]): \(gesture)")
+                return
+            }
+        }
+        #expect(stopped > 500)
+    }
+
+    @Test
+    func `with the key state up to 20 ms behind the events, a gesture whose events all arrive ends as it does with no key state`() {
+        var random = SplitMix64(state: 2027)
+        var stored: [String: Int] = [:]
+        for _ in 0 ..< 3000 {
+            let gesture = Gesture(using: &random, delivered: true)
+            let lag = Double.random(in: 0 ... 0.02, using: &random)
+            let pollPhase = Double.random(in: 0 ..< 0.01, using: &random)
+            let late = gesture.record(keyStateLag: lag, pollPhase: pollPhase)
+            let blind = gesture.record(keyStateLag: nil, pollPhase: pollPhase)
+            if let step = late.indices.first(where: { late[$0] != blind[$0] }) {
+                Issue.record("with the key state \(lag) s behind, step \(step + 1) ends in \(late[step]) instead of \(blind[step]): \(gesture)")
+                return
+            }
+            if case let .recorded(trigger) = late.last { stored[trigger.shape, default: 0] += 1 }
+        }
+        #expect(stored["lone key", default: 0] > 100)
+        #expect(stored["double-tap of a key", default: 0] > 20)
+        #expect(stored["shortcut without a key", default: 0] > 50)
     }
 }
 
@@ -85,16 +127,17 @@ private struct Gesture: CustomStringConvertible {
         steps.contains { if case .taken = $0.action { true } else { false } }
     }
 
-    init(using random: inout SplitMix64) {
+    /// With `delivered`, every key event arrives, no key is held from the start, and the gaps between steps reach down to 1 ms.
+    init(using random: inout SplitMix64, delivered: Bool = false) {
         var keyboard = ShortcutKeyboard()
-        for key in Self.keys where Int.random(in: 0 ..< 12, using: &random) == 0 {
+        for key in Self.keys where !delivered && Int.random(in: 0 ..< 12, using: &random) == 0 {
             heldFromStart.append(key)
             _ = keyboard.press(key, at: 0)
         }
         var taken: Set<KeyCode> = []
         var time = 0.0
         for _ in 0 ..< 12 {
-            time += Double.random(in: 0.01 ... 0.8, using: &random)
+            time += delivered && Bool.random(using: &random) ? Double.random(in: 0.001 ... 0.03, using: &random) : Double.random(in: 0.01 ... 0.8, using: &random)
             var actions: [TimedStep.Action] = [.wait]
             for modifier in Self.modifiers {
                 actions.append(keyboard.modifiersDown.contains(modifier) ? .release(modifier) : .press(modifier))
@@ -103,9 +146,9 @@ private struct Gesture: CustomStringConvertible {
                 if taken.contains(key) {
                     actions.append(.takenUp(key))
                 } else if keyboard.keysDown.contains(key) {
-                    actions += [.keyUp(key), .keyUp(key), .keyRepeat(key), .keyUpLost(key)]
+                    actions += [.keyUp(key), .keyUp(key), .keyRepeat(key)] + (delivered ? [] : [.keyUpLost(key)])
                 } else {
-                    actions += [.keyDown(key), .keyDown(key), .taken(key)]
+                    actions += [.keyDown(key), .keyDown(key)] + (delivered ? [] : [.taken(key)])
                 }
             }
             let step = TimedStep(time: time, action: actions.randomElement(using: &random)!)
@@ -119,12 +162,15 @@ private struct Gesture: CustomStringConvertible {
         }
     }
 
-    func record(readingKeyState: Bool) -> (statuses: [ShortcutRecording.Status], end: Int) {
+    /// Returns the status after each step, whether a modifier is down then, and the index of the step that stored a
+    /// trigger (or the count of steps).
+    func record(readingKeyState: Bool) -> (statuses: [ShortcutRecording.Status], modifierHeld: [Bool], end: Int) {
         var keyboard = ShortcutKeyboard()
         for key in heldFromStart { _ = keyboard.press(key, at: 0) }
         func keysDown() -> Set<KeyCode> { readingKeyState ? keyboard.keysDown : [] }
         var recording = ShortcutRecording(action: .dictate, keysDown: keysDown())
         var statuses: [ShortcutRecording.Status] = []
+        var modifierHeld: [Bool] = []
         for (index, step) in steps.enumerated() {
             if let event = step.event(on: &keyboard) {
                 recording.handle(event, keysDown: keysDown())
@@ -134,11 +180,56 @@ private struct Gesture: CustomStringConvertible {
                 recording.observe(keysDown: keysDown())
             }
             statuses.append(recording.status)
-            if case .recorded = recording.status { return (statuses, index) }
+            modifierHeld.append(!keyboard.modifiersDown.isEmpty)
+            if case .recorded = recording.status { return (statuses, modifierHeld, index) }
         }
         recording.advance(to: (steps.last?.time ?? 0) + 1, keysDown: keysDown())
         statuses.append(recording.status)
-        return (statuses, steps.count)
+        modifierHeld.append(!keyboard.modifiersDown.isEmpty)
+        return (statuses, modifierHeld, steps.count)
+    }
+
+    /// Plays the gesture on a clock, as the capture does: the key state is read at each event, at the end of each wait for a
+    /// second press, and every 10 ms from `pollPhase`, and it shows each change `keyStateLag` after its event. With a nil lag
+    /// the key state is never read. Returns the status after each step, and after a second more.
+    func record(keyStateLag: TimeInterval?, pollPhase: TimeInterval) -> [ShortcutRecording.Status] {
+        var keyboard = ShortcutKeyboard()
+        var history: [(time: TimeInterval, keysDown: Set<KeyCode>)] = [(0, [])]
+        let events = steps.map { step in
+            defer { history.append((step.time, keyboard.keysDown)) }
+            return step.event(on: &keyboard)
+        }
+        func keysDown(at time: TimeInterval) -> Set<KeyCode> {
+            guard let keyStateLag else { return [] }
+            return history.last { $0.time <= time - keyStateLag }?.keysDown ?? []
+        }
+        var recording = ShortcutRecording(action: .dictate, keysDown: [])
+        var nextPoll = pollPhase
+        func run(until time: TimeInterval) {
+            while true {
+                let deadline = recording.nextDeadline ?? .infinity
+                guard min(deadline, nextPoll) < time else { return }
+                if deadline <= nextPoll {
+                    recording.advance(to: deadline, keysDown: keysDown(at: deadline))
+                } else {
+                    recording.observe(keysDown: keysDown(at: nextPoll))
+                    nextPoll += 0.01
+                }
+            }
+        }
+        var statuses: [ShortcutRecording.Status] = []
+        for (step, event) in zip(steps, events) {
+            run(until: step.time)
+            if let event {
+                recording.handle(event, keysDown: keysDown(at: step.time))
+            } else {
+                recording.advance(to: step.time, keysDown: keysDown(at: step.time))
+            }
+            statuses.append(recording.status)
+        }
+        run(until: (steps.last?.time ?? 0) + 1)
+        statuses.append(recording.status)
+        return statuses
     }
 
     func fires(_ trigger: ShortcutTrigger, upTo end: Int) -> Bool {
@@ -188,11 +279,33 @@ private struct Gesture: CustomStringConvertible {
     }
 }
 
+private extension ShortcutRecording.Status {
+    var showsPressWithoutKey: Bool {
+        if case let .listening(preview?, _) = self { preview.key == nil } else { false }
+    }
+
+    var showsKey: Bool {
+        if case let .listening(preview?, _) = self { preview.key != nil } else { false }
+    }
+
+    var storesShortcutWithoutKey: Bool {
+        if case let .recorded(trigger) = self { trigger.isWithoutKey } else { false }
+    }
+}
+
 private extension ShortcutTrigger {
     var isWithoutKey: Bool {
         switch self {
         case let .chord(chord): chord.key == nil
         case let .doubleTap(single): single.chord.key == nil
+        }
+    }
+
+    var shape: String {
+        switch self {
+        case _ where isWithoutKey: "shortcut without a key"
+        case .doubleTap: "double-tap of a key"
+        case let .chord(chord): chord.modifiers == ModifierSet() ? "lone key" : "chord with a key"
         }
     }
 }

@@ -39,6 +39,16 @@ struct ShortcutRecordingTests {
         scenario.run()
     }
 
+    @Test(arguments: keysTakenOutsideAShortcutWithoutAKey)
+    func `a key that went down without reaching the recorder changes nothing unless the shortcut has no key`(scenario: RecordingScenario) {
+        scenario.run()
+    }
+
+    @Test(arguments: keyStateBehind)
+    func `a key state that shows a change after its event changes nothing`(scenario: RecordingScenario) {
+        scenario.run()
+    }
+
     @Test(arguments: refusalsThatLast)
     func `after a refusal while a modifier is held, no shortcut without a key begins until every modifier is up`(scenario: RecordingScenario) {
         scenario.run()
@@ -529,6 +539,14 @@ private let doubleTapsRuledOut: [RecordingScenario] = [
 ]
 
 private let keysTaken: [RecordingScenario] = [
+    RecordingScenario("a key whose key-down another app takes and whose key-up arrives refuses Option when it comes up", [
+        .at(0, .press(.leftOption), .showing(ModifierSet(option: .either))),
+        .unseen(at: 0.1, .keyDown(kVK_Space)),
+        .at(0.11, .poll, .showing(ModifierSet(option: .either))),
+        .at(0.2, .keyUp(kVK_Space), .refused(.keyTaken)),
+        .at(0.3, .release(.leftOption), .refused(.keyTaken)),
+        .at(1, .advance, .refused(.keyTaken)),
+    ]),
     RecordingScenario("Option held while another app's hot key takes Space, Space released first", [
         .at(0, .press(.leftOption), .showing(ModifierSet(option: .either))),
         .unseen(at: 0.1, .keyDown(kVK_Space)),
@@ -699,6 +717,17 @@ private let keysTaken: [RecordingScenario] = [
         .at(0.2, .mediaKey, .refused(.keyTaken)),
         .at(1, .advance, .refused(.keyTaken)),
     ]),
+    RecordingScenario("a key taken while Fn is still held after a repeat dropped its attempt refuses the shortcut that Fn begins", [
+        .unseen(at: 0, .keyDown(kVK_ANSI_A)),
+        .at(1, .press(.function), .showing(fn)),
+        .unseen(at: 1.1, .keyDown(kVK_F5)),
+        .at(1.15, .keyRepeat(kVK_ANSI_A), .waiting),
+        .unseen(at: 1.2, .keyUp(kVK_F5)),
+        .at(1.21, .poll, .refused(.keyTaken)),
+        .at(1.3, .press(.leftOption), .refused(.keyTaken)),
+        .at(1.4, .release(.function), .refused(.keyTaken)),
+        .at(2, .advance, .refused(.keyTaken)),
+    ]),
     RecordingScenario("a taken key refuses until every modifier is up, and the next press after that records", [
         .at(0, .press(.leftOption), .showing(ModifierSet(option: .either))),
         .unseen(at: 0.1, .keyDown(kVK_Space)),
@@ -712,6 +741,173 @@ private let keysTaken: [RecordingScenario] = [
         .at(2, .press(.rightCommand), .showing(ModifierSet(command: .right))),
         .at(2.1, .release(.rightCommand), .showing(ModifierSet(command: .right))),
         .at(2.6, .advance, .recorded(ModifierSet(command: .right))),
+    ]),
+    RecordingScenario("a key taken after Shift with a letter was refused, while Shift is still held, shows that hint", [
+        .at(0, .press(.leftShift), .showing(ModifierSet(shift: .either))),
+        .at(0.1, .keyDown(kVK_ANSI_A), .hint),
+        .at(0.15, .keyUp(kVK_ANSI_A), .hint),
+        .unseen(at: 0.2, .keyDown(kVK_Space)),
+        .at(0.21, .poll, .hint),
+        .unseen(at: 0.3, .keyUp(kVK_Space)),
+        .at(0.31, .poll, .refused(.keyTaken)),
+        .at(0.4, .release(.leftShift), .refused(.keyTaken)),
+        .at(1, .advance, .refused(.keyTaken)),
+    ]),
+    RecordingScenario("a key shown down before its key-down arrived, whose key-up never arrived, is seen when another app takes it later", [
+        .at(0, .press(.leftShift), .showing(ModifierSet(shift: .either))),
+        .unseen(at: 0.1, .keyDown(kVK_ANSI_A)),
+        .at(0.102, .poll, .showing(ModifierSet(shift: .either))),
+        .at(0.105, .postKeyDown(kVK_ANSI_A), .hint),
+        .unseen(at: 0.2, .keyUp(kVK_ANSI_A)),
+        .at(0.21, .poll, .hint),
+        .at(0.3, .release(.leftShift), .hint),
+        .at(0.4, .press(.leftOption), .showing(ModifierSet(option: .either))),
+        .unseen(at: 0.5, .keyDown(kVK_ANSI_A)),
+        .at(0.51, .poll, .showing(ModifierSet(option: .either))),
+        .at(0.6, .release(.leftOption), .showing(ModifierSet(option: .left))),
+        .at(1, .advance, .refused(.keyTaken)),
+    ]),
+]
+
+private let keysTakenOutsideAShortcutWithoutAKey: [RecordingScenario] = [
+    RecordingScenario("a key that another app takes while F13 is held with Fn changes nothing", [
+        .at(0, .press(.function), .showing(fn)),
+        .at(0.1, .keyDown(kVK_F13), .showing(ModifierSet(), kVK_F13)),
+        .unseen(at: 0.2, .keyDown(kVK_Space)),
+        .at(0.21, .poll, .showing(ModifierSet(), kVK_F13)),
+        .unseen(at: 0.3, .keyUp(kVK_Space)),
+        .at(0.31, .poll, .showing(ModifierSet(), kVK_F13)),
+        .at(0.4, .keyUp(kVK_F13), .showing(ModifierSet(), kVK_F13)),
+        .at(0.5, .release(.function), .showing(ModifierSet(), kVK_F13)),
+        .at(0.9, .advance, .recorded(ModifierSet(), kVK_F13)),
+    ]),
+    RecordingScenario("a key that another app takes, pressed alone, shows no hint", [
+        .at(0, .poll, .waiting),
+        .unseen(at: 0.1, .keyDown(kVK_Space)),
+        .at(0.11, .poll, .waiting),
+        .unseen(at: 0.2, .keyUp(kVK_Space)),
+        .at(0.21, .poll, .waiting),
+        .at(1, .advance, .waiting),
+    ]),
+    RecordingScenario("a key that another app takes while a key is held changes nothing", [
+        .at(0, .keyDown(kVK_F13), .showing(ModifierSet(), kVK_F13)),
+        .unseen(at: 0.1, .keyDown(kVK_Space)),
+        .at(0.11, .poll, .showing(ModifierSet(), kVK_F13)),
+        .unseen(at: 0.2, .keyUp(kVK_Space)),
+        .at(0.21, .poll, .showing(ModifierSet(), kVK_F13)),
+        .at(0.3, .keyUp(kVK_F13), .showing(ModifierSet(), kVK_F13)),
+        .at(0.7, .advance, .recorded(ModifierSet(), kVK_F13)),
+    ]),
+    RecordingScenario("a key that another app takes while a key waits for its second press changes nothing", [
+        .at(0, .keyDown(kVK_F13), .showing(ModifierSet(), kVK_F13)),
+        .at(0.1, .keyUp(kVK_F13), .showing(ModifierSet(), kVK_F13)),
+        .unseen(at: 0.15, .keyDown(kVK_Space)),
+        .at(0.16, .poll, .showing(ModifierSet(), kVK_F13)),
+        .unseen(at: 0.2, .keyUp(kVK_Space)),
+        .at(0.21, .poll, .showing(ModifierSet(), kVK_F13)),
+        .at(0.5, .advance, .recorded(ModifierSet(), kVK_F13)),
+    ]),
+    RecordingScenario("a key that another app remaps, pressed alone, is stored as the key it arrives as", [
+        .at(0, .poll, .waiting),
+        .unseen(at: 0.1, .keyDown(kVK_F14)),
+        .at(0.1, .postKeyDown(kVK_F13), .showing(ModifierSet(), kVK_F13)),
+        .at(0.15, .poll, .showing(ModifierSet(), kVK_F13)),
+        .unseen(at: 0.2, .keyUp(kVK_F14)),
+        .at(0.2, .postKeyUp(kVK_F13), .showing(ModifierSet(), kVK_F13)),
+        .at(0.7, .advance, .recorded(ModifierSet(), kVK_F13)),
+    ]),
+    RecordingScenario("Option with a key that another app remaps is stored with the key it arrives as", [
+        .at(0, .press(.leftOption), .showing(ModifierSet(option: .either))),
+        .unseen(at: 0.1, .keyDown(kVK_F14)),
+        .at(0.1, .postKeyDown(kVK_F13), .recorded(ModifierSet(option: .either), kVK_F13)),
+    ]),
+]
+
+private let keyStateBehind: [RecordingScenario] = [
+    RecordingScenario("F13 alone, with the key state 5 ms behind its events", [
+        .at(0, .poll, .waiting),
+        .at(0.1, .postKeyDown(kVK_F13), .showing(ModifierSet(), kVK_F13)),
+        .unseen(at: 0.105, .keyDown(kVK_F13)),
+        .at(0.11, .poll, .showing(ModifierSet(), kVK_F13)),
+        .at(0.2, .postKeyUp(kVK_F13), .showing(ModifierSet(), kVK_F13)),
+        .unseen(at: 0.205, .keyUp(kVK_F13)),
+        .at(0.21, .poll, .showing(ModifierSet(), kVK_F13)),
+        .at(0.7, .advance, .recorded(ModifierSet(), kVK_F13)),
+    ]),
+    RecordingScenario("F13 twice, with the key state 5 ms behind its events", [
+        .at(0, .poll, .waiting),
+        .at(0.1, .postKeyDown(kVK_F13), .showing(ModifierSet(), kVK_F13)),
+        .unseen(at: 0.105, .keyDown(kVK_F13)),
+        .at(0.11, .poll, .showing(ModifierSet(), kVK_F13)),
+        .at(0.2, .postKeyUp(kVK_F13), .showing(ModifierSet(), kVK_F13)),
+        .unseen(at: 0.205, .keyUp(kVK_F13)),
+        .at(0.21, .poll, .showing(ModifierSet(), kVK_F13)),
+        .at(0.3, .postKeyDown(kVK_F13), .recordedTwice(kVK_F13)),
+    ]),
+    RecordingScenario("F13 twice, with its events 90 ms late and the key state on time", [
+        .at(0, .poll, .waiting),
+        .unseen(at: 1, .keyDown(kVK_F13)),
+        .at(1.003, .poll, .waiting),
+        .unseen(at: 1.08, .keyUp(kVK_F13)),
+        .at(1.083, .poll, .waiting),
+        .at(1, .postKeyDown(kVK_F13), .showing(ModifierSet(), kVK_F13)),
+        .at(1.08, .postKeyUp(kVK_F13), .showing(ModifierSet(), kVK_F13)),
+        .unseen(at: 1.2, .keyDown(kVK_F13)),
+        .at(1.203, .poll, .showing(ModifierSet(), kVK_F13)),
+        .unseen(at: 1.28, .keyUp(kVK_F13)),
+        .at(1.283, .poll, .showing(ModifierSet(), kVK_F13)),
+        .at(1.2, .postKeyDown(kVK_F13), .recordedTwice(kVK_F13)),
+    ]),
+    RecordingScenario("Option alone, while the key state shows late the release of a key pressed before it", [
+        .at(0, .press(.leftShift), .showing(ModifierSet(shift: .either))),
+        .at(0.1, .postKeyDown(kVK_ANSI_A), .hint),
+        .unseen(at: 0.105, .keyDown(kVK_ANSI_A)),
+        .at(0.11, .poll, .hint),
+        .at(0.2, .release(.leftShift), .hint),
+        .at(0.3, .press(.leftOption), .showing(ModifierSet(option: .either))),
+        .at(0.4, .postKeyUp(kVK_ANSI_A), .showing(ModifierSet(option: .either))),
+        .unseen(at: 0.405, .keyUp(kVK_ANSI_A)),
+        .at(0.41, .poll, .showing(ModifierSet(option: .either))),
+        .at(0.5, .release(.leftOption), .showing(ModifierSet(option: .left))),
+        .at(1, .advance, .recorded(ModifierSet(option: .left))),
+    ]),
+    RecordingScenario("Option alone, while the key state shows late a key whose key-up never arrived and that was pressed again", [
+        .at(0, .press(.leftShift), .showing(ModifierSet(shift: .either))),
+        .at(0.1, .postKeyDown(kVK_ANSI_A), .hint),
+        .at(0.104, .postKeyDown(kVK_ANSI_A), .hint),
+        .at(0.108, .postKeyUp(kVK_ANSI_A), .hint),
+        .at(0.11, .release(.leftShift), .hint),
+        .at(0.112, .press(.leftOption), .showing(ModifierSet(option: .either))),
+        .unseen(at: 0.115, .keyDown(kVK_ANSI_A)),
+        .at(0.116, .poll, .showing(ModifierSet(option: .either))),
+        .unseen(at: 0.117, .keyUp(kVK_ANSI_A)),
+        .at(0.118, .poll, .showing(ModifierSet(option: .either))),
+        .unseen(at: 0.119, .keyDown(kVK_ANSI_A)),
+        .at(0.12, .poll, .showing(ModifierSet(option: .either))),
+        .unseen(at: 0.122, .keyUp(kVK_ANSI_A)),
+        .at(0.124, .poll, .showing(ModifierSet(option: .either))),
+        .at(0.3, .release(.leftOption), .showing(ModifierSet(option: .left))),
+        .at(0.7, .advance, .recorded(ModifierSet(option: .left))),
+    ]),
+    RecordingScenario("Option alone, while the key state shows late a key pressed again before its release showed", [
+        .at(0, .press(.leftShift), .showing(ModifierSet(shift: .either))),
+        .at(0.1, .postKeyDown(kVK_ANSI_A), .hint),
+        .unseen(at: 0.115, .keyDown(kVK_ANSI_A)),
+        .at(0.12, .poll, .hint),
+        .at(0.2, .postKeyUp(kVK_ANSI_A), .hint),
+        .at(0.21, .postKeyDown(kVK_ANSI_A), .hint),
+        .at(0.212, .poll, .hint),
+        .unseen(at: 0.215, .keyUp(kVK_ANSI_A)),
+        .at(0.22, .poll, .hint),
+        .unseen(at: 0.225, .keyDown(kVK_ANSI_A)),
+        .at(0.23, .poll, .hint),
+        .at(0.3, .release(.leftShift), .hint),
+        .at(0.4, .press(.leftOption), .showing(ModifierSet(option: .either))),
+        .at(0.5, .postKeyUp(kVK_ANSI_A), .showing(ModifierSet(option: .either))),
+        .unseen(at: 0.515, .keyUp(kVK_ANSI_A)),
+        .at(0.52, .poll, .showing(ModifierSet(option: .either))),
+        .at(0.6, .release(.leftOption), .showing(ModifierSet(option: .left))),
+        .at(1.1, .advance, .recorded(ModifierSet(option: .left))),
     ]),
 ]
 

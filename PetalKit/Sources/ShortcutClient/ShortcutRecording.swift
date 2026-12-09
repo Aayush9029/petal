@@ -34,8 +34,7 @@ struct ShortcutRecording: Equatable, Sendable {
     private let doubleTapInterval: TimeInterval
 
     private var held = HeldModifiers()
-    private var knownKeys: Set<KeyCode>
-    private var suspectKeys: Set<KeyCode> = []
+    private var takenKeys: TakenKeys
     private var attempt = Attempt.none
     private var refusal: Refusal?
     private var outcome: Outcome?
@@ -43,7 +42,7 @@ struct ShortcutRecording: Equatable, Sendable {
     init(action: ShortcutAction, keysDown: Set<KeyCode>, doubleTapInterval: TimeInterval = ShortcutTrigger.doubleTapInterval) {
         self.action = action
         self.doubleTapInterval = doubleTapInterval
-        knownKeys = keysDown
+        takenKeys = TakenKeys(keysDown: keysDown)
     }
 
     var status: Status {
@@ -62,18 +61,12 @@ struct ShortcutRecording: Equatable, Sendable {
 
     mutating func observe(keysDown: Set<KeyCode>) {
         guard outcome == nil else { return }
-        knownKeys.formIntersection(keysDown)
-        let suspectWentUp = !suspectKeys.isSubset(of: keysDown)
-        suspectKeys = keysDown.subtracting(knownKeys)
-        if suspectWentUp { refuse(.keyTaken) }
+        if takenKeys.read(keysDown), isPressingWithoutKey { refuse(.keyTaken) }
     }
 
     mutating func handle(_ event: InputEvent, keysDown: Set<KeyCode>) {
         guard outcome == nil else { return }
-        if case let .keyDown(key, isRepeat: false) = event.kind {
-            suspectKeys.remove(key)
-            knownKeys.insert(key)
-        }
+        takenKeys.note(event.kind)
         observe(keysDown: keysDown)
         if let nextDeadline, event.time > nextDeadline { settleTap() }
         guard outcome == nil else { return }
@@ -184,8 +177,19 @@ struct ShortcutRecording: Equatable, Sendable {
         finish(.chord(first.chord))
     }
 
+    /// Modifiers held with no key, or one tapped and waiting for its second press. Only such a press can be refused for a
+    /// key that another app took, as that key may have been the key of the user's chord.
+    private var isPressingWithoutKey: Bool {
+        switch attempt {
+        case .none, .spent: held != HeldModifiers()
+        case .modifiers: true
+        case let .tapped(first, _): first.chord.key == nil
+        case .key: false
+        }
+    }
+
     private mutating func finish(_ trigger: ShortcutTrigger) {
-        if !suspectKeys.isEmpty, !trigger.hasKey {
+        if !trigger.hasKey, takenKeys.isAnyDown {
             refuse(.keyTaken)
         } else if action.accepts(trigger) {
             attempt = .none
@@ -198,6 +202,66 @@ struct ShortcutRecording: Equatable, Sendable {
     private mutating func refuse(_ reason: Refusal) {
         attempt = held == HeldModifiers() ? .none : .spent
         refusal = reason
+    }
+}
+
+/// Keys that went down with no key-down reaching the recorder, found by comparing the key events with readings of the
+/// keyboard's key state. A reading can show a change some time after its event, so each key counts the changes that its
+/// events told and no reading has shown yet.
+private struct TakenKeys: Equatable, Sendable {
+    private struct Key: Equatable, Sendable {
+        var isDown = false
+        var unshown = 0
+    }
+
+    /// A key that is up per its events and owes no change has no entry.
+    private var keys: [KeyCode: Key]
+    private var shown: Set<KeyCode>
+
+    init(keysDown: Set<KeyCode>) {
+        keys = Dictionary(uniqueKeysWithValues: keysDown.map { ($0, Key(isDown: true)) })
+        shown = keysDown
+    }
+
+    var isAnyDown: Bool { shown.contains(where: isTaken) }
+
+    mutating func note(_ event: InputEvent.Kind) {
+        switch event {
+        case let .keyDown(key, isRepeat: false) where isTaken(key):
+            keys[key] = Key(isDown: true)
+        case let .keyDown(key, isRepeat: false):
+            var entry = keys[key, default: Key()]
+            // Down already: its key-up never arrived, and the key state may still show the key go up and down again.
+            entry.unshown += entry.isDown ? 2 : 1
+            entry.isDown = true
+            keys[key] = entry
+        case let .keyUp(key) where keys[key]?.isDown == true:
+            keys[key]?.isDown = false
+            keys[key]?.unshown += 1
+        default:
+            break
+        }
+    }
+
+    /// Returns whether a taken key came up.
+    mutating func read(_ keysDown: Set<KeyCode>) -> Bool {
+        var takenKeyCameUp = false
+        for key in shown.symmetricDifference(keysDown) {
+            var entry = keys[key, default: Key()]
+            if entry.unshown > 0 {
+                entry.unshown -= 1
+            } else if !keysDown.contains(key) {
+                takenKeyCameUp = takenKeyCameUp || !entry.isDown
+                entry.isDown = false
+            }
+            keys[key] = entry == Key() ? nil : entry
+        }
+        shown = keysDown
+        return takenKeyCameUp
+    }
+
+    private func isTaken(_ key: KeyCode) -> Bool {
+        shown.contains(key) && keys[key] == nil
     }
 }
 
