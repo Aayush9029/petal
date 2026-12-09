@@ -231,8 +231,7 @@ struct EventTapHostTests {
         rig.release(.rightOption)
 
         rig.keyUpUnseen(kVK_Space)
-        rig.press(.function)
-        rig.disableTapWithoutNotice()
+        rig.pressThenDisableTapWithoutNotice(.function)
 
         rig.wait(for: "a tap that only listens") { $0.taps.map(\.options) == [.defaultTap, .listenOnly] }
         #expect(rig.taps.map(\.isRemoved) == [true, false])
@@ -294,6 +293,7 @@ struct EventTapHostTests {
         rig.disableTap()
         rig.disableTap()
         rig.serve(nil)
+        rig.waitForThreadToEnd()
         rig.serve(.fn)
         #expect(rig.taps.map(\.isRemoved) == [true, false])
 
@@ -310,6 +310,7 @@ struct EventTapHostTests {
         rig.serve(.fn)
         for _ in 1...4 { rig.disableTap() }
         rig.wait(for: "the tap to go") { $0.taps.map(\.isRemoved) == [true] }
+        rig.waitForThreadToEnd()
 
         rig.serve(.fn)
         rig.system.update { $0.time += 59.9 }
@@ -385,8 +386,7 @@ struct EventTapHostTests {
     func `the settle timer reports no press through a tap that the system disabled`() {
         let rig = EventTapRig(settleWindow: 0.25)
         rig.serve(.fn)
-        rig.press(.function)
-        rig.disableTapWithoutNotice()
+        rig.pressThenDisableTapWithoutNotice(.function)
         rig.releaseUnseen(.function)
 
         rig.wait(for: "the settle timer to ask whether the tap is enabled") { $0.enabledReads > 0 }

@@ -70,9 +70,21 @@ final class EventTapRig: Sendable {
     }
 
     func disableTapWithoutNotice() {
-        system.update { state in
-            if !state.taps.isEmpty { state.taps[state.taps.count - 1].isEnabled = false }
-        }
+        system.update { $0.disableLatestTap() }
+    }
+
+    /// The system disables the tap as soon as it has delivered the press, before a timer of the host can fire.
+    func pressThenDisableTapWithoutNotice(_ modifier: ModifierKey) {
+        system.update { $0.disablesTapAfterDelivery = true }
+        press(modifier)
+    }
+
+    /// Returns when the thread that made the latest tap has ended, so the host makes its next tap in a new session.
+    func waitForThreadToEnd(sourceLocation: SourceLocation = #_sourceLocation) {
+        guard let thread = system.read(\.threads.last) else { return }
+        let deadline = Date(timeIntervalSinceNow: 5)
+        while !thread.isFinished, Date() < deadline { Thread.sleep(forTimeInterval: 0.001) }
+        if !thread.isFinished { Issue.record("the host's thread did not end", sourceLocation: sourceLocation) }
     }
 
     func wait(
@@ -104,8 +116,14 @@ final class FakeTapSystem: @unchecked Sendable {
         var canListen = false
         var makesTaps = true
         var enabledReads = 0
+        fileprivate var disablesTapAfterDelivery = false
         fileprivate var receivers: [Receiver] = []
+        fileprivate var threads: [Thread] = []
         fileprivate var arriving: InputEvent?
+
+        mutating func disableLatestTap() {
+            if !taps.isEmpty { taps[taps.count - 1].isEnabled = false }
+        }
     }
 
     fileprivate struct Receiver: @unchecked Sendable {
@@ -174,6 +192,10 @@ final class FakeTapSystem: @unchecked Sendable {
         let answer = Answer()
         CFRunLoopPerformBlock(receiver.runLoop, CFRunLoopMode.defaultMode.rawValue) {
             answer.value = receiver.receive(type, CGEvent(source: nil)!)
+            self.update { state in
+                if state.disablesTapAfterDelivery { state.disableLatestTap() }
+                state.disablesTapAfterDelivery = false
+            }
             done.signal()
         }
         CFRunLoopWakeUp(receiver.runLoop)
@@ -198,6 +220,7 @@ final class FakeTapSystem: @unchecked Sendable {
             let index = state.taps.count
             state.taps.append(Tap(options: options, mask: mask, threadName: Thread.current.name))
             state.receivers.append(Receiver(receive: receive, runLoop: runLoop))
+            state.threads.append(Thread.current)
             CFRunLoopAddSource(runLoop, port, .defaultMode)
             return EventTap(
                 enable: { [self] in update { $0.taps[index].isEnabled = true } },
