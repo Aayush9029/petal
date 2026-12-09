@@ -552,7 +552,7 @@ struct AppFeatureRecordingTests {
     }
 
     @Test
-    func `a dictation hot key recorded in Settings or Onboarding is served only after the paste shortcut that holds its keys is cleared`() {
+    func `a dictation shortcut recorded in Settings or Onboarding is served only after the paste shortcut on its keys is cleared`() {
         let log = ServeLog()
         let model = makeModel {
             log.record(&$0)
@@ -560,15 +560,15 @@ struct AppFeatureRecordingTests {
         }
         let settings = withDependencies(from: model) { SettingsViewModel(appModel: model) }
         model.beginOnboardingFlow()
+        let rightOptionSpace = ShortcutTrigger.chord(KeyChord(modifiers: ModifierSet(option: .right), key: space))
 
         settings.shortcut = .on(fnAlone)
-        settings.shortcut = .on(.chord(KeyChord(modifiers: ModifierSet(option: .right), key: space)))
         #expect(!log.entries.contains(.pasteRevoked))
 
-        settings.shortcut = .on(optionSpace)
+        settings.shortcut = .on(rightOptionSpace)
         model.onboardingModel?.shortcut = .on(optionSpace)
 
-        #expect(log.entries.suffix(4) == [.pasteRevoked, .served([.dictate: optionSpace]), .pasteRevoked, .served([.dictate: optionSpace])])
+        #expect(log.entries.suffix(4) == [.pasteRevoked, .served([.dictate: rightOptionSpace]), .pasteRevoked, .served([.dictate: optionSpace])])
     }
 
     @Test
