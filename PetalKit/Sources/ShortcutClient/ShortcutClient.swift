@@ -19,6 +19,15 @@ public enum ShortcutEvent: Equatable, Sendable {
     case abandoned(ShortcutAction)
 }
 
+extension ShortcutClient: DependencyKey {
+    public static var liveValue: Self {
+        Self(
+            events: { LiveShortcutEngine.shared.events() },
+            serve: { LiveShortcutEngine.shared.serve($0, accessibilityGranted: $1) }
+        )
+    }
+}
+
 extension ShortcutClient: TestDependencyKey {
     public static var testValue: Self {
         Self(
