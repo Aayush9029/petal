@@ -23,7 +23,7 @@ public extension ShortcutAction {
         }
     }
 
-    func trigger(in setting: ShortcutSetting) -> ShortcutTrigger? {
+    func acceptedTrigger(in setting: ShortcutSetting) -> ShortcutTrigger? {
         setting.trigger.flatMap { accepts($0) ? $0 : nil }
     }
 }

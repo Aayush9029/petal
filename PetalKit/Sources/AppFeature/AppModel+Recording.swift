@@ -323,7 +323,7 @@ extension AppModel {
 
     func serveShortcuts() {
         guard !isPreviewMode else { return }
-        let trigger = shortcutSuspensions > 0 ? nil : ShortcutAction.dictate.trigger(in: pushToTalkShortcut)
+        let trigger = shortcutSuspensions > 0 ? nil : ShortcutAction.dictate.acceptedTrigger(in: pushToTalkShortcut)
         shortcutClient.serve(trigger.map { [.dictate: $0] } ?? [:], accessibilityAuthorized)
     }
 

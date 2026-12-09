@@ -84,7 +84,7 @@ public final class SettingsViewModel {
     }
 
     public var shortcutNeedsAccessibility: Bool {
-        guard !accessibilityAuthorized, case .eventTap? = ShortcutAction.dictate.trigger(in: pushToTalkShortcut)?.route else { return false }
+        guard !accessibilityAuthorized, case .eventTap? = ShortcutAction.dictate.acceptedTrigger(in: pushToTalkShortcut)?.route else { return false }
         return true
     }
 

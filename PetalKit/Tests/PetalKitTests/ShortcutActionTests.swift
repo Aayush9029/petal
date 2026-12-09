@@ -37,7 +37,7 @@ struct ShortcutActionTests {
     ])
     func `dictation accepts a chord with a modifier, a lone modifier, a key that may stand alone and every double-tap`(trigger: ShortcutTrigger) {
         #expect(ShortcutAction.dictate.accepts(trigger))
-        #expect(ShortcutAction.dictate.trigger(in: .on(trigger)) == trigger)
+        #expect(ShortcutAction.dictate.acceptedTrigger(in: .on(trigger)) == trigger)
     }
 
     @Test(arguments: [
@@ -57,12 +57,12 @@ struct ShortcutActionTests {
     ])
     func `dictation refuses one press of a typing or editing key, alone or with Shift`(trigger: ShortcutTrigger) {
         #expect(!ShortcutAction.dictate.accepts(trigger))
-        #expect(ShortcutAction.dictate.trigger(in: .on(trigger)) == nil)
+        #expect(ShortcutAction.dictate.acceptedTrigger(in: .on(trigger)) == nil)
     }
 
     @Test
     func `an action has no trigger while its setting is off`() {
-        #expect(ShortcutAction.dictate.trigger(in: .off) == nil)
+        #expect(ShortcutAction.dictate.acceptedTrigger(in: .off) == nil)
     }
 
     @Test

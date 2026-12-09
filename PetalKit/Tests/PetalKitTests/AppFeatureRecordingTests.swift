@@ -744,7 +744,7 @@ private extension Log<ShortcutStep> {
     func record(_ dependencies: inout DependencyValues) {
         dependencies.shortcutClient.serve = { triggers, _ in self.append(.served(triggers)) }
         dependencies.pasteShortcut.setEnabled = { self.append(.pasteHotKey($0)) }
-        dependencies.pasteShortcut.revoke = { self.append(.pasteRevoked) }
+        dependencies.pasteShortcut.revokeAndBeep = { self.append(.pasteRevoked) }
     }
 }
 

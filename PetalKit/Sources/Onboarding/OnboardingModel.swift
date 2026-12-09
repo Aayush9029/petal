@@ -106,7 +106,7 @@ public final class OnboardingModel {
         case .welcome, .historyRetention: false
         case .cleanup: cleanupDownload.state.isActive
         case .model: selectedModelOption == nil
-        case .shortcut: ShortcutAction.dictate.trigger(in: shortcut) == nil
+        case .shortcut: ShortcutAction.dictate.acceptedTrigger(in: shortcut) == nil
         case .microphone: false
         case .accessibility: false
         case .download: modelDownloadViewModel.state.isActive

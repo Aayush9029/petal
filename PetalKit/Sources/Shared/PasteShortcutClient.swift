@@ -6,7 +6,7 @@ import KeyboardShortcuts
 @DependencyClient
 public struct PasteShortcutClient: Sendable {
     public var current: @MainActor @Sendable () -> KeyboardShortcuts.Shortcut? = { nil }
-    public var revoke: @MainActor @Sendable () -> Void
+    public var revokeAndBeep: @MainActor @Sendable () -> Void
     public var setEnabled: @MainActor @Sendable (_ isEnabled: Bool) -> Void
 }
 
@@ -15,14 +15,14 @@ public extension PasteShortcutClient {
     @MainActor
     func yield(to dictation: ShortcutSetting) {
         guard let paste = current(), dictation.conflicts(with: paste) else { return }
-        revoke()
+        revokeAndBeep()
     }
 }
 
 extension PasteShortcutClient: DependencyKey {
     public static let liveValue = Self(
         current: { KeyboardShortcuts.getShortcut(for: .pasteLastTranscription) },
-        revoke: {
+        revokeAndBeep: {
             KeyboardShortcuts.setShortcut(nil, for: .pasteLastTranscription)
             NSSound.beep()
         },
@@ -35,7 +35,7 @@ extension PasteShortcutClient: DependencyKey {
         }
     )
 
-    public static let testValue = Self(current: { nil }, revoke: {}, setEnabled: { _ in })
+    public static let testValue = Self(current: { nil }, revokeAndBeep: {}, setEnabled: { _ in })
 }
 
 public extension DependencyValues {

@@ -20,7 +20,7 @@ public struct ShortcutRecorder: View {
     }
 
     public var body: some View {
-        let face = RecorderFace(trigger: action.trigger(in: setting), phase: capture.phase) { $0.keyCaps }
+        let face = RecorderFace(trigger: action.acceptedTrigger(in: setting), phase: capture.phase) { $0.keyCaps }
         ZStack {
             CaptureResponder(capture: capture, isListening: capture.isListening)
                 .frame(width: 0, height: 0)
@@ -33,19 +33,12 @@ public struct ShortcutRecorder: View {
                     }
                     .buttonStyle(.plain)
 
-                    if let trailing = face.trailing {
-                        Button {
-                            trailing.click(capture: capture, setting: $setting)
-                        } label: {
-                            Image(systemName: trailing.symbolName)
-                                .fontWeight(.bold)
-                                .imageScale(.large)
-                                .foregroundColor(.secondary)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(trailing.accessibilityLabel)
-                        .id(trailing)
-                        .transition(.scale.combined(with: .opacity).combined(with: .offset(x: -30)))
+                    // Each control is its own branch, so SwiftUI gives it its own identity: a press that begins on one cannot end on the next.
+                    switch face.trailing {
+                    case .cancel?: trailingButton(.cancel)
+                    case .confirmed?: trailingButton(.confirmed)
+                    case .clear?: trailingButton(.clear)
+                    case nil: EmptyView()
                     }
                 }
 
@@ -61,6 +54,22 @@ public struct ShortcutRecorder: View {
         .animation(.spring(duration: 0.4), value: face)
         .onDisappear(perform: capture.cancel)
     }
+
+    private func trailingButton(_ control: RecorderFace.Trailing) -> some View {
+        Button {
+            control.click(capture: capture, setting: $setting)
+        } label: {
+            Image(systemName: control.symbolName)
+                .fontWeight(.bold)
+                .imageScale(.large)
+                .foregroundColor(.secondary)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(control.accessibilityLabel)
+        .transition(.scale.combined(with: .opacity).combined(with: .offset(x: -30)))
+    }
+
+    private static let pillHeight: CGFloat = 26
 
     private func pill(_ content: RecorderFace.Content) -> some View {
         ZStack {
@@ -89,7 +98,7 @@ public struct ShortcutRecorder: View {
             }
         }
         .padding(.horizontal, content.hasKeys ? 2 : 8)
-        .frame(height: 26)
+        .frame(height: Self.pillHeight)
         .visualEffect(.adaptive(.windowBackground))
         .clipShape(outline(of: content))
         .overlay(outline(of: content).stroke(.secondary, lineWidth: 0.5).opacity(0.3))
@@ -97,7 +106,7 @@ public struct ShortcutRecorder: View {
     }
 
     private func outline(of content: RecorderFace.Content) -> RoundedRectangle {
-        content.hasKeys ? RoundedRectangle(cornerRadius: 6, style: .continuous) : RoundedRectangle(cornerRadius: 13, style: .circular)
+        content.hasKeys ? RoundedRectangle(cornerRadius: 6, style: .continuous) : RoundedRectangle(cornerRadius: Self.pillHeight / 2, style: .circular)
     }
 
     private func record() {

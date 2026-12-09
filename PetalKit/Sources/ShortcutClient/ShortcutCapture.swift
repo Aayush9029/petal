@@ -18,7 +18,7 @@ final class ShortcutCapture {
     @ObservationIgnored private var suspension: ShortcutSuspension?
     @ObservationIgnored private var store: ((ShortcutTrigger) -> Void)?
     @ObservationIgnored private var timer: Task<Void, Never>?
-    @ObservationIgnored private var heldKeyCode: UInt16?
+    @ObservationIgnored private var endingKeyCode: UInt16?
     @ObservationIgnored @Dependency(\.shortcutClient.systemKeyDownCount) private var systemKeyDownCount
 
     var isListening: Bool {
@@ -27,7 +27,7 @@ final class ShortcutCapture {
 
     func begin(for action: ShortcutAction, suspend: () -> ShortcutSuspension?, store: @escaping (ShortcutTrigger) -> Void) {
         guard !isListening else { return }
-        stop()
+        removeMonitorAndEndPause()
         suspension = suspend()
         self.store = store
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp, .flagsChanged, .systemDefined]) { [weak self] event in
@@ -41,11 +41,11 @@ final class ShortcutCapture {
 
     func cancel() {
         if isListening { enter(.idle) }
-        stop()
+        removeMonitorAndEndPause()
     }
 
     func handle(_ event: NSEvent) -> NSEvent? {
-        guard case var .listening(recording) = phase else { return drain(event) }
+        guard case var .listening(recording) = phase else { return swallowEndingKey(event) }
         guard let input = InputEvent(event) else { return event }
         recording.countSystemKeyDowns(systemKeyDownCount())
         recording.handle(input)
@@ -84,7 +84,7 @@ final class ShortcutCapture {
             finishListening(endedBy: event)
         case .tabbedAway:
             enter(.idle)
-            stop()
+            removeMonitorAndEndPause()
         }
     }
 
@@ -101,30 +101,30 @@ final class ShortcutCapture {
     private func finishListening(endedBy event: NSEvent?) {
         store = nil
         if let event, event.type == .keyDown {
-            heldKeyCode = event.keyCode
+            endingKeyCode = event.keyCode
         } else {
-            stop()
+            removeMonitorAndEndPause()
         }
     }
 
-    private func drain(_ event: NSEvent) -> NSEvent? {
-        guard let heldKeyCode else { return event }
+    private func swallowEndingKey(_ event: NSEvent) -> NSEvent? {
+        guard let endingKeyCode else { return event }
         switch event.type {
-        case .keyDown where event.keyCode == heldKeyCode && event.isARepeat:
+        case .keyDown where event.keyCode == endingKeyCode && event.isARepeat:
             return nil
-        case .keyUp where event.keyCode == heldKeyCode:
-            stop()
+        case .keyUp where event.keyCode == endingKeyCode:
+            removeMonitorAndEndPause()
             return nil
         case .keyDown:
-            stop()
+            removeMonitorAndEndPause()
             return event
         default:
             return event
         }
     }
 
-    private func stop() {
-        heldKeyCode = nil
+    private func removeMonitorAndEndPause() {
+        endingKeyCode = nil
         store = nil
         if let monitor {
             NSEvent.removeMonitor(monitor)
@@ -136,6 +136,6 @@ final class ShortcutCapture {
 
     isolated deinit {
         timer?.cancel()
-        stop()
+        removeMonitorAndEndPause()
     }
 }
