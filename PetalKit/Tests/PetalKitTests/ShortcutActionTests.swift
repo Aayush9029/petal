@@ -66,8 +66,8 @@ struct ShortcutActionTests {
     }
 
     @Test
-    func `only the function keys, the keypad keys and six navigation keys can be pressed alone`() {
-        let alone = (UInt16.min...127).compactMap(KeyCode.init(rawValue:)).filter {
+    func `of every key code, only the function keys, the keypad keys and six navigation keys can be pressed alone`() {
+        let alone = (UInt16.min...UInt16.max).compactMap(KeyCode.init(rawValue:)).filter {
             ShortcutAction.dictate.accepts(.chord(KeyChord(modifiers: ModifierSet(), key: $0)))
         }
 

@@ -87,6 +87,10 @@ struct ShortcutRecordingTests {
 private let fn = ModifierSet(function: true)
 
 private let keyedChords: [RecordingScenario] = [
+    RecordingScenario("Fn with Escape is a chord, not a cancel", [
+        .at(0, .press(.function), .showing(fn)),
+        .at(0.1, .keyDown(kVK_Escape), .recorded(fn, kVK_Escape)),
+    ]),
     RecordingScenario("Option-Space with the left Option is stored for either side", [
         .at(0, .press(.leftOption), .showing(ModifierSet(option: .either))),
         .at(0.2, .keyDown(kVK_Space), .recorded(ModifierSet(option: .either), kVK_Space)),
@@ -342,6 +346,13 @@ private let doubleTaps: [RecordingScenario] = [
 ]
 
 private let refusals: [RecordingScenario] = [
+    RecordingScenario("Shift with Escape is refused like Shift with any typing key, and the recording stays open", [
+        .at(0, .press(.leftShift), .showing(ModifierSet(shift: .either))),
+        .at(0.1, .keyDown(kVK_Escape), .hint),
+        .at(0.2, .keyUp(kVK_Escape), .hint),
+        .at(0.3, .release(.leftShift), .hint),
+        .at(1, .advance, .hint),
+    ]),
     RecordingScenario("a letter pressed once shows the hint after the wait, and the recording stays open", [
         .at(0, .keyDown(kVK_ANSI_A), .showing(ModifierSet(), kVK_ANSI_A)),
         .at(0.1, .keyUp(kVK_ANSI_A), .showing(ModifierSet(), kVK_ANSI_A)),
