@@ -185,6 +185,87 @@ struct AppFeatureRecordingTests {
         expectNoDifference(model.sessionState, .idle)
     }
 
+    @Test(arguments: [0.1, 0.29])
+    func `a quick double tap records less than 0.3 s and ends as a cancel ends, with no transcription, history entry or error`(recorded: TimeInterval) async {
+        let log = RecordingLog()
+        let model = makeMeasuredRecordingModel(log: log, recorded: recorded)
+
+        await model.pushToTalkKeyDown(at: pressTime)
+        await model.pushToTalkKeyUp(at: pressTime.addingTimeInterval(0.05))
+        await model.pushToTalkKeyDown(at: pressTime.addingTimeInterval(0.15))
+        await model.pushToTalkKeyUp(at: pressTime.addingTimeInterval(0.2))
+
+        expectNoDifference(log.entries, ["start", "stop", "cancel", "unduck", "hide"])
+        expectNoDifference(model.sessionState, .idle)
+        expectNoDifference(model.menuTransientMessage, nil)
+    }
+
+    @Test(arguments: [0.3, 0])
+    func `a double tap that records 0.3 s is transcribed, and so is one whose recording length cannot be read`(recorded: TimeInterval) async {
+        let log = RecordingLog()
+        let model = makeMeasuredRecordingModel(log: log, recorded: recorded)
+
+        await model.pushToTalkKeyDown(at: pressTime)
+        await model.pushToTalkKeyUp(at: pressTime.addingTimeInterval(0.05))
+        await model.pushToTalkKeyDown(at: pressTime.addingTimeInterval(0.15))
+        await model.pushToTalkKeyUp(at: pressTime.addingTimeInterval(0.2))
+
+        expectNoDifference(log.entries, ["start", "stop", "unduck", "transcribe", "history", "hide"])
+        expectNoDifference(model.sessionState, .idle)
+    }
+
+    @Test(arguments: [0, 0.29])
+    func `a recording stopped before the microphone delivers audio ends as a cancel ends, however long the microphone took to start`(
+        captured: TimeInterval
+    ) async {
+        let log = RecordingLog()
+        let time = LockIsolated(pressTime)
+        let model = makeMeasuredRecordingModel(log: log, recorded: 1) {
+            $0.date = DateGenerator { time.value }
+            $0.audioClient.startRecording = { _ in
+                log.append("start")
+                time.withValue { $0 += 2 }
+            }
+            $0.audioClient.stopRecording = {
+                log.append("stop")
+                throw NoAudio()
+            }
+        }
+
+        await model.pushToTalkKeyDown(at: pressTime)
+        await model.pushToTalkKeyUp(at: pressTime.addingTimeInterval(0.05))
+        time.withValue { $0 += captured }
+        await model.pushToTalkKeyDown(at: pressTime.addingTimeInterval(0.15))
+        await model.pushToTalkKeyUp(at: pressTime.addingTimeInterval(0.2))
+
+        expectNoDifference(log.entries, ["start", "stop", "cancel", "unduck", "hide"])
+        expectNoDifference(model.sessionState, .idle)
+        expectNoDifference(model.menuTransientMessage, nil)
+    }
+
+    @Test(arguments: [0.31, 5])
+    func `a recording that ran long enough to hold speech and holds no audio shows that transcription failed`(captured: TimeInterval) async {
+        let log = RecordingLog()
+        let time = LockIsolated(pressTime)
+        let model = makeMeasuredRecordingModel(log: log, recorded: 1) {
+            $0.date = DateGenerator { time.value }
+            $0.logClient.error = { _, _ in }
+            $0.audioClient.stopRecording = {
+                log.append("stop")
+                throw NoAudio()
+            }
+        }
+
+        await model.pushToTalkKeyDown(at: pressTime)
+        await model.pushToTalkKeyUp(at: pressTime.addingTimeInterval(0.05))
+        time.withValue { $0 += captured }
+        await model.pushToTalkKeyDown(at: pressTime.addingTimeInterval(0.15))
+        await model.pushToTalkKeyUp(at: pressTime.addingTimeInterval(0.2))
+
+        expectNoDifference(log.entries, ["start", "stop", "cancel", "unduck", "error", "hide"])
+        expectNoDifference(model.menuTransientMessage, "Transcription failed")
+    }
+
     @Test
     func `a hands-free recording keeps running on the press and stops on the release`() async {
         let log = RecordingLog()
@@ -661,6 +742,28 @@ struct AppFeatureRecordingTests {
         }
     }
 
+    private func makeMeasuredRecordingModel(
+        log: RecordingLog,
+        recorded: TimeInterval,
+        _ configure: (inout DependencyValues) -> Void = { _ in }
+    ) -> AppModel {
+        makeRecordingModel(log: log) {
+            $0.transcriptionClient.audioDurationSeconds = { _ in recorded }
+            $0.transcriptionClient.transcribe = { _, _, _ in
+                log.append("transcribe")
+                return ""
+            }
+            $0.historyClient.persistArtifacts = { _ in
+                log.append("history")
+                return nil
+            }
+            $0.playbackDuckingClient.stopDucking = { log.append("unduck") }
+            $0.floatingCapsuleClient.showError = { _ in log.append("error") }
+            $0.floatingCapsuleClient.hide = { log.append("hide") }
+            configure(&$0)
+        }
+    }
+
     private func makeDeepLinkRecordingModel(log: RecordingLog) -> AppModel {
         makeRecordingModel(log: log) {
             $0.continuousClock = TestClock()
@@ -717,6 +820,8 @@ struct AppFeatureRecordingTests {
 }
 
 private let pressTime = Date(timeIntervalSince1970: 0)
+
+private struct NoAudio: Error {}
 private let fnAlone = ShortcutTrigger.chord(SingleKey.function.chord)
 private let space = KeyCode(rawValue: UInt16(kVK_Space))!
 private let optionSpace = ShortcutTrigger.chord(KeyChord(modifiers: ModifierSet(option: .either), key: space))
