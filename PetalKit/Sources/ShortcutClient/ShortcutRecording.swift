@@ -67,7 +67,9 @@ struct ShortcutRecording: Equatable, Sendable {
         case .modifierUp:
             held = event.flags
             releaseModifier(from: heldBefore, at: event.time)
-        case .keyDown(_, isRepeat: true), .mediaKeyDown, .mouseDown:
+        case let .keyDown(key, isRepeat: true):
+            if attempt != .key(key) { ruleOutDoubleTap() }
+        case .mediaKeyDown, .mouseDown:
             break
         }
     }
@@ -120,7 +122,7 @@ struct ShortcutRecording: Equatable, Sendable {
         case .none, .modifiers:
             attempt = .modifiers
         case .key:
-            break
+            ruleOutDoubleTap()
         }
     }
 
@@ -132,6 +134,15 @@ struct ShortcutRecording: Equatable, Sendable {
             if let chord = KeyChord(modifiers: modifiers, key: nil) { finish(.chord(chord)) }
         } else {
             refuse(.bothSides)
+        }
+    }
+
+    private mutating func ruleOutDoubleTap() {
+        switch attempt {
+        case let .key(key): finish(.chord(KeyChord(modifiers: ModifierSet(), key: key)))
+        case .tapped: settleTap()
+        case .modifiers: attempt = .none
+        case .none: break
         }
     }
 

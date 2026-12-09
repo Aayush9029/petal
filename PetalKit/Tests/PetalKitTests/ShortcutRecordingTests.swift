@@ -24,6 +24,11 @@ struct ShortcutRecordingTests {
         scenario.run()
     }
 
+    @Test(arguments: doubleTapsRuledOut)
+    func `a press between the two presses rules out a double-tap, as it does in the matcher`(scenario: RecordingScenario) {
+        scenario.run()
+    }
+
     @Test(arguments: refusals)
     func `a trigger that dictation refuses stores nothing and shows the hint`(scenario: RecordingScenario) {
         scenario.run()
@@ -408,12 +413,49 @@ private let refusals: [RecordingScenario] = [
         .at(1.1, .release(.rightShift), .showing(ModifierSet(shift: .right))),
         .at(1.6, .advance, .recorded(ModifierSet(shift: .right))),
     ]),
-    RecordingScenario("a modifier pressed while a letter is down belongs to no shortcut", [
+    RecordingScenario("a modifier pressed while a letter is down refuses the letter at once and belongs to no shortcut", [
         .at(0, .keyDown(kVK_ANSI_A), .showing(ModifierSet(), kVK_ANSI_A)),
-        .at(0.1, .press(.leftOption), .showing(ModifierSet(), kVK_ANSI_A)),
-        .at(0.2, .release(.leftOption), .showing(ModifierSet(), kVK_ANSI_A)),
-        .at(0.3, .keyUp(kVK_ANSI_A), .showing(ModifierSet(), kVK_ANSI_A)),
+        .at(0.1, .press(.leftOption), .hint),
+        .at(0.2, .release(.leftOption), .hint),
+        .at(0.3, .keyUp(kVK_ANSI_A), .hint),
         .at(0.8, .advance, .hint),
+    ]),
+]
+
+private let doubleTapsRuledOut: [RecordingScenario] = [
+    RecordingScenario("Space, Shift pressed while Space is down, and Space again is no double-tap", [
+        .at(0, .keyDown(kVK_Space), .showing(ModifierSet(), kVK_Space)),
+        .at(0.05, .press(.leftShift), .hint),
+        .at(0.1, .keyUp(kVK_Space), .hint),
+        .at(0.15, .release(.leftShift), .hint),
+        .at(0.2, .keyDown(kVK_Space), .showing(ModifierSet(), kVK_Space)),
+        .at(0.25, .keyUp(kVK_Space), .showing(ModifierSet(), kVK_Space)),
+        .at(0.7, .advance, .hint),
+    ]),
+    RecordingScenario("F13 with a modifier pressed while it is down is F13 alone, stored at once", [
+        .at(0, .keyDown(kVK_F13), .showing(ModifierSet(), kVK_F13)),
+        .at(0.05, .press(.rightCommand), .recorded(ModifierSet(), kVK_F13)),
+    ]),
+    RecordingScenario("a repeat of another key while a key waits for its second press stores the first key", [
+        .unseen(at: 0, .keyDown(kVK_ANSI_A)),
+        .at(1, .keyDown(kVK_F13), .showing(ModifierSet(), kVK_F13)),
+        .at(1.1, .keyUp(kVK_F13), .showing(ModifierSet(), kVK_F13)),
+        .at(1.15, .keyRepeat(kVK_ANSI_A), .recorded(ModifierSet(), kVK_F13)),
+    ]),
+    RecordingScenario("a repeat of a key while a lone modifier waits for its second press stores the modifier", [
+        .unseen(at: 0, .keyDown(kVK_ANSI_A)),
+        .at(1, .press(.function), .showing(fn)),
+        .at(1.1, .release(.function), .showing(fn)),
+        .at(1.15, .keyRepeat(kVK_ANSI_A), .recorded(fn)),
+    ]),
+    RecordingScenario("a repeat of a key while a lone modifier is down drops the modifier, so its next press starts over", [
+        .unseen(at: 0, .keyDown(kVK_ANSI_A)),
+        .at(1, .press(.function), .showing(fn)),
+        .at(1.05, .keyRepeat(kVK_ANSI_A), .waiting),
+        .at(1.1, .release(.function), .waiting),
+        .at(1.2, .press(.function), .showing(fn)),
+        .at(1.3, .release(.function), .showing(fn)),
+        .at(1.8, .advance, .recorded(fn)),
     ]),
 ]
 
