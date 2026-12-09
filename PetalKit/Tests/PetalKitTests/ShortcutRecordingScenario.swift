@@ -66,11 +66,15 @@ struct RecordingStep: Sendable {
 }
 
 extension ShortcutRecording.Status {
-    static let waiting = listening(preview: nil, isRefused: false)
-    static let hint = listening(preview: nil, isRefused: true)
+    static let waiting = listening(preview: nil, refusal: nil)
+    static let hint = refused(.needsModifier)
 
-    static func showing(_ modifiers: ModifierSet = ModifierSet(), _ keyCode: Int? = nil, isRefused: Bool = false) -> Self {
-        .listening(preview: KeyChord(modifiers: modifiers, key: keyCode.map(key)), isRefused: isRefused)
+    static func refused(_ refusal: ShortcutRecording.Refusal) -> Self {
+        .listening(preview: nil, refusal: refusal)
+    }
+
+    static func showing(_ modifiers: ModifierSet = ModifierSet(), _ keyCode: Int? = nil, refusal: ShortcutRecording.Refusal? = nil) -> Self {
+        .listening(preview: KeyChord(modifiers: modifiers, key: keyCode.map(key)), refusal: refusal)
     }
 
     static func recorded(_ modifiers: ModifierSet = ModifierSet(), _ keyCode: Int? = nil) -> Self {

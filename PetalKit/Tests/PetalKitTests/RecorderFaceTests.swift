@@ -38,7 +38,14 @@ struct RecorderFaceTests {
         recording.handle(keyboard.press(KeyCode(rawValue: UInt16(kVK_ANSI_A))!, at: 1))
         recording.handle(keyboard.release(KeyCode(rawValue: UInt16(kVK_ANSI_A))!, at: 1.1))
         recording.advance(to: 2)
-        expect(nil, .listening(recording), shows: .prompt, trailing: .cancel, hint: true)
+        expect(nil, .listening(recording), shows: .prompt, trailing: .cancel, hint: .needsModifier)
+    }
+
+    @Test(arguments: [
+        (ShortcutRecording.Refusal.needsModifier, "Add ⌃, ⌥, ⌘ or fn to this key."),
+    ])
+    func `each refusal shows the hint that says what to change`(refusal: ShortcutRecording.Refusal, hint: String) {
+        #expect(refusal.text == hint)
     }
 
     @Test
@@ -50,13 +57,13 @@ struct RecorderFaceTests {
 
     private func expect(
         _ trigger: ShortcutTrigger?, _ phase: ShortcutCapture.Phase, shows content: RecorderFace.Content, trailing: RecorderFace.Trailing?,
-        hint: Bool = false, sourceLocation: SourceLocation = #_sourceLocation
+        hint: ShortcutRecording.Refusal? = nil, sourceLocation: SourceLocation = #_sourceLocation
     ) {
         let face = RecorderFace(trigger: trigger, phase: phase) { $0.keyCaps { _ in nil } }
 
         #expect(face.content == content, sourceLocation: sourceLocation)
         #expect(face.trailing == trailing, sourceLocation: sourceLocation)
-        #expect(face.showsHint == hint, sourceLocation: sourceLocation)
+        #expect(face.hint == hint, sourceLocation: sourceLocation)
     }
 }
 

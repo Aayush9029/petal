@@ -388,7 +388,7 @@ private let refusals: [RecordingScenario] = [
     RecordingScenario("a modifier pressed while a letter waits for its second press refuses the letter and starts a chord", [
         .at(0, .keyDown(kVK_ANSI_A), .showing(ModifierSet(), kVK_ANSI_A)),
         .at(0.1, .keyUp(kVK_ANSI_A), .showing(ModifierSet(), kVK_ANSI_A)),
-        .at(0.3, .press(.leftOption), .showing(ModifierSet(option: .either), isRefused: true)),
+        .at(0.3, .press(.leftOption), .showing(ModifierSet(option: .either), refusal: .needsModifier)),
         .at(0.5, .keyDown(kVK_Space), .recorded(ModifierSet(option: .either), kVK_Space)),
     ]),
     RecordingScenario("a modifier pressed while a letter is down belongs to no shortcut", [

@@ -49,8 +49,8 @@ public struct ShortcutRecorder: View {
                     }
                 }
 
-                if face.showsHint {
-                    Text("Add a modifier, or press the key twice.")
+                if let hint = face.hint {
+                    Text(hint.text)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize()
@@ -147,7 +147,7 @@ struct RecorderFace: Equatable {
 
     var content: Content
     var trailing: Trailing?
-    var showsHint = false
+    var hint: ShortcutRecording.Refusal?
 
     init(trigger: ShortcutTrigger?, phase: ShortcutCapture.Phase, keyCaps: (ShortcutTrigger) -> [String]) {
         switch (phase, trigger) {
@@ -156,9 +156,9 @@ struct RecorderFace: Equatable {
             switch recording.status {
             case let .listening(preview?, _):
                 content = .keys(keyCaps(.chord(preview)))
-            case let .listening(nil, isRefused):
+            case let .listening(nil, refusal):
                 content = .prompt
-                showsHint = isRefused
+                hint = refusal
             case .recorded, .cancelled:
                 content = .prompt
             }
@@ -171,6 +171,14 @@ struct RecorderFace: Equatable {
         case (.idle, nil), (.confirmed, nil):
             content = .record
             trailing = nil
+        }
+    }
+}
+
+extension ShortcutRecording.Refusal {
+    var text: String {
+        switch self {
+        case .needsModifier: "Add ⌃, ⌥, ⌘ or fn to this key."
         }
     }
 }

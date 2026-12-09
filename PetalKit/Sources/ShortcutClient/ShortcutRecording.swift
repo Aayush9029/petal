@@ -4,9 +4,13 @@ import Shared
 
 struct ShortcutRecording: Equatable, Sendable {
     enum Status: Equatable, Sendable {
-        case listening(preview: KeyChord?, isRefused: Bool)
+        case listening(preview: KeyChord?, refusal: Refusal?)
         case recorded(ShortcutTrigger)
         case cancelled
+    }
+
+    enum Refusal: Equatable, Sendable {
+        case needsModifier
     }
 
     private enum Attempt: Equatable {
@@ -26,7 +30,7 @@ struct ShortcutRecording: Equatable, Sendable {
 
     private var held = HeldModifiers()
     private var attempt = Attempt.none
-    private var isRefused = false
+    private var refusal: Refusal?
     private var outcome: Outcome?
 
     init(action: ShortcutAction, doubleTapInterval: TimeInterval = 0.4) {
@@ -38,7 +42,7 @@ struct ShortcutRecording: Equatable, Sendable {
         switch outcome {
         case let .recorded(trigger): .recorded(trigger)
         case .cancelled: .cancelled
-        case nil: .listening(preview: preview, isRefused: isRefused)
+        case nil: .listening(preview: preview, refusal: refusal)
         }
     }
 
@@ -82,7 +86,7 @@ struct ShortcutRecording: Equatable, Sendable {
     }
 
     private mutating func press(_ key: KeyCode, flags: HeldModifiers) {
-        isRefused = false
+        refusal = nil
         var modifiers = flags.keyedModifiers
         modifiers.function = held.function
         let chord = KeyChord(modifiers: modifiers, key: key)
@@ -105,7 +109,7 @@ struct ShortcutRecording: Equatable, Sendable {
     }
 
     private mutating func pressModifier() {
-        isRefused = false
+        refusal = nil
         switch attempt {
         case let .tapped(first, _) where held.single == first:
             finish(.doubleTap(first))
@@ -138,7 +142,7 @@ struct ShortcutRecording: Equatable, Sendable {
         if action.accepts(trigger) {
             outcome = .recorded(trigger)
         } else {
-            isRefused = true
+            refusal = .needsModifier
         }
     }
 }
