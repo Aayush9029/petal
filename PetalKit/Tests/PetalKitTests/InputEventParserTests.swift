@@ -105,6 +105,16 @@ struct InputEventParserTests {
     }
 
     @Test
+    func `a scroll event that moves nothing, as when two fingers rest on a trackpad, is nothing`() throws {
+        #expect(try InputEvent(type: .scrollWheel, event: scroll(by: 0)) == nil)
+    }
+
+    @Test(arguments: [(1, 0), (0, -1)] as [(Int32, Int32)])
+    func `a scroll along either axis is a click`(vertical: Int32, horizontal: Int32) throws {
+        #expect(try InputEvent(type: .scrollWheel, event: scroll(by: vertical, horizontal: horizontal))?.kind == .mouseDown)
+    }
+
+    @Test
     func `a media key that goes down is a press of a key that is not a trigger's, with the event's flags and time`() throws {
         let event = try mediaKey(state: NX_KEYDOWN, flags: ModifierKey.function.systemFlags)
 
@@ -174,8 +184,16 @@ struct InputEventParserTests {
         return stamp(event, flags: flags, nanoseconds: 1_000_000_000, source: source)
     }
 
-    private func scroll(momentumPhase: Int64 = 0, flags: UInt64 = 0, source: Int64 = hardware) throws -> CGEvent {
-        let event = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -3, wheel2: 0, wheel3: 0))
+    private func scroll(
+        by vertical: Int32 = -3,
+        horizontal: Int32 = 0,
+        momentumPhase: Int64 = 0,
+        flags: UInt64 = 0,
+        source: Int64 = hardware
+    ) throws -> CGEvent {
+        let event = try #require(
+            CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: vertical, wheel2: horizontal, wheel3: 0)
+        )
         event.setIntegerValueField(.scrollWheelEventMomentumPhase, value: momentumPhase)
         return stamp(event, flags: flags, nanoseconds: 1_000_000_000, source: source)
     }

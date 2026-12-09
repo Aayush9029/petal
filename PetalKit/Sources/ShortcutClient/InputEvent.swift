@@ -52,7 +52,7 @@ extension InputEvent {
         case .leftMouseDown, .rightMouseDown, .otherMouseDown:
             self.init(kind: .mouseDown, flags: flags, time: time)
         case .scrollWheel:
-            guard event.getIntegerValueField(.scrollWheelEventMomentumPhase) == 0 else { return nil }
+            guard event.getIntegerValueField(.scrollWheelEventMomentumPhase) == 0, event.scrolls else { return nil }
             self.init(kind: .mouseDown, flags: flags, time: time)
         case .systemDefined:
             guard let systemEvent = NSEvent(cgEvent: event), systemEvent.subtype.rawValue == NX_SUBTYPE_AUX_CONTROL_BUTTONS else { return nil }
@@ -63,6 +63,13 @@ extension InputEvent {
         default:
             return nil
         }
+    }
+}
+
+private extension CGEvent {
+    // A trackpad also sends scroll events that move nothing, when fingers touch it and when they lift.
+    var scrolls: Bool {
+        getIntegerValueField(.scrollWheelEventPointDeltaAxis1) != 0 || getIntegerValueField(.scrollWheelEventPointDeltaAxis2) != 0
     }
 }
 
