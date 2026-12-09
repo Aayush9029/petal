@@ -12,6 +12,7 @@ struct ShortcutRecording: Equatable, Sendable {
     enum Refusal: Equatable, Sendable {
         case needsModifier
         case bothSides
+        case keyTaken
     }
 
     private enum Attempt: Equatable {
@@ -32,6 +33,8 @@ struct ShortcutRecording: Equatable, Sendable {
     private var held = HeldModifiers()
     private var attempt = Attempt.none
     private var refusal: Refusal?
+    private var systemKeyDowns: UInt32?
+    private var unseenKeyDowns = 0
     private var outcome: Outcome?
 
     init(action: ShortcutAction, doubleTapInterval: TimeInterval = 0.4) {
@@ -52,8 +55,23 @@ struct ShortcutRecording: Equatable, Sendable {
         return releasedAt + doubleTapInterval
     }
 
+    mutating func countSystemKeyDowns(_ total: UInt32) {
+        guard outcome == nil else { return }
+        if let systemKeyDowns { unseenKeyDowns += Int(total &- systemKeyDowns) }
+        systemKeyDowns = total
+    }
+
     mutating func handle(_ event: InputEvent) {
-        if let nextDeadline, event.time > nextDeadline { advance(to: event.time) }
+        guard outcome == nil else { return }
+        switch event.kind {
+        case .keyDown, .mediaKeyDown:
+            // A key-down that another app posts is not in the system's count, so it must not offset one that is.
+            unseenKeyDowns = max(0, unseenKeyDowns - 1)
+        case .keyUp, .modifierDown, .modifierUp, .mouseDown:
+            break
+        }
+        refuseIfKeyWentUnseen()
+        if let nextDeadline, event.time > nextDeadline { settleTap() }
         guard outcome == nil else { return }
         let heldBefore = held
         switch event.kind {
@@ -69,14 +87,17 @@ struct ShortcutRecording: Equatable, Sendable {
             releaseModifier(from: heldBefore, at: event.time)
         case let .keyDown(key, isRepeat: true):
             if attempt != .key(key) { ruleOutDoubleTap() }
-        case .mediaKeyDown, .mouseDown:
+        case .mediaKeyDown:
+            refuse(.keyTaken)
+        case .mouseDown:
             break
         }
     }
 
     mutating func advance(to time: TimeInterval) {
-        guard let nextDeadline, time >= nextDeadline, case let .tapped(first, _) = attempt else { return }
-        finish(.chord(first.chord))
+        guard outcome == nil else { return }
+        refuseIfKeyWentUnseen()
+        if let nextDeadline, time >= nextDeadline { settleTap() }
     }
 
     private var preview: KeyChord? {
@@ -158,6 +179,12 @@ struct ShortcutRecording: Equatable, Sendable {
         } else {
             refuse(.needsModifier)
         }
+    }
+
+    private mutating func refuseIfKeyWentUnseen() {
+        guard unseenKeyDowns > 0 else { return }
+        unseenKeyDowns = 0
+        refuse(.keyTaken)
     }
 
     private mutating func refuse(_ reason: Refusal) {

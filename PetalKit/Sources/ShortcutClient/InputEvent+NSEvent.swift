@@ -14,6 +14,9 @@ extension InputEvent {
         case .flagsChanged:
             guard let modifier = ModifierKey(keyCode: event.keyCode) else { return nil }
             self.init(modifier: modifier, rawFlags: rawFlags, time: event.timestamp)
+        case .systemDefined:
+            guard let kind = Kind(mediaKey: event) else { return nil }
+            self.init(kind: kind, flags: HeldModifiers(rawFlags: rawFlags), time: event.timestamp)
         default:
             return nil
         }

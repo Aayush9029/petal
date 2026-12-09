@@ -44,6 +44,7 @@ struct RecorderFaceTests {
     @Test(arguments: [
         (ShortcutRecording.Refusal.needsModifier, "Add ⌃, ⌥, ⌘ or fn to this key."),
         (.bothSides, "Use one side of that modifier."),
+        (.keyTaken, "macOS or another app uses that key."),
     ])
     func `each refusal shows the hint that says what to change`(refusal: ShortcutRecording.Refusal, hint: String) {
         #expect(refusal.text == hint)

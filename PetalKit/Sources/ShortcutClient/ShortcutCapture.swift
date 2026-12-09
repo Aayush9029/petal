@@ -1,4 +1,5 @@
 import AppKit
+import Dependencies
 import Observation
 import Shared
 
@@ -18,6 +19,7 @@ final class ShortcutCapture {
     @ObservationIgnored private var store: ((ShortcutTrigger) -> Void)?
     @ObservationIgnored private var timer: Task<Void, Never>?
     @ObservationIgnored private var heldKeyCode: UInt16?
+    @ObservationIgnored @Dependency(\.shortcutClient.systemKeyDownCount) private var systemKeyDownCount
 
     var isListening: Bool {
         if case .listening = phase { true } else { false }
@@ -28,11 +30,13 @@ final class ShortcutCapture {
         stop()
         suspension = suspend()
         self.store = store
-        monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp, .flagsChanged]) { [weak self] event in
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp, .flagsChanged, .systemDefined]) { [weak self] event in
             guard let self else { return event }
             return handle(event)
         }
-        apply(ShortcutRecording(action: action))
+        var recording = ShortcutRecording(action: action)
+        recording.countSystemKeyDowns(systemKeyDownCount())
+        apply(recording)
     }
 
     func cancel() {
@@ -42,7 +46,8 @@ final class ShortcutCapture {
 
     func handle(_ event: NSEvent) -> NSEvent? {
         guard case var .listening(recording) = phase else { return drain(event) }
-        guard let input = InputEvent(event) else { return nil }
+        guard let input = InputEvent(event) else { return event }
+        recording.countSystemKeyDowns(systemKeyDownCount())
         recording.handle(input)
         apply(recording, endedBy: event)
         return nil
@@ -50,6 +55,7 @@ final class ShortcutCapture {
 
     func advance(to time: TimeInterval) {
         guard case var .listening(recording) = phase else { return }
+        recording.countSystemKeyDowns(systemKeyDownCount())
         recording.advance(to: time)
         apply(recording)
     }

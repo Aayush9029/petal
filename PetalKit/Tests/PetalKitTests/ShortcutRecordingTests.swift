@@ -34,6 +34,16 @@ struct ShortcutRecordingTests {
         scenario.run()
     }
 
+    @Test(arguments: keysTaken)
+    func `a key that went down without reaching the recorder stores nothing and shows the hint`(scenario: RecordingScenario) {
+        scenario.run()
+    }
+
+    @Test(arguments: [keyedChords, modifierChords, singlePresses, doubleTaps, doubleTapsRuledOut, refusals, cancellations].joined())
+    func `a system key-down count that never moves changes nothing`(scenario: RecordingScenario) {
+        scenario.run(systemCountsKeyDowns: false)
+    }
+
     @Test(arguments: cancellations)
     func `Escape alone cancels`(scenario: RecordingScenario) {
         scenario.run()
@@ -456,6 +466,55 @@ private let doubleTapsRuledOut: [RecordingScenario] = [
         .at(1.2, .press(.function), .showing(fn)),
         .at(1.3, .release(.function), .showing(fn)),
         .at(1.8, .advance, .recorded(fn)),
+    ]),
+]
+
+private let keysTaken: [RecordingScenario] = [
+    RecordingScenario("Option held while another app's hot key takes Space", [
+        .at(0, .press(.leftOption), .showing(ModifierSet(option: .either))),
+        .unseen(at: 0.1, .keyDown(kVK_Space)),
+        .unseen(at: 0.2, .keyUp(kVK_Space)),
+        .at(0.3, .release(.leftOption), .refused(.keyTaken)),
+        .at(1, .advance, .refused(.keyTaken)),
+    ]),
+    RecordingScenario("a key that macOS takes while a lone modifier waits for its second press", [
+        .at(0, .press(.function), .showing(fn)),
+        .at(0.1, .release(.function), .showing(fn)),
+        .unseen(at: 0.2, .keyDown(kVK_F5)),
+        .at(0.5, .advance, .refused(.keyTaken)),
+    ]),
+    RecordingScenario("a key taken during a press that the recorder then sees ends only the attempt before it", [
+        .at(0, .press(.leftControl), .showing(ModifierSet(control: .either))),
+        .unseen(at: 0.1, .keyDown(kVK_ANSI_X)),
+        .at(0.2, .keyDown(kVK_ANSI_C), .recorded(ModifierSet(control: .either), kVK_ANSI_C)),
+    ]),
+    RecordingScenario("a key-down that an app posts does not hide a later one that is taken", [
+        .at(0, .press(.leftShift), .showing(ModifierSet(shift: .either))),
+        .at(0.1, .postKeyDown(kVK_ANSI_A), .hint),
+        .at(0.2, .release(.leftShift), .hint),
+        .at(0.3, .press(.leftOption), .showing(ModifierSet(option: .either))),
+        .unseen(at: 0.4, .keyDown(kVK_Space)),
+        .at(0.5, .release(.leftOption), .refused(.keyTaken)),
+    ]),
+    RecordingScenario("a media key pressed with a modifier", [
+        .at(0, .press(.leftOption), .showing(ModifierSet(option: .either))),
+        .at(0.1, .mediaKey, .refused(.keyTaken)),
+        .at(0.2, .release(.leftOption), .refused(.keyTaken)),
+        .at(1, .advance, .refused(.keyTaken)),
+    ]),
+    RecordingScenario("a media key while a key waits for its second press", [
+        .at(0, .keyDown(kVK_F13), .showing(ModifierSet(), kVK_F13)),
+        .at(0.1, .keyUp(kVK_F13), .showing(ModifierSet(), kVK_F13)),
+        .at(0.2, .mediaKey, .refused(.keyTaken)),
+        .at(1, .advance, .refused(.keyTaken)),
+    ]),
+    RecordingScenario("after a taken key the next press records", [
+        .at(0, .press(.leftOption), .showing(ModifierSet(option: .either))),
+        .unseen(at: 0.1, .keyDown(kVK_Space)),
+        .at(0.3, .release(.leftOption), .refused(.keyTaken)),
+        .at(1, .press(.rightCommand), .showing(ModifierSet(command: .right))),
+        .at(1.1, .release(.rightCommand), .showing(ModifierSet(command: .right))),
+        .at(1.6, .advance, .recorded(ModifierSet(command: .right))),
     ]),
 ]
 

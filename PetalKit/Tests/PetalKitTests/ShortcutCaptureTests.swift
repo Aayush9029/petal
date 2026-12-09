@@ -1,7 +1,9 @@
 import AppKit
 import Carbon.HIToolbox
+import Dependencies
 import Shared
 @testable import ShortcutClient
+import Synchronization
 import Testing
 
 @MainActor
@@ -180,6 +182,81 @@ struct ShortcutCaptureTests {
 
 @MainActor
 @Suite(.timeLimit(.minutes(1)))
+struct ShortcutCaptureKeyDownCountTests {
+    private let systemKeyDowns = KeyDownCounter()
+    private let capture: ShortcutCapture
+    private let pauses = Pauses()
+    private let stored = Stored()
+    private let start = ProcessInfo.processInfo.systemUptime
+
+    init() {
+        let systemKeyDowns = systemKeyDowns
+        capture = withDependencies {
+            $0.shortcutClient.systemKeyDownCount = { systemKeyDowns.total }
+        } operation: {
+            ShortcutCapture()
+        }
+        capture.begin(for: .dictate, suspend: pauses.begin, store: stored.append)
+    }
+
+    @Test
+    func `a modifier released after a key-down that never reached Petal stores nothing and shows the hint`() {
+        var keyboard = EventKeyboard()
+        _ = capture.handle(keyboard.press(.leftOption, at: start))
+        systemKeyDowns.add()
+        _ = capture.handle(keyboard.release(.leftOption, at: start + 0.2))
+
+        #expect(listeningStatus == .listening(preview: nil, refusal: .keyTaken))
+        capture.advance(to: start + 1)
+        #expect(stored.triggers == [])
+        #expect(pauses.active == 1)
+    }
+
+    @Test
+    func `a key-down that never reached Petal during the wait for a second press is caught when the wait ends`() {
+        var keyboard = EventKeyboard()
+        _ = capture.handle(keyboard.press(.function, at: start))
+        _ = capture.handle(keyboard.release(.function, at: start + 0.1))
+        systemKeyDowns.add()
+        capture.advance(to: start + 0.5)
+
+        #expect(listeningStatus == .listening(preview: nil, refusal: .keyTaken))
+        #expect(stored.triggers == [])
+    }
+
+    @Test
+    func `key-downs and repeats that reach the recorder are no sign of a taken key`() {
+        let keyboard = EventKeyboard()
+        for (offset, isRepeat) in [(0.0, false), (0.5, true), (0.55, true)] {
+            systemKeyDowns.add()
+            _ = capture.handle(keyboard.keyDown(kVK_F13, isRepeat: isRepeat, at: start + offset))
+        }
+        _ = capture.handle(keyboard.keyUp(kVK_F13, at: start + 0.6))
+        capture.advance(to: start + 1)
+
+        #expect(stored.triggers == [.chord(KeyChord(modifiers: ModifierSet(), key: KeyCode(rawValue: UInt16(kVK_F13))!))])
+    }
+
+    @Test
+    func `a media key that AppKit delivers stores nothing and shows the hint`() {
+        var keyboard = EventKeyboard()
+        _ = capture.handle(keyboard.press(.leftOption, at: start))
+
+        #expect(capture.handle(keyboard.mediaKey(at: start + 0.1)) == nil)
+        _ = capture.handle(keyboard.release(.leftOption, at: start + 0.2))
+        capture.advance(to: start + 1)
+
+        #expect(listeningStatus == .listening(preview: nil, refusal: .keyTaken))
+        #expect(stored.triggers == [])
+    }
+
+    private var listeningStatus: ShortcutRecording.Status? {
+        if case let .listening(recording) = capture.phase { recording.status } else { nil }
+    }
+}
+
+@MainActor
+@Suite(.timeLimit(.minutes(1)))
 struct ShortcutCaptureLifetimeTests {
     private let capture = ShortcutCapture()
     private let pauses = Pauses()
@@ -264,6 +341,8 @@ struct InputEventFromNSEventTests {
         #expect(InputEvent(events.release(.rightOption, at: 6)) == inputs.release(.rightOption, at: 6))
         #expect(InputEvent(events.release(.function, at: 7)) == inputs.release(.function, at: 7))
         #expect(InputEvent(events.keyDown(kVK_F13, at: 8)) == inputs.press(f13, at: 8))
+        #expect(InputEvent(events.mediaKey(at: 9)) == inputs.mediaKey(at: 9))
+        #expect(InputEvent(events.mediaKey(isRepeat: true, at: 10)) == inputs.mediaKey(isRepeat: true, at: 10))
     }
 
     @Test
@@ -279,6 +358,16 @@ struct InputEventFromNSEventTests {
 
         #expect(InputEvent(capsLock) == nil)
         #expect(InputEvent(click) == nil)
+    }
+}
+
+private final class KeyDownCounter: Sendable {
+    private let count = Mutex<UInt32>(7000)
+
+    var total: UInt32 { count.withLock { $0 } }
+
+    func add() {
+        count.withLock { $0 += 1 }
     }
 }
 

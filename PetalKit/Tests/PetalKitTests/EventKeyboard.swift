@@ -1,5 +1,6 @@
 import AppKit
 import Carbon.HIToolbox
+import IOKit.hidsystem
 import Shared
 
 struct EventKeyboard {
@@ -23,8 +24,20 @@ struct EventKeyboard {
         event(.keyUp, keyCode: keyCode, at: time)
     }
 
+    func mediaKey(isRepeat: Bool = false, at time: TimeInterval) -> NSEvent {
+        NSEvent.otherEvent(
+            with: .systemDefined, location: .zero, modifierFlags: NSEvent.ModifierFlags(rawValue: UInt(flags)), timestamp: time,
+            windowNumber: 0, context: nil, subtype: Int16(NX_SUBTYPE_AUX_CONTROL_BUTTONS),
+            data1: Int(NX_KEYTYPE_SOUND_UP) << 16 | Int(NX_KEYDOWN) << 8 | (isRepeat ? 1 : 0), data2: -1
+        )!
+    }
+
+    private var flags: UInt64 {
+        modifiersDown.reduce(UInt64(0)) { $0 | $1.systemFlags }
+    }
+
     private func event(_ type: NSEvent.EventType, keyCode: Int, isRepeat: Bool = false, at time: TimeInterval) -> NSEvent {
-        var flags = modifiersDown.reduce(UInt64(0)) { $0 | $1.systemFlags }
+        var flags = flags
         if KeyCode(rawValue: UInt16(keyCode))?.isFnFlagged == true {
             flags |= ModifierKey.function.systemFlags
         }

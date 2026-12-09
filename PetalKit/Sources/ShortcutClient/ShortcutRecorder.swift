@@ -180,6 +180,7 @@ extension ShortcutRecording.Refusal {
         switch self {
         case .needsModifier: "Add ⌃, ⌥, ⌘ or fn to this key."
         case .bothSides: "Use one side of that modifier."
+        case .keyTaken: "macOS or another app uses that key."
         }
     }
 }
