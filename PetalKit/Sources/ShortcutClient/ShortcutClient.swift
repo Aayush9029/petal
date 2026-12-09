@@ -27,7 +27,7 @@ extension ShortcutClient: DependencyKey {
         Self(
             events: { LiveShortcutEngine.shared.events() },
             serve: { LiveShortcutEngine.shared.serve($0, accessibilityGranted: $1) },
-            keysDown: { Set(KeyCode.onKeyboard.filter { CGEventSource.keyState(.hidSystemState, key: $0.rawValue) }) }
+            keysDown: { KeyCode.down { CGEventSource.keyState(.hidSystemState, key: $0) } }
         )
     }
 }
@@ -42,8 +42,12 @@ extension ShortcutClient: TestDependencyKey {
     }
 }
 
-private extension KeyCode {
-    static let onKeyboard = (0 ... 127).compactMap(KeyCode.init(rawValue:))
+extension KeyCode {
+    static func down(where isDown: (CGKeyCode) -> Bool) -> Set<KeyCode> {
+        Set(all.filter { isDown($0.rawValue) })
+    }
+
+    private static let all = (0 ... 255).compactMap(KeyCode.init(rawValue:))
 }
 
 public extension DependencyValues {
