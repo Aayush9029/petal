@@ -47,6 +47,7 @@ public final class AppModel {
     @ObservationIgnored @Shared(.compressHistoryAudio) var compressHistoryAudio
     @ObservationIgnored @Shared(.historyRetentionMode) var historyRetentionMode: HistoryRetentionMode
     @ObservationIgnored @Shared(.pushToTalkThreshold) var pushToTalkThreshold: PushToTalkThreshold
+    @ObservationIgnored @Shared(.shortcutActivation) var shortcutActivation: ShortcutActivation
     @ObservationIgnored @Shared(.restoreClipboardAfterPaste) var restoreClipboardAfterPaste
     @ObservationIgnored @Shared(.showLiveTranscript) var showLiveTranscript
     @ObservationIgnored @Shared(.duckSystemAudioDuringRecording) var duckSystemAudioDuringRecording

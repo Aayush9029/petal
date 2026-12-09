@@ -70,7 +70,10 @@ extension AppModel {
             break
         case _ where cancelConfirmationTimerTask != nil:
             recordingShortcut = .latched
-        case let .pressed(start) where time.timeIntervalSince(start) < pushToTalkThreshold.seconds:
+        case let .pressed(start) where shortcutActivation.keepsRecordingRunning(
+            afterHolding: time.timeIntervalSince(start),
+            holdDuration: pushToTalkThreshold
+        ):
             recordingShortcut = .latched
             menuTransientMessage = nil
         case .pressed, .stopArmed:
