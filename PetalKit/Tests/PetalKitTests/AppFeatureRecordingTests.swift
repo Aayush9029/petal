@@ -346,6 +346,24 @@ struct AppFeatureRecordingTests {
     }
 
     @Test
+    func `the stored shortcut is served again on every permission poll`() async {
+        let clock = TestClock()
+        let served = Mutex(0)
+        let model = makeModel {
+            $0.continuousClock = clock
+            $0.shortcutClient.serve = { _, _ in served.withLock { $0 += 1 } }
+        }
+
+        model.startPermissionMonitoring()
+        await waitUntil { served.withLock { $0 } > 0 }
+        let afterFirstPoll = served.withLock { $0 }
+        await clock.advance(by: .seconds(10))
+        await waitUntil { served.withLock { $0 } == afterFirstPoll + 1 }
+        await clock.advance(by: .seconds(10))
+        await waitUntil { served.withLock { $0 } == afterFirstPoll + 2 }
+    }
+
+    @Test
     func `a shortcut recorded in Settings or onboarding is served at once`() {
         let served = Mutex<[[ShortcutAction: ShortcutTrigger]]>([])
         let model = makeModel {

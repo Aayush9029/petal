@@ -480,6 +480,7 @@ public final class AppModel {
             while !Task.isCancelled {
                 guard let self else { return }
                 await self.refreshPermissionStatusAsync()
+                self.serveShortcuts()
                 let hasAllPermissions = self.microphoneAuthorized && self.accessibilityAuthorized
                 try? await self.clock.sleep(for: .seconds(hasAllPermissions ? 10 : 1))
             }
