@@ -50,7 +50,7 @@ final class ShortcutCapture {
         recording.countSystemKeyDowns(systemKeyDownCount())
         recording.handle(input)
         apply(recording, endedBy: event)
-        return nil
+        return recording.status == .tabbedAway ? event : nil
     }
 
     func advance(to time: TimeInterval) {
@@ -82,6 +82,9 @@ final class ShortcutCapture {
         case .cancelled:
             enter(.idle)
             finishListening(endedBy: event)
+        case .tabbedAway:
+            enter(.idle)
+            stop()
         }
     }
 

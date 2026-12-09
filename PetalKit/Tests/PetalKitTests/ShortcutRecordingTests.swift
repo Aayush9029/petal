@@ -39,13 +39,13 @@ struct ShortcutRecordingTests {
         scenario.run()
     }
 
-    @Test(arguments: [keyedChords, modifierChords, singlePresses, doubleTaps, doubleTapsRuledOut, refusals, cancellations].joined())
+    @Test(arguments: [keyedChords, modifierChords, singlePresses, doubleTaps, doubleTapsRuledOut, refusals, endings].joined())
     func `a system key-down count that never moves changes nothing`(scenario: RecordingScenario) {
         scenario.run(systemCountsKeyDowns: false)
     }
 
-    @Test(arguments: cancellations)
-    func `Escape alone cancels`(scenario: RecordingScenario) {
+    @Test(arguments: endings)
+    func `Escape alone cancels, and Tab alone moves focus on without storing`(scenario: RecordingScenario) {
         scenario.run()
     }
 
@@ -356,9 +356,7 @@ private let refusals: [RecordingScenario] = [
         .at(0.1, .keyUp(kVK_Space), .showing(ModifierSet(), kVK_Space)),
         .at(0.6, .advance, .hint),
     ]),
-    RecordingScenario("Tab, Delete and an arrow pressed once each", [
-        .at(0, .keyDown(kVK_Tab), .showing(ModifierSet(), kVK_Tab)),
-        .at(0.1, .keyUp(kVK_Tab), .showing(ModifierSet(), kVK_Tab)),
+    RecordingScenario("Delete and an arrow pressed once each", [
         .at(0.6, .keyDown(kVK_Delete), .showing(ModifierSet(), kVK_Delete)),
         .at(0.7, .keyUp(kVK_Delete), .showing(ModifierSet(), kVK_Delete)),
         .at(1.2, .advance, .hint),
@@ -518,7 +516,7 @@ private let keysTaken: [RecordingScenario] = [
     ]),
 ]
 
-private let cancellations: [RecordingScenario] = [
+private let endings: [RecordingScenario] = [
     RecordingScenario("Escape as the first key", [
         .at(0, .keyDown(kVK_Escape), .cancelled),
     ]),
@@ -533,5 +531,24 @@ private let cancellations: [RecordingScenario] = [
         .at(0.1, .keyUp(kVK_ANSI_A), .showing(ModifierSet(), kVK_ANSI_A)),
         .at(0.6, .advance, .hint),
         .at(1, .keyDown(kVK_Escape), .cancelled),
+    ]),
+    RecordingScenario("Tab as the first key moves focus on, so it is no double-tap", [
+        .at(0, .keyDown(kVK_Tab), .tabbedAway),
+        .at(0.1, .keyUp(kVK_Tab), .tabbedAway),
+        .at(0.2, .keyDown(kVK_Tab), .tabbedAway),
+    ]),
+    RecordingScenario("Shift-Tab moves focus back", [
+        .at(0, .press(.rightShift), .showing(ModifierSet(shift: .right))),
+        .at(0.1, .keyDown(kVK_Tab), .tabbedAway),
+    ]),
+    RecordingScenario("Tab while a single press waits for its second press drops that press", [
+        .at(0, .press(.function), .showing(fn)),
+        .at(0.1, .release(.function), .showing(fn)),
+        .at(0.2, .keyDown(kVK_Tab), .tabbedAway),
+        .at(2, .advance, .tabbedAway),
+    ]),
+    RecordingScenario("Tab with a modifier other than Shift is a chord", [
+        .at(0, .press(.leftControl), .showing(ModifierSet(control: .either))),
+        .at(0.1, .keyDown(kVK_Tab), .recorded(ModifierSet(control: .either), kVK_Tab)),
     ]),
 ]

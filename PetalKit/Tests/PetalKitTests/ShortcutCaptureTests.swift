@@ -103,6 +103,21 @@ struct ShortcutCaptureTests {
     }
 
     @Test
+    func `a lone Tab ends the capture and goes on to move focus, and so do the events after it`() {
+        var keyboard = EventKeyboard()
+        begin()
+        _ = capture.handle(keyboard.press(.leftShift, at: start))
+
+        let tab = keyboard.keyDown(kVK_Tab, at: start + 0.1)
+        #expect(capture.handle(tab) === tab)
+        #expect(capture.phase == .idle)
+        #expect(pauses.active == 0)
+        #expect(capture.handle(keyboard.keyUp(kVK_Tab, at: start + 0.2)) != nil)
+        #expect(capture.handle(keyboard.keyDown(kVK_Tab, at: start + 0.3)) != nil)
+        #expect(stored.triggers == [])
+    }
+
+    @Test
     func `cancelling ends the pause and passes later events on`() {
         var keyboard = EventKeyboard()
         begin()

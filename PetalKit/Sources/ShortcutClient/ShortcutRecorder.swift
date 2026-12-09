@@ -159,7 +159,7 @@ struct RecorderFace: Equatable {
             case let .listening(nil, refusal):
                 content = .prompt
                 hint = refusal
-            case .recorded, .cancelled:
+            case .recorded, .cancelled, .tabbedAway:
                 content = .prompt
             }
         case let (.confirmed, trigger?):

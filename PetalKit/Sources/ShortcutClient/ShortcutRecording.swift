@@ -7,6 +7,7 @@ struct ShortcutRecording: Equatable, Sendable {
         case listening(preview: KeyChord?, refusal: Refusal?)
         case recorded(ShortcutTrigger)
         case cancelled
+        case tabbedAway
     }
 
     enum Refusal: Equatable, Sendable {
@@ -25,6 +26,7 @@ struct ShortcutRecording: Equatable, Sendable {
     private enum Outcome: Equatable {
         case recorded(ShortcutTrigger)
         case cancelled
+        case tabbedAway
     }
 
     private let action: ShortcutAction
@@ -46,6 +48,7 @@ struct ShortcutRecording: Equatable, Sendable {
         switch outcome {
         case let .recorded(trigger): .recorded(trigger)
         case .cancelled: .cancelled
+        case .tabbedAway: .tabbedAway
         case nil: .listening(preview: preview, refusal: refusal)
         }
     }
@@ -118,6 +121,10 @@ struct ShortcutRecording: Equatable, Sendable {
 
         if isAlone, key == .escape {
             outcome = .cancelled
+            return
+        }
+        if key == .tab, !chord.modifiers.hasModifierOtherThanShift {
+            outcome = .tabbedAway
             return
         }
         if isAlone, case let .tapped(first, _) = attempt, first == .key(key) {
@@ -195,6 +202,7 @@ struct ShortcutRecording: Equatable, Sendable {
 
 private extension KeyCode {
     static let escape = KeyCode(rawValue: UInt16(kVK_Escape))!
+    static let tab = KeyCode(rawValue: UInt16(kVK_Tab))!
 }
 
 private extension HeldModifiers {
