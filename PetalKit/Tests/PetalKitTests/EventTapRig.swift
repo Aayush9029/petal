@@ -101,6 +101,7 @@ final class FakeTapSystem: @unchecked Sendable {
         var keyboard = ShortcutKeyboard()
         var time: TimeInterval = 1000
         var isTrusted = true
+        var canListen = false
         var makesTaps = true
         var enabledReads = 0
         fileprivate var receivers: [Receiver] = []
@@ -122,6 +123,7 @@ final class FakeTapSystem: @unchecked Sendable {
             parse: { [self] _, _ in read(\.arriving) },
             isKeyDown: { [self] keyCode in read { $0.keyboard.isDown(keyCode) } },
             isTrusted: { [self] in read(\.isTrusted) },
+            canListen: { [self] in read(\.canListen) },
             now: { [self] in read(\.time) },
             makeTap: { [self] in makeTap(options: $0, mask: $1, receive: $2) }
         )

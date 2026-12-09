@@ -34,11 +34,52 @@ struct EventTapHostTests {
     }
 
     @Test
-    func `no trigger and no permission make no tap`() {
+    func `no trigger makes no tap, and neither does a trigger without Accessibility and without Input Monitoring`() {
         rig.serve(nil)
         rig.serve(.fn, accessibilityGranted: false)
 
         #expect(rig.taps == [])
+    }
+
+    @Test(arguments: [
+        (ShortcutTrigger.fn, keys),
+        (.rightCommand, keysAndClicks),
+        (.rightOptionSpace, keys),
+        (.commandTwice, keys),
+    ])
+    func `with Input Monitoring and without Accessibility the tap only listens`(trigger: ShortcutTrigger, mask: CGEventMask) {
+        rig.system.update { $0.canListen = true }
+        rig.serve(trigger, accessibilityGranted: false)
+
+        #expect(rig.taps == [FakeTapSystem.Tap(options: .listenOnly, mask: mask, threadName: EventTapHost.threadName)])
+    }
+
+    @Test
+    func `without Accessibility a chord with a key still fires, and its key passes`() {
+        rig.system.update { $0.canListen = true }
+        rig.serve(.rightOptionSpace, accessibilityGranted: false)
+
+        rig.press(.rightOption)
+        #expect(rig.keyDown(kVK_Space) == .pass)
+        #expect(rig.keyRepeat(kVK_Space) == .pass)
+        #expect(rig.keyUp(kVK_Space) == .pass)
+
+        #expect(rig.events == [.pressed(.dictate, at: rig.now), .released(.dictate, at: rig.now)])
+    }
+
+    @Test
+    func `losing Accessibility with Input Monitoring left keeps a held press on a tap that only listens`() {
+        rig.system.update { $0.canListen = true }
+        rig.serve(.rightOptionSpace)
+        rig.press(.rightOption)
+        #expect(rig.keyDown(kVK_Space) == .drop)
+
+        rig.serve(.rightOptionSpace, accessibilityGranted: false)
+        #expect(rig.taps.map(\.options) == [.defaultTap, .listenOnly])
+        #expect(rig.taps.map(\.isRemoved) == [true, false])
+        #expect(rig.keyUp(kVK_Space) == .pass)
+
+        #expect(rig.events == [.pressed(.dictate, at: rig.now), .released(.dictate, at: rig.now)])
     }
 
     @Test
@@ -125,7 +166,7 @@ struct EventTapHostTests {
     }
 
     @Test
-    func `losing the permission abandons a held press and removes the tap`() {
+    func `losing Accessibility without Input Monitoring abandons a held press and removes the tap`() {
         rig.serve(.rightOptionSpace)
         rig.press(.rightOption)
         rig.keyDown(kVK_Space)
@@ -222,7 +263,38 @@ struct EventTapHostTests {
     }
 
     @Test
-    func `a tap that the system disabled without the permission is removed, and its press is abandoned`() {
+    func `a tap that the system disabled without Accessibility goes on as a tap that only listens while Input Monitoring is granted`() {
+        rig.system.update { $0.canListen = true }
+        rig.serve(.rightOptionSpace)
+        rig.press(.rightOption)
+        rig.keyDown(kVK_Space)
+
+        rig.system.update { $0.isTrusted = false }
+        rig.disableTap()
+
+        rig.wait(for: "a tap that only listens") { $0.taps.map(\.options) == [.defaultTap, .listenOnly] }
+        #expect(rig.taps.map(\.isRemoved) == [true, false])
+        #expect(rig.keyUp(kVK_Space) == .pass)
+        #expect(rig.events == [.pressed(.dictate, at: rig.now), .released(.dictate, at: rig.now)])
+    }
+
+    @Test
+    func `a tap that only listens stays through a disable without Accessibility, and does not begin to swallow`() {
+        rig.system.update { $0.canListen = true }
+        rig.serve(.rightOptionSpace, accessibilityGranted: false)
+
+        rig.disableTap()
+        rig.sync()
+        #expect(rig.taps == [FakeTapSystem.Tap(options: .listenOnly, mask: Self.keys, threadName: EventTapHost.threadName)])
+
+        rig.system.update { $0.isTrusted = false }
+        rig.disableTap()
+        rig.sync()
+        #expect(rig.taps == [FakeTapSystem.Tap(options: .listenOnly, mask: Self.keys, threadName: EventTapHost.threadName)])
+    }
+
+    @Test
+    func `a tap that the system disabled without either permission is removed, and its press is abandoned`() {
         rig.serve(.rightOptionSpace)
         rig.press(.rightOption)
         rig.keyDown(kVK_Space)

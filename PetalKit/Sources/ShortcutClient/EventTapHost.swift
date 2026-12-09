@@ -9,6 +9,7 @@ final class EventTapHost: Sendable {
         var parse: @Sendable (CGEventType, CGEvent) -> InputEvent?
         var isKeyDown: @Sendable (CGKeyCode) -> Bool
         var isTrusted: @Sendable () -> Bool
+        var canListen: @Sendable () -> Bool
         var now: @Sendable () -> TimeInterval
         var makeTap: @Sendable (CGEventTapOptions, CGEventMask, _ receive: @escaping (CGEventType, CGEvent) -> EventTap.Verdict) -> EventTap?
 
@@ -16,6 +17,7 @@ final class EventTapHost: Sendable {
             parse: { InputEvent(type: $0, event: $1) },
             isKeyDown: { CGEventSource.keyState(.combinedSessionState, key: $0) },
             isTrusted: { AXIsProcessTrusted() },
+            canListen: { CGPreflightListenEventAccess() },
             now: { InputEvent.now },
             makeTap: EventTap.live
         )
@@ -54,12 +56,15 @@ final class EventTapHost: Sendable {
     }
 
     func serve(_ triggers: [ShortcutAction: ShortcutTrigger], accessibilityGranted: Bool) {
-        if !accessibilityGranted {
+        guard accessibilityGranted || system.canListen() else {
             performIfThreadRuns { $0.stopServing() }
-        } else if triggers.isEmpty {
-            performIfThreadRuns { $0.serve(triggers) }
+            return
+        }
+        let serve: @Sendable (TapSession) -> Void = { $0.serve(triggers, maySwallow: accessibilityGranted) }
+        if triggers.isEmpty {
+            performIfThreadRuns(serve)
         } else {
-            performStartingThread { $0.serve(triggers) }
+            performStartingThread(serve)
         }
     }
 
@@ -129,6 +134,7 @@ final class TapSession {
     private let restingMatcher: ShortcutMatcher
     private var matcher: ShortcutMatcher
     private var isServing = false
+    private var maySwallow = false
     private var tap: Tap?
     private var timer: CFRunLoopTimer?
     private var timerDeadline: TimeInterval?
@@ -149,8 +155,9 @@ final class TapSession {
 
     fileprivate var hasTap: Bool { tap != nil }
 
-    fileprivate func serve(_ triggers: [ShortcutAction: ShortcutTrigger]) {
+    fileprivate func serve(_ triggers: [ShortcutAction: ShortcutTrigger], maySwallow: Bool) {
         isServing = !triggers.isEmpty
+        self.maySwallow = maySwallow
         report(matcher.setTriggers(triggers))
     }
 
@@ -170,19 +177,21 @@ final class TapSession {
 
     func tapWasDisabled() {
         guard let tap else { return }
-        guard system.isTrusted(), disables.allowsDisable(at: system.now()) else {
+        maySwallow = maySwallow && system.isTrusted()
+        if maySwallow || system.canListen(), disables.allowsDisable(at: system.now()) {
+            tap.handle.enable()
+            resync()
+        } else {
             stopServing()
-            convergeNow()
-            return
         }
-        tap.handle.enable()
-        resync()
+        if tap.shape != wantedShape { convergeNow() }
     }
 
     private var wantedShape: Shape? {
         let holdsSwallowedKey = tap?.shape.swallows == true && !matcher.keysOfInterest.isEmpty
-        guard isServing || holdsSwallowedKey else { return nil }
-        return Shape(swallows: matcher.canSwallow || holdsSwallowedKey, seesMouseDown: matcher.wantsMouseDown)
+        let swallows = maySwallow && (matcher.canSwallow || holdsSwallowedKey)
+        guard isServing || swallows else { return nil }
+        return Shape(swallows: swallows, seesMouseDown: matcher.wantsMouseDown)
     }
 
     private func receive(_ type: CGEventType, _ event: CGEvent) -> EventTap.Verdict {
@@ -194,7 +203,7 @@ final class TapSession {
         let output = matcher.handle(input)
         report(output.events)
         if tap?.shape != wantedShape { convergeNow() }
-        return output.swallow ? .drop : .pass
+        return output.swallow && tap?.shape.swallows == true ? .drop : .pass
     }
 
     private func install(_ shape: Shape) -> Bool {
