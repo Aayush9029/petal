@@ -226,7 +226,7 @@ struct ShortcutCaptureTests {
     }
 
     private func face(showing setting: ShortcutSetting) -> RecorderFace {
-        RecorderFace(trigger: setting.trigger, phase: capture.phase) { _ in [] }
+        RecorderFace(trigger: ShortcutAction.dictate.acceptedTrigger(in: setting), phase: capture.phase) { _ in [] }
     }
 
     private func wait(until condition: () -> Bool) async {

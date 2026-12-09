@@ -74,12 +74,7 @@ private enum Gesture {
         let events = steps.map { ($0.time, $0.event(on: &keyboard)) }
         switch trigger.route {
         case let .hotKey(keyCode, modifiers):
-            // Carbon fires on a key-down whose four modifier groups match on either side, whatever Fn does.
-            return events.contains { _, event in
-                guard let event, case let .keyDown(key, isRepeat: false) = event.kind, Int(key.rawValue) == keyCode else { return false }
-                let held = [(event.flags.control, controlKey), (event.flags.option, optionKey), (event.flags.shift, shiftKey), (event.flags.command, cmdKey)]
-                return held.reduce(0) { $0 | ($1.0.isEmpty ? 0 : $1.1) } == modifiers
-            }
+            return events.contains { _, event in event.map { carbonHotKeyFires(keyCode: keyCode, modifiers: modifiers, on: $0) } ?? false }
         case .eventTap:
             var matcher = ShortcutMatcher()
             var reported = matcher.setTriggers([.dictate: trigger])
@@ -89,6 +84,12 @@ private enum Gesture {
             reported += matcher.advance(to: (steps.last?.time ?? 0) + 5)
             return reported.contains { if case .pressed = $0 { true } else { false } }
         }
+    }
+
+    private static func carbonHotKeyFires(keyCode: Int, modifiers: Int, on event: InputEvent) -> Bool {
+        guard case let .keyDown(key, isRepeat: false) = event.kind, Int(key.rawValue) == keyCode else { return false }
+        let held = [(event.flags.control, controlKey), (event.flags.option, optionKey), (event.flags.shift, shiftKey), (event.flags.command, cmdKey)]
+        return held.reduce(0) { $0 | ($1.0.isEmpty ? 0 : $1.1) } == modifiers
     }
 
     private static func nextAction(_ keyboard: ShortcutKeyboard, using random: inout SplitMix64) -> TimedStep.Action {

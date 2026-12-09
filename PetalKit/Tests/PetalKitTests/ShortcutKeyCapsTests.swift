@@ -76,7 +76,7 @@ struct ShortcutKeyCapsTests {
     @Test(arguments: ["US", "German", "French", "USInternational-PC", "Spanish-ISO", "Russian", "Greek", "Dvorak", "Turkish"])
     func `every key shows a visible label under a real layout, one character for one printed character`(layout: String) throws {
         let printing = try #require(KeyboardLayout(id: "com.apple.keylayout.\(layout)"))
-        for code in 0 ... 127 where !(kVK_RightCommand ... kVK_Function).contains(code) && code != kVK_Command && code != kVK_Shift {
+        for code in 0 ... 127 where !(kVK_RightCommand ... kVK_Function).contains(code) {
             let unnamed = chord(ModifierSet(), code).keyCaps { _ in nil } == ["Key \(code)"]
             let cap = try #require(chord(ModifierSet(), code).keyCaps(layoutName: printing.print).first)
             #expect(!cap.unicodeScalars.contains { $0.properties.generalCategory == .control }, "key \(code)")
@@ -94,7 +94,6 @@ struct ShortcutKeyCapsTests {
     }
 }
 
-/// Prints keys the way the vendored `keyToCharacter()` does, under a layout picked by id instead of the current one.
 /// Text Input Sources stop the process when called off the main thread.
 @MainActor
 private struct KeyboardLayout {
