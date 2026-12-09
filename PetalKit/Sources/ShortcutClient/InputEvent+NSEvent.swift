@@ -3,6 +3,7 @@ import Shared
 
 extension InputEvent {
     init?(_ event: NSEvent) {
+        guard event.cgEvent?.getIntegerValueField(.eventSourceUnixProcessID) != Int64(getpid()) else { return nil }
         let rawFlags = UInt64(event.modifierFlags.rawValue)
         switch event.type {
         case .keyDown:

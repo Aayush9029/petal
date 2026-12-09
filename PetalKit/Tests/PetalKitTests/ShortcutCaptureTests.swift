@@ -119,6 +119,36 @@ struct ShortcutCaptureTests {
     }
 
     @Test
+    func `Petal's own paste passes on while the recorder listens and is not recorded`() {
+        var keyboard = EventKeyboard()
+        begin()
+        let command = keyboard.press(.leftCommand, at: start)
+        let v = keyboard.keyDown(kVK_ANSI_V, at: start + 0.01)
+        let vUp = keyboard.keyUp(kVK_ANSI_V, at: start + 0.02)
+        let commandUp = keyboard.release(.leftCommand, at: start + 0.03)
+
+        for event in [command, v, vUp, commandUp].map(EventKeyboard.postedByThisProcess) {
+            #expect(capture.handle(event) === event)
+        }
+        #expect(listeningStatus == .waiting)
+
+        _ = capture.handle(keyboard.press(.function, at: start + 0.1))
+        _ = capture.handle(keyboard.release(.function, at: start + 0.2))
+        capture.advance(to: start + 0.7)
+        #expect(stored.triggers == [fnAlone])
+    }
+
+    @Test
+    func `an event that the recorder cannot read passes on while it listens`() {
+        let keyboard = EventKeyboard()
+        begin()
+        let capsLock = keyboard.capsLock(at: start)
+
+        #expect(capture.handle(capsLock) === capsLock)
+        #expect(listeningStatus == .waiting)
+    }
+
+    @Test
     func `cancelling ends the pause and passes later events on`() {
         var keyboard = EventKeyboard()
         begin()
@@ -407,17 +437,25 @@ struct InputEventFromNSEventTests {
 
     @Test
     func `Caps Lock and events that are not from the keyboard are not input`() {
-        let capsLock = NSEvent.keyEvent(
-            with: .flagsChanged, location: .zero, modifierFlags: .capsLock, timestamp: 0, windowNumber: 0, context: nil,
-            characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: UInt16(kVK_CapsLock)
-        )!
-        let click = NSEvent.mouseEvent(
+        let capsLock = EventKeyboard().capsLock(at: 0)
+        let click = EventKeyboard.fromHardware(NSEvent.mouseEvent(
             with: .leftMouseDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
             eventNumber: 0, clickCount: 1, pressure: 1
-        )!
+        )!)
 
         #expect(InputEvent(capsLock) == nil)
         #expect(InputEvent(click) == nil)
+    }
+
+    @Test
+    func `key events that this process posted are not input`() {
+        var keyboard = EventKeyboard()
+        let events = [keyboard.press(.leftCommand, at: 1), keyboard.keyDown(kVK_ANSI_V, at: 2), keyboard.keyUp(kVK_ANSI_V, at: 3), keyboard.mediaKey(at: 4)]
+
+        for event in events {
+            #expect(InputEvent(event) != nil)
+            #expect(InputEvent(EventKeyboard.postedByThisProcess(event)) == nil)
+        }
     }
 }
 

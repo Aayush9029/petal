@@ -25,11 +25,33 @@ struct EventKeyboard {
     }
 
     func mediaKey(isRepeat: Bool = false, at time: TimeInterval) -> NSEvent {
-        NSEvent.otherEvent(
+        Self.fromHardware(NSEvent.otherEvent(
             with: .systemDefined, location: .zero, modifierFlags: NSEvent.ModifierFlags(rawValue: UInt(flags)), timestamp: time,
             windowNumber: 0, context: nil, subtype: Int16(NX_SUBTYPE_AUX_CONTROL_BUTTONS),
             data1: Int(NX_KEYTYPE_SOUND_UP) << 16 | Int(NX_KEYDOWN) << 8 | (isRepeat ? 1 : 0), data2: -1
-        )!
+        )!)
+    }
+
+    func capsLock(at time: TimeInterval) -> NSEvent {
+        Self.fromHardware(NSEvent.keyEvent(
+            with: .flagsChanged, location: .zero, modifierFlags: .capsLock, timestamp: time, windowNumber: 0, context: nil,
+            characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: UInt16(kVK_CapsLock)
+        )!)
+    }
+
+    /// An event that this process builds carries this process's id as its source, as an event that it posts does.
+    static func fromHardware(_ event: NSEvent) -> NSEvent {
+        withSource(0, event)
+    }
+
+    static func postedByThisProcess(_ event: NSEvent) -> NSEvent {
+        withSource(Int64(getpid()), event)
+    }
+
+    private static func withSource(_ processID: Int64, _ event: NSEvent) -> NSEvent {
+        let cgEvent = event.cgEvent!
+        cgEvent.setIntegerValueField(.eventSourceUnixProcessID, value: processID)
+        return NSEvent(cgEvent: cgEvent)!
     }
 
     private var flags: UInt64 {
@@ -41,10 +63,10 @@ struct EventKeyboard {
         if KeyCode(rawValue: UInt16(keyCode))?.isFnFlagged == true {
             flags |= ModifierKey.function.systemFlags
         }
-        return NSEvent.keyEvent(
+        return Self.fromHardware(NSEvent.keyEvent(
             with: type, location: .zero, modifierFlags: NSEvent.ModifierFlags(rawValue: UInt(flags)), timestamp: time,
             windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: isRepeat, keyCode: UInt16(keyCode)
-        )!
+        )!)
     }
 }
 
