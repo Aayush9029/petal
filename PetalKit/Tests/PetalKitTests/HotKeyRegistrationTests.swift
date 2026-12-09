@@ -24,16 +24,17 @@ struct HotKeyRegistrationTests {
     }
 
     @Test
-    func `a hot key registered without a name follows menu tracking and is restored when the menu closes`() throws {
+    func `a hot key registered without a name is released to the system while a menu tracks and taken back when it closes`() throws {
         let registration = try #require(
             KeyboardShortcuts.registerHotKey(shortcut, onKeyDown: {}, onKeyUp: {})
         )
         defer { registration.unregister() }
+        #expect(registeringAgain(shortcut) == eventHotKeyExistsErr)
 
         NotificationCenter.default.post(name: NSMenu.didBeginTrackingNotification, object: nil)
-        #expect(KeyboardShortcuts.isMenuOpen)
+        #expect(registeringAgain(shortcut) == noErr)
         NotificationCenter.default.post(name: NSMenu.didEndTrackingNotification, object: nil)
-        #expect(!KeyboardShortcuts.isMenuOpen)
+        #expect(registeringAgain(shortcut) == eventHotKeyExistsErr)
 
         #expect(registration.isRegistered)
     }
@@ -53,5 +54,20 @@ struct HotKeyRegistrationTests {
 
         #expect(!first.isRegistered)
         #expect(second.isRegistered)
+    }
+
+    private func registeringAgain(_ shortcut: KeyboardShortcuts.Shortcut) -> OSStatus {
+        // Carbon refuses a second hot key on the same keys in one process, so this fails while the first is live.
+        var probe: EventHotKeyRef?
+        let status = RegisterEventHotKey(
+            UInt32(shortcut.carbonKeyCode),
+            UInt32(shortcut.carbonModifiers),
+            EventHotKeyID(signature: 0x5052_4F42, id: 1),
+            GetEventDispatcherTarget(),
+            0,
+            &probe
+        )
+        if let probe { UnregisterEventHotKey(probe) }
+        return status
     }
 }

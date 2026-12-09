@@ -9,6 +9,7 @@ import HistoryClient
 import KeyboardClient
 import KeyboardShortcuts
 import LogClient
+import PasteClient
 import PermissionsClient
 import Shared
 import ShortcutClient
@@ -329,6 +330,55 @@ struct AppFeatureRecordingTests {
     }
 
     @Test
+    func `a recording started by a deep link stops when the shortcut is pressed and released`() async {
+        let log = RecordingLog()
+        let model = makeDeepLinkRecordingModel(log: log)
+        await model.handleDeepLink(.start)
+        expectNoDifference(model.sessionState, .recording)
+
+        await model.pushToTalkKeyDown(at: pressTime.addingTimeInterval(5))
+        expectNoDifference(log.entries, ["start"])
+        await model.pushToTalkKeyUp(at: pressTime.addingTimeInterval(5.1))
+
+        expectNoDifference(log.entries, ["start", "stop", "paste words"])
+        expectNoDifference(model.sessionState, .idle)
+    }
+
+    @Test
+    func `a recording started by a deep link keeps running through an abandoned press and through a release or abandon without a press`() async {
+        let log = RecordingLog()
+        let model = makeDeepLinkRecordingModel(log: log)
+        await model.handleDeepLink(.start)
+
+        await model.pushToTalkKeyUp(at: pressTime.addingTimeInterval(1))
+        await model.pushToTalkAbandoned()
+        await model.pushToTalkKeyDown(at: pressTime.addingTimeInterval(5))
+        await model.pushToTalkAbandoned()
+        expectNoDifference(log.entries, ["start"])
+        expectNoDifference(model.sessionState, .recording)
+
+        await model.handleDeepLink(.stop)
+        expectNoDifference(log.entries, ["start", "stop", "paste words"])
+    }
+
+    @Test
+    func `shortcut events before setup is complete start nothing and open setup`() async {
+        let log = RecordingLog()
+        let model = makeRecordingModel(log: log)
+        model.$hasCompletedSetup.withLock { $0 = false }
+
+        await model.pushToTalkKeyDown(at: pressTime)
+        await model.pushToTalkKeyUp(at: pressTime.addingTimeInterval(3))
+        await model.pushToTalkKeyDown(at: pressTime.addingTimeInterval(5))
+        await model.pushToTalkAbandoned()
+
+        expectNoDifference(log.entries, [])
+        expectNoDifference(model.sessionState, .idle)
+        expectNoDifference(model.menuTransientMessage, "Finish setup to record")
+        #expect(model.onboardingModel != nil)
+    }
+
+    @Test
     func `the shortcut event stream drives presses, releases and abandoned presses`() async {
         let log = RecordingLog()
         let events = AsyncStream<ShortcutEvent>.makeStream()
@@ -439,6 +489,18 @@ struct AppFeatureRecordingTests {
             $0.historyClient.persistArtifacts = { _ in nil }
             $0.historyClient.appendEntry = { $0.currentDays }
             configure(&$0)
+        }
+    }
+
+    private func makeDeepLinkRecordingModel(log: RecordingLog) -> AppModel {
+        makeRecordingModel(log: log) {
+            $0.continuousClock = TestClock()
+            $0.transcriptionClient.prepareModelIfNeeded = { _ in }
+            $0.transcriptionClient.transcribe = { _, _, _ in "words" }
+            $0.pasteClient.paste = { text, _ in
+                log.append("paste \(text)")
+                return .pasted
+            }
         }
     }
 
