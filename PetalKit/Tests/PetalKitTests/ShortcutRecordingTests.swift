@@ -39,7 +39,12 @@ struct ShortcutRecordingTests {
         scenario.run()
     }
 
-    @Test(arguments: [keyedChords, modifierChords, singlePresses, doubleTaps, doubleTapsRuledOut, refusals, endings].joined())
+    @Test(arguments: refusalsThatLast)
+    func `after a refusal while a modifier is held, no shortcut without a key begins until every modifier is up`(scenario: RecordingScenario) {
+        scenario.run()
+    }
+
+    @Test(arguments: [keyedChords, modifierChords, singlePresses, doubleTaps, doubleTapsRuledOut, refusals, refusalsThatLast, endings].joined())
     func `a system key-down count that never moves changes nothing`(scenario: RecordingScenario) {
         scenario.run(systemCountsKeyDowns: false)
     }
@@ -438,6 +443,50 @@ private let refusals: [RecordingScenario] = [
         .at(0.2, .release(.leftOption), .hint),
         .at(0.3, .keyUp(kVK_ANSI_A), .hint),
         .at(0.8, .advance, .hint),
+    ]),
+]
+
+private let refusalsThatLast: [RecordingScenario] = [
+    RecordingScenario("a media key with Option held, then Shift pressed and released, stores nothing", [
+        .at(0, .press(.leftOption), .showing(ModifierSet(option: .either))),
+        .at(0.1, .mediaKey, .refused(.keyTaken)),
+        .at(0.2, .press(.leftShift), .refused(.keyTaken)),
+        .at(0.3, .release(.leftShift), .refused(.keyTaken)),
+        .at(1, .advance, .refused(.keyTaken)),
+        .at(1.1, .release(.leftOption), .refused(.keyTaken)),
+        .at(2, .advance, .refused(.keyTaken)),
+    ]),
+    RecordingScenario("once every modifier is up, the next press records", [
+        .at(0, .press(.leftOption), .showing(ModifierSet(option: .either))),
+        .at(0.1, .mediaKey, .refused(.keyTaken)),
+        .at(0.2, .release(.leftOption), .refused(.keyTaken)),
+        .at(1, .press(.rightCommand), .showing(ModifierSet(command: .right))),
+        .at(1.1, .release(.rightCommand), .showing(ModifierSet(command: .right))),
+        .at(1.6, .advance, .recorded(ModifierSet(command: .right))),
+    ]),
+    RecordingScenario("Shift with a letter, then Option pressed and released while Shift is held, stores nothing", [
+        .at(0, .press(.leftShift), .showing(ModifierSet(shift: .either))),
+        .at(0.1, .keyDown(kVK_ANSI_A), .hint),
+        .at(0.2, .keyUp(kVK_ANSI_A), .hint),
+        .at(0.3, .press(.leftOption), .hint),
+        .at(0.4, .release(.leftOption), .hint),
+        .at(0.5, .release(.leftShift), .hint),
+        .at(2, .advance, .hint),
+    ]),
+    RecordingScenario("after both keys of one modifier, another modifier pressed before both are up stores nothing", [
+        .at(0, .press(.leftCommand), .showing(ModifierSet(command: .either))),
+        .at(0.1, .press(.rightCommand), .showing(ModifierSet(command: .either))),
+        .at(0.2, .release(.leftCommand), .refused(.bothSides)),
+        .at(0.3, .press(.leftOption), .refused(.bothSides)),
+        .at(0.4, .release(.leftOption), .refused(.bothSides)),
+        .at(0.5, .release(.rightCommand), .refused(.bothSides)),
+        .at(2, .advance, .refused(.bothSides)),
+    ]),
+    RecordingScenario("a key pressed while a refusal lasts records a chord with that key", [
+        .at(0, .press(.leftOption), .showing(ModifierSet(option: .either))),
+        .at(0.1, .mediaKey, .refused(.keyTaken)),
+        .at(0.2, .press(.leftShift), .refused(.keyTaken)),
+        .at(0.3, .keyDown(kVK_Space), .recorded(ModifierSet(option: .either, shift: .either), kVK_Space)),
     ]),
 ]
 

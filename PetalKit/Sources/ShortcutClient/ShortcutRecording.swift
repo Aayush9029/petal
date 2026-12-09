@@ -21,6 +21,7 @@ struct ShortcutRecording: Equatable, Sendable {
         case modifiers
         case key(KeyCode)
         case tapped(SingleKey, releasedAt: TimeInterval)
+        case spent
     }
 
     private enum Outcome: Equatable {
@@ -104,7 +105,7 @@ struct ShortcutRecording: Equatable, Sendable {
 
     private var preview: KeyChord? {
         switch attempt {
-        case .none: nil
+        case .none, .spent: nil
         case .modifiers: KeyChord(modifiers: held.keyedModifiers, key: nil)
         case let .key(key): KeyChord(modifiers: ModifierSet(), key: key)
         case let .tapped(first, _): first.chord
@@ -139,6 +140,7 @@ struct ShortcutRecording: Equatable, Sendable {
     }
 
     private mutating func pressModifier() {
+        if attempt == .spent { return }
         refusal = nil
         switch attempt {
         case let .tapped(first, _) where held.single == first:
@@ -150,10 +152,13 @@ struct ShortcutRecording: Equatable, Sendable {
             attempt = .modifiers
         case .key:
             ruleOutDoubleTap()
+        case .spent:
+            break
         }
     }
 
     private mutating func releaseModifier(from heldBefore: HeldModifiers, at time: TimeInterval) {
+        if attempt == .spent, held == HeldModifiers() { attempt = .none }
         guard attempt == .modifiers else { return }
         if let single = heldBefore.single {
             attempt = .tapped(single, releasedAt: time)
@@ -169,7 +174,7 @@ struct ShortcutRecording: Equatable, Sendable {
         case let .key(key): finish(.chord(KeyChord(modifiers: ModifierSet(), key: key)))
         case .tapped: settleTap()
         case .modifiers: attempt = .none
-        case .none: break
+        case .none, .spent: break
         }
     }
 
@@ -194,7 +199,7 @@ struct ShortcutRecording: Equatable, Sendable {
     }
 
     private mutating func refuse(_ reason: Refusal) {
-        attempt = .none
+        attempt = held == HeldModifiers() ? .none : .spent
         refusal = reason
     }
 }
