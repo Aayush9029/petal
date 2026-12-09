@@ -478,6 +478,20 @@ struct AppFeatureRecordingTests {
     }
 
     @Test
+    func `Settings shows the hold duration only in the default Hold or Toggle mode, the one mode that uses it`() {
+        let model = makeModel { _ in }
+        let settings = withDependencies(from: model) { SettingsViewModel(appModel: model) }
+        #expect(settings.shortcutActivation == .holdOrToggle)
+
+        let shown = ShortcutActivation.allCases.filter { activation in
+            settings.$shortcutActivation.withLock { $0 = activation }
+            return settings.showsHoldDuration
+        }
+
+        #expect(shown == [.holdOrToggle])
+    }
+
+    @Test
     func `a recording started by a deep link stops when the shortcut is pressed and released`() async {
         let log = RecordingLog()
         let model = makeDeepLinkRecordingModel(log: log)

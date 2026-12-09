@@ -29,17 +29,36 @@ struct GeneralPane: View {
                 SettingsCardDivider()
 
                 SettingsControlRow(
-                    title: "Hold Duration",
-                    symbol: "timer",
-                    tint: .orange
+                    title: "Activation",
+                    description: viewModel.shortcutActivation.summary,
+                    symbol: "hand.tap",
+                    tint: .teal
                 ) {
-                    HoldDurationPicker(selection: viewModel.pushToTalkThreshold) { threshold in
-                        viewModel.$pushToTalkThreshold.withLock { $0 = threshold }
+                    SettingsMenuPicker(
+                        values: ShortcutActivation.allCases,
+                        selection: viewModel.shortcutActivation,
+                        title: \.displayName
+                    ) { activation in
+                        viewModel.$shortcutActivation.withLock { $0 = activation }
                     }
-                    .frame(width: 300)
                 }
 
                 SettingsCardDivider()
+
+                if viewModel.showsHoldDuration {
+                    SettingsControlRow(
+                        title: "Hold Duration",
+                        symbol: "timer",
+                        tint: .orange
+                    ) {
+                        HoldDurationPicker(selection: viewModel.pushToTalkThreshold) { threshold in
+                            viewModel.$pushToTalkThreshold.withLock { $0 = threshold }
+                        }
+                        .frame(width: 300)
+                    }
+
+                    SettingsCardDivider()
+                }
 
                 SettingsControlRow(
                     title: "Paste Last Transcription",
