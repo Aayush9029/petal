@@ -619,6 +619,15 @@ private let keysTaken: [RecordingScenario] = [
         .at(0.35, .release(.function), .showing(fn)),
         .at(0.75, .advance, .recorded(fn)),
     ]),
+    RecordingScenario("a key that another app takes while a lone Fn waits refuses Fn when the key's repeat arrives", [
+        .at(0, .press(.function), .showing(fn)),
+        .at(0.1, .release(.function), .showing(fn)),
+        .unseen(at: 0.11, .keyDown(kVK_F5)),
+        .at(0.12, .poll, .showing(fn)),
+        .at(0.36, .keyRepeat(kVK_F5), .refused(.keyTaken)),
+        .unseen(at: 0.4, .keyUp(kVK_F5)),
+        .at(1, .advance, .refused(.keyTaken)),
+    ]),
     RecordingScenario("a key taken while Control is held does not stop a chord with a key that arrives", [
         .at(0, .press(.leftControl), .showing(ModifierSet(control: .either))),
         .unseen(at: 0.1, .keyDown(kVK_ANSI_X)),
