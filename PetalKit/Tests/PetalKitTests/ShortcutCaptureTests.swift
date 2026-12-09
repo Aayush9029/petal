@@ -10,10 +10,16 @@ import Testing
 @MainActor
 @Suite(.timeLimit(.minutes(1)))
 struct ShortcutCaptureTests {
-    private let capture = ShortcutCapture()
+    private let clock = TestClock()
+    private let capture: ShortcutCapture
     private let pauses = Pauses()
     private let stored = Stored()
     private let start = ProcessInfo.processInfo.systemUptime
+
+    init() {
+        let clock = clock
+        capture = withDependencies { $0.continuousClock = clock } operation: { ShortcutCapture() }
+    }
 
     @Test
     func `a chord is stored at its key press, and the pause lasts until that key comes up`() {
@@ -62,11 +68,13 @@ struct ShortcutCaptureTests {
         let now = ProcessInfo.processInfo.systemUptime
 
         _ = capture.handle(keyboard.press(.function, at: now))
-        _ = capture.handle(keyboard.release(.function, at: now + 0.01))
-        await waitUntil { !stored.triggers.isEmpty }
+        _ = capture.handle(keyboard.release(.function, at: now))
+        await clock.advance(by: .milliseconds(200))
+        #expect(stored.triggers == [])
 
+        await clock.advance(by: .milliseconds(200))
+        await settle { !stored.triggers.isEmpty }
         #expect(stored.triggers == [fnAlone])
-        #expect(ProcessInfo.processInfo.systemUptime - now >= 0.41)
     }
 
     @Test
@@ -165,7 +173,7 @@ struct ShortcutCaptureTests {
     @Test
     func `a capture that is released in the middle of a recording ends its pause`() {
         var keyboard = EventKeyboard()
-        var capture: ShortcutCapture? = ShortcutCapture()
+        var capture: ShortcutCapture? = withDependencies { $0.continuousClock = clock } operation: { ShortcutCapture() }
         capture?.begin(for: .dictate, suspend: pauses.begin, store: stored.append)
         _ = capture?.handle(keyboard.press(.leftOption, at: start))
         #expect(pauses.active == 1)
@@ -207,7 +215,10 @@ struct ShortcutCaptureTests {
         _ = capture.handle(keyboard.press(.function, at: start + 0.2))
         #expect(capture.phase == .confirmed)
 
-        await waitUntil { capture.phase != .confirmed }
+        await clock.advance(by: .milliseconds(1400))
+        #expect(capture.phase == .confirmed)
+        await clock.advance(by: .milliseconds(100))
+        await settle { capture.phase != .confirmed }
 
         #expect(capture.phase == .idle)
     }
@@ -276,18 +287,14 @@ struct ShortcutCaptureKeyStateTests {
     }
 
     private let keyboardState = KeyboardState()
+    private let clock = TestClock()
     private let capture: ShortcutCapture
     private let pauses = Pauses()
     private let stored = Stored()
     private let start = ProcessInfo.processInfo.systemUptime
 
     init() {
-        let keyboardState = keyboardState
-        capture = withDependencies {
-            $0.shortcutClient.keysDown = { keyboardState.read() }
-        } operation: {
-            ShortcutCapture()
-        }
+        capture = Self.makeCapture(keyboardState: keyboardState, clock: clock)
     }
 
     @Test
@@ -356,15 +363,16 @@ struct ShortcutCaptureKeyStateTests {
     }
 
     @Test
-    func `the capture polls the keyboard by itself and catches a key taken between two events`() async {
+    func `the capture polls the keyboard by itself, often enough to see a key taken for 30 ms between two events`() async {
         var keyboard = EventKeyboard()
         begin()
+        await untilAsleep(clock)
         _ = capture.handle(keyboard.press(.leftOption, at: start))
-        let reads = keyboardState.reads
         keyboardState.press(kVK_Space)
-        await waitUntil { keyboardState.reads >= reads + 2 }
+        await clock.advance(by: .milliseconds(30))
         keyboardState.release(kVK_Space)
-        await waitUntil { listeningStatus == .refused(.keyTaken) }
+        await clock.advance(by: .milliseconds(30))
+        await settle { listeningStatus == .refused(.keyTaken) }
 
         #expect(listeningStatus == .refused(.keyTaken))
         _ = capture.handle(keyboard.release(.leftOption, at: start + 0.5))
@@ -376,8 +384,11 @@ struct ShortcutCaptureKeyStateTests {
     func `the poll stops when the capture ends`(ending: Ending) async {
         var keyboard = EventKeyboard()
         begin()
-        await waitUntil { keyboardState.reads >= 3 }
-        #expect(keyboardState.reads >= 3)
+        await untilAsleep(clock)
+        let readAtBegin = keyboardState.reads
+        await clock.advance(by: .milliseconds(10))
+        await settle { keyboardState.reads > readAtBegin }
+        #expect(keyboardState.reads > readAtBegin)
 
         switch ending {
         case .cancel:
@@ -396,27 +407,28 @@ struct ShortcutCaptureKeyStateTests {
         }
         #expect(!capture.isListening)
         let reads = keyboardState.reads
-        try? await Task.sleep(for: .milliseconds(100))
+        await clock.advance(by: .seconds(2))
 
         #expect(keyboardState.reads == reads)
+        await #expect(throws: Never.self) { try await clock.checkSuspension() }
     }
 
     @Test
     func `the poll stops when the capture is released`() async {
-        let keyboardState = keyboardState
-        var capture: ShortcutCapture? = withDependencies {
-            $0.shortcutClient.keysDown = { keyboardState.read() }
-        } operation: {
-            ShortcutCapture()
-        }
+        var capture: ShortcutCapture? = Self.makeCapture(keyboardState: keyboardState, clock: clock)
         capture?.begin(for: .dictate, suspend: pauses.begin, store: stored.append)
-        await waitUntil { keyboardState.reads >= 3 }
+        await untilAsleep(clock)
+        let readAtBegin = keyboardState.reads
+        await clock.advance(by: .milliseconds(10))
+        await settle { keyboardState.reads > readAtBegin }
+        #expect(keyboardState.reads > readAtBegin)
 
         capture = nil
         let reads = keyboardState.reads
-        try? await Task.sleep(for: .milliseconds(100))
+        await clock.advance(by: .seconds(1))
 
         #expect(keyboardState.reads == reads)
+        await #expect(throws: Never.self) { try await clock.checkSuspension() }
     }
 
     @Test
@@ -467,12 +479,21 @@ struct ShortcutCaptureKeyStateTests {
     private func begin() {
         capture.begin(for: .dictate, suspend: pauses.begin, store: stored.append)
     }
+
+    private static func makeCapture(keyboardState: KeyboardState, clock: TestClock<Duration>) -> ShortcutCapture {
+        withDependencies {
+            $0.shortcutClient.keysDown = { keyboardState.read() }
+            $0.continuousClock = clock
+        } operation: {
+            ShortcutCapture()
+        }
+    }
 }
 
 @MainActor
 @Suite(.timeLimit(.minutes(1)))
 struct ShortcutCaptureLifetimeTests {
-    private let capture = ShortcutCapture()
+    private let capture = withDependencies { $0.continuousClock = TestClock() } operation: { ShortcutCapture() }
     private let pauses = Pauses()
     private let stored = Stored()
     private let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.titled], backing: .buffered, defer: true)
@@ -599,10 +620,21 @@ private final class SettingStore {
     }
 }
 
+/// Lets the tasks that a clock step released run. It gives up after 100 ms, less than the capture's timers, so a timer that
+/// slept on real time instead of the test clock cannot pass.
 @MainActor
-private func waitUntil(_ condition: () -> Bool) async {
-    let giveUp = ProcessInfo.processInfo.systemUptime + 5
-    while !condition(), ProcessInfo.processInfo.systemUptime < giveUp { try? await Task.sleep(for: .milliseconds(10)) }
+private func settle(until condition: () -> Bool) async {
+    let giveUp = ContinuousClock.now + .milliseconds(100)
+    while !condition(), ContinuousClock.now < giveUp { await Task.megaYield() }
+}
+
+/// Waits until a task sleeps on the clock, so that a step of the clock wakes it.
+private func untilAsleep(_ clock: TestClock<Duration>, sourceLocation: SourceLocation = #_sourceLocation) async {
+    let giveUp = ContinuousClock.now + .seconds(5)
+    while ContinuousClock.now < giveUp {
+        if (try? await clock.checkSuspension()) == nil { return }
+    }
+    Issue.record("nothing sleeps on the test clock", sourceLocation: sourceLocation)
 }
 
 private final class KeyboardState: Sendable {

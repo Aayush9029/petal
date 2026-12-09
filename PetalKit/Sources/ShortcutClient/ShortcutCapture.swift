@@ -25,6 +25,7 @@ final class ShortcutCapture {
     @ObservationIgnored private var poll: Task<Void, Never>?
     @ObservationIgnored private var endingKeyCode: UInt16?
     @ObservationIgnored @Dependency(\.shortcutClient.keysDown) private var keysDown
+    @ObservationIgnored @Dependency(\.continuousClock) private var clock
 
     var isListening: Bool { phase.isListening }
 
@@ -38,8 +39,8 @@ final class ShortcutCapture {
             return handle(event)
         }
         apply(ShortcutRecording(action: action, keysDown: keysDown()))
-        poll = Task { [weak self] in
-            while (try? await Task.sleep(for: .milliseconds(10))) != nil, !Task.isCancelled, let self {
+        poll = Task { [weak self, clock] in
+            while (try? await clock.sleep(for: .milliseconds(10))) != nil, !Task.isCancelled, let self {
                 self.pollKeyboard()
             }
         }
@@ -77,17 +78,17 @@ final class ShortcutCapture {
         case .listening:
             enter(.listening(recording))
             guard let deadline = recording.nextDeadline else { return }
-            timer = Task { [weak self] in
-                let wait = deadline - ProcessInfo.processInfo.systemUptime
-                guard (try? await Task.sleep(for: .seconds(max(0, wait)))) != nil else { return }
+            let wait = deadline - ProcessInfo.processInfo.systemUptime
+            timer = Task { [weak self, clock] in
+                guard (try? await clock.sleep(for: .seconds(max(0, wait)))) != nil else { return }
                 // The uptime clock stops while the Mac sleeps and the task's clock does not, so the uptime can still be short of the deadline.
                 self?.advance(to: max(deadline, ProcessInfo.processInfo.systemUptime))
             }
         case let .recorded(trigger):
             store?(trigger)
             enter(.confirmed)
-            timer = Task { [weak self] in
-                guard (try? await Task.sleep(for: .seconds(1.5))) != nil else { return }
+            timer = Task { [weak self, clock] in
+                guard (try? await clock.sleep(for: .seconds(1.5))) != nil else { return }
                 self?.endConfirmation()
             }
             finishListening(endedBy: event)
