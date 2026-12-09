@@ -10,7 +10,7 @@ public struct ShortcutClient: Sendable {
     public var events: @MainActor @Sendable () -> AsyncStream<ShortcutEvent> = { .finished }
     /// Makes the served shortcuts equal to `triggers`. Safe to call again with the same value, and retries anything that is not live.
     public var serve: @MainActor @Sendable (_ triggers: [ShortcutAction: ShortcutTrigger], _ accessibilityGranted: Bool) -> Void = { _, _ in }
-    /// The keys down on the keyboard now, modifiers apart, whichever app gets their events. A key that an app posts is not down here.
+    /// The keys down on the keyboard now, modifiers apart, whichever app gets their events.
     public var keysDown: @Sendable () -> Set<KeyCode> = { [] }
 }
 
