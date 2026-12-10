@@ -199,6 +199,25 @@ struct AppFeatureTranscriptionTests {
         #expect(model.focus == .draftHeard)
     }
 
+    @Test
+    func `on a saved row, command delete moves focus to the next row and command return goes to the draft`() {
+        let model = DictionaryModel()
+        let (first, second) = (DictionaryEntry.ID(UUID(10)), DictionaryEntry.ID(UUID(11)))
+        model.$entries.withLock {
+            $0 = [DictionaryEntry(id: first, word: "OpenAI"), DictionaryEntry(id: second, word: "Petal")]
+        }
+        model.focus = .word(first)
+
+        model.deleteButtonTapped(first)
+        #expect(model.focus == .heard(second))
+
+        model.draftHeard = "pedal"
+        model.draftWord = "Petal"
+        model.addButtonTapped()
+        #expect(model.focus == .draftHeard)
+        expectNoDifference(model.entries.ids.elements, [second])
+    }
+
     private func makeModel(with entry: TranscriptHistoryEntry? = nil) -> AppModel {
         let model = AppModel()
         model.$hasCompletedSetup.withLock { $0 = true }

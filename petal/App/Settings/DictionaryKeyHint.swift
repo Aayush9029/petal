@@ -1,37 +1,42 @@
-import AppFeature
 import SwiftUI
 
 struct DictionaryKeyHint: View {
-    let hint: DictionaryModel.DraftHint
+    enum Style {
+        case plain, prominent, destructive
+    }
+
+    let title: LocalizedStringKey
+    let keys: [String]
+    var style: Style = .plain
+    let shortcut: KeyboardShortcut?
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 5) {
-                switch hint {
-                case .tab:
-                    Text("tab")
-                    Image(systemName: "arrow.right.to.line")
-                case .add:
-                    Image(systemName: "plus")
-                    Text("⌘↩")
+            HStack(spacing: 7) {
+                Text(title)
+                HStack(spacing: 3) {
+                    ForEach(keys, id: \.self) { Text($0) }
                 }
+                .opacity(0.75)
             }
             .font(.caption.weight(.semibold))
-            .foregroundStyle(isProminent ? AnyShapeStyle(.white) : AnyShapeStyle(.secondary))
+            .foregroundStyle(foreground)
             .padding(.horizontal, 10)
             .frame(height: 26)
             .contentShape(.capsule)
         }
         .buttonStyle(.plain)
-        .settingsGlass(in: .capsule, tint: isProminent ? .accentColor : nil, interactive: true)
-        .keyboardShortcut(.return, modifiers: .command)
-        .animation(.snappy(duration: 0.18), value: hint)
-        .help(hint == .tab ? "Press Tab to type the written word" : "Add Word (⌘↩)")
-        .accessibilityLabel(hint == .tab ? "Next Field" : "Add Word")
+        .settingsGlass(in: .capsule, tint: style == .prominent ? .accentColor : nil, interactive: true)
+        .keyboardShortcut(shortcut)
+        .fixedSize()
     }
 
-    private var isProminent: Bool {
-        hint == .add(enabled: true)
+    private var foreground: AnyShapeStyle {
+        switch style {
+        case .plain: AnyShapeStyle(.secondary)
+        case .prominent: AnyShapeStyle(.white)
+        case .destructive: AnyShapeStyle(.red)
+        }
     }
 }

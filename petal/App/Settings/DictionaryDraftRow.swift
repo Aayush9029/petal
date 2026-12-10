@@ -24,7 +24,7 @@ struct DictionaryDraftRow: View {
                 .fontWeight(.semibold)
                 .accessibilityLabel("Written As")
 
-            DictionaryKeyHint(hint: hint, action: onAdd)
+            hintButton
                 .frame(width: DictionaryLayout.accessoryWidth, alignment: .trailing)
         }
         .textFieldStyle(.plain)
@@ -32,5 +32,24 @@ struct DictionaryDraftRow: View {
         .padding(.leading, 14)
         .padding(.trailing, DictionaryLayout.trailingInset)
         .frame(height: 44)
+        .dictionaryRowHighlight(isActive)
+        .animation(.snappy(duration: 0.18), value: hint)
+    }
+
+    private var isActive: Bool {
+        focus.wrappedValue == .draftHeard || focus.wrappedValue == .draftWord
+    }
+
+    @ViewBuilder
+    private var hintButton: some View {
+        let shortcut = KeyboardShortcut(.return, modifiers: .command)
+        switch hint {
+        case .tab:
+            DictionaryKeyHint(title: "Next", keys: ["⇥"], shortcut: shortcut, action: onAdd)
+                .help("Press Tab to type the written word")
+        case let .add(enabled):
+            DictionaryKeyHint(title: "Add", keys: ["⌘", "↩"], style: enabled ? .prominent : .plain, shortcut: shortcut, action: onAdd)
+                .help("Add Word")
+        }
     }
 }

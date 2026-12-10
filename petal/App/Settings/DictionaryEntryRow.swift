@@ -35,16 +35,15 @@ struct DictionaryEntryRow: View {
             .fontWeight(.semibold)
             .accessibilityLabel("Written As")
 
-            Button(action: onDelete) {
-                Image(systemName: "minus.circle.fill")
-                    .symbolRenderingMode(.hierarchical)
-                    .foregroundStyle(.red)
-            }
-            .buttonStyle(.borderless)
-            .padding(.trailing, 6)
+            DictionaryKeyHint(
+                title: "Delete",
+                keys: ["⌘", "⌫"],
+                style: .destructive,
+                shortcut: isActive ? KeyboardShortcut(.delete, modifiers: .command) : nil,
+                action: onDelete
+            )
             .frame(width: DictionaryLayout.accessoryWidth, alignment: .trailing)
-            .opacity(isHovering ? 1 : 0)
-            .help("Delete")
+            .opacity(isActive || isHovering ? 1 : 0)
             .accessibilityLabel("Delete \(entry.word)")
         }
         .textFieldStyle(.plain)
@@ -53,7 +52,12 @@ struct DictionaryEntryRow: View {
         .padding(.trailing, DictionaryLayout.trailingInset)
         .frame(height: 40)
         .contentShape(.rect)
+        .dictionaryRowHighlight(isActive)
         .onHover { isHovering = $0 }
         .animation(.easeOut(duration: 0.12), value: isHovering)
+    }
+
+    private var isActive: Bool {
+        focus.wrappedValue == .heard(entry.id) || focus.wrappedValue == .word(entry.id)
     }
 }
