@@ -1,9 +1,10 @@
+import AppFeature
 import Shared
 import SwiftUI
 
 struct DictionaryEntryRow: View {
     let entry: DictionaryEntry
-    var focus: FocusState<DictionaryField?>.Binding
+    var focus: FocusState<DictionaryModel.Field?>.Binding
     let onHeardChanged: (String) -> Void
     let onWordChanged: (String) -> Void
     let onDelete: () -> Void
@@ -26,13 +27,13 @@ struct DictionaryEntryRow: View {
                 .accessibilityHidden(true)
 
             TextField(
-                "Written",
+                "Written As",
                 text: Binding(get: { entry.word }, set: onWordChanged),
                 prompt: Text("Petal")
             )
             .focused(focus, equals: .word(entry.id))
             .fontWeight(.semibold)
-            .accessibilityLabel("Written")
+            .accessibilityLabel("Written As")
 
             Button(action: onDelete) {
                 Image(systemName: "minus.circle.fill")
@@ -40,13 +41,16 @@ struct DictionaryEntryRow: View {
                     .foregroundStyle(.red)
             }
             .buttonStyle(.borderless)
+            .padding(.trailing, 6)
+            .frame(width: DictionaryLayout.accessoryWidth, alignment: .trailing)
             .opacity(isHovering ? 1 : 0)
             .help("Delete")
             .accessibilityLabel("Delete \(entry.word)")
         }
         .textFieldStyle(.plain)
         .autocorrectionDisabled()
-        .padding(.horizontal, 14)
+        .padding(.leading, 14)
+        .padding(.trailing, DictionaryLayout.trailingInset)
         .frame(height: 40)
         .contentShape(.rect)
         .onHover { isHovering = $0 }

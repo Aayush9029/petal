@@ -178,6 +178,27 @@ struct AppFeatureTranscriptionTests {
         expectNoDifference(commits.value.map(\.transcript), ["I dictate with Petal."])
     }
 
+    @Test
+    func `the draft row adds a complete word at the top and starts a new draft`() {
+        let model = DictionaryModel()
+        model.draftHeard = "open ai"
+        model.focus = .draftHeard
+
+        #expect(model.draftHint == .tab)
+        model.addButtonTapped()
+        #expect(model.focus == .draftWord)
+        #expect(model.entries.count == 1)
+
+        model.draftWord = " OpenAI "
+        #expect(model.draftHint == .add(enabled: true))
+        model.addButtonTapped()
+
+        expectNoDifference(model.entries.map(\.word), ["OpenAI", "Petal"])
+        expectNoDifference(model.entries.first?.soundsLike, "open ai")
+        expectNoDifference([model.draftHeard, model.draftWord], ["", ""])
+        #expect(model.focus == .draftHeard)
+    }
+
     private func makeModel(with entry: TranscriptHistoryEntry? = nil) -> AppModel {
         let model = AppModel()
         model.$hasCompletedSetup.withLock { $0 = true }

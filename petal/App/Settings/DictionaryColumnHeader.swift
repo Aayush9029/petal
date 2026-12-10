@@ -7,14 +7,15 @@ struct DictionaryColumnHeader: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             Color.clear
                 .frame(width: 12, height: 1)
-            Text("Written")
+            Text("Written As")
                 .frame(maxWidth: .infinity, alignment: .leading)
             Color.clear
-                .frame(width: 16, height: 1)
+                .frame(width: DictionaryLayout.accessoryWidth, height: 1)
         }
         .font(.caption.weight(.semibold))
         .foregroundStyle(.secondary)
-        .padding(.horizontal, 14)
+        .padding(.leading, 14)
+        .padding(.trailing, DictionaryLayout.trailingInset)
         .accessibilityHidden(true)
     }
 }

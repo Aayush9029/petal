@@ -8,10 +8,23 @@ import Shared
 @MainActor
 @Observable
 public final class DictionaryModel {
+    public enum Field: Hashable, Sendable {
+        case draftHeard
+        case draftWord
+        case heard(DictionaryEntry.ID)
+        case word(DictionaryEntry.ID)
+    }
+
+    public enum DraftHint: Equatable, Sendable {
+        case tab
+        case add(enabled: Bool)
+    }
+
     @ObservationIgnored @Shared(.transcriptDictionary) public var entries: IdentifiedArrayOf<DictionaryEntry>
     public var searchText = ""
-    /// The entry whose word field takes keyboard focus, for example a new entry.
-    public var focusedEntryID: DictionaryEntry.ID?
+    public var draftHeard = ""
+    public var draftWord = ""
+    public var focus: Field?
 
     @ObservationIgnored @Dependency(\.uuid) private var uuid
 
@@ -21,15 +34,36 @@ public final class DictionaryModel {
         entries.filter { $0.matches(searchText) }
     }
 
+    public var canAddDraft: Bool {
+        !draftHeard.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !draftWord.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    public var draftHint: DraftHint {
+        if !canAddDraft, focus == .draftHeard { return .tab }
+        return .add(enabled: canAddDraft)
+    }
+
+    public func onAppear() {
+        if focus == nil { focus = .draftHeard }
+    }
+
+    /// The draft button and ⌘↩ both come here. Until the draft is complete, it moves focus to the empty field.
     public func addButtonTapped() {
-        searchText = ""
-        if let blank = entries.first(where: { !$0.isValid && $0.aliases.isEmpty }) {
-            focusedEntryID = blank.id
+        guard canAddDraft else {
+            focus = draftHeard.trimmingCharacters(in: .whitespaces).isEmpty ? .draftHeard : .draftWord
             return
         }
-        let entry = DictionaryEntry(id: DictionaryEntry.ID(uuid()))
+        let entry = DictionaryEntry(
+            id: DictionaryEntry.ID(uuid()),
+            word: draftWord.trimmingCharacters(in: .whitespacesAndNewlines),
+            soundsLike: draftHeard.trimmingCharacters(in: .whitespacesAndNewlines)
+        )
         $entries.withLock { _ = $0.insert(entry, at: 0) }
-        focusedEntryID = entry.id
+        draftHeard = ""
+        draftWord = ""
+        searchText = ""
+        focus = .draftHeard
     }
 
     public func wordChanged(_ id: DictionaryEntry.ID, to word: String) {
@@ -42,12 +76,12 @@ public final class DictionaryModel {
 
     public func deleteButtonTapped(_ id: DictionaryEntry.ID) {
         $entries.withLock { _ = $0.remove(id: id) }
-        if focusedEntryID == id { focusedEntryID = nil }
+        if focus == .heard(id) || focus == .word(id) { focus = .draftHeard }
     }
 
-    /// An entry with no word does nothing, so it goes when the user leaves the pane.
+    /// An entry whose word the user erased does nothing, so it goes when the user leaves the pane.
     public func onDisappear() {
-        focusedEntryID = nil
+        focus = nil
         $entries.withLock { $0.removeAll { !$0.isValid } }
     }
 }
