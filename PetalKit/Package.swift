@@ -360,6 +360,7 @@ let package = Package(
             dependencies: [
                 .dependenciesTestSupport,
                 .customDump,
+                .keyboardShortcuts,
                 .shared,
                 .ui,
                 .modelDownloadFeature,
