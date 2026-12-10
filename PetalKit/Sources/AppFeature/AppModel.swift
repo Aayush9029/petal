@@ -55,6 +55,7 @@ public final class AppModel {
     @ObservationIgnored @Shared(.modelCatalog) var modelCatalog: IdentifiedArrayOf<ModelCatalogEntry>
     @ObservationIgnored @Shared(.cleanupRoutes) var cleanupRoutes: IdentifiedArrayOf<CleanupRoute>
     @ObservationIgnored @Shared(.cleanupFallbackAction) var cleanupFallbackAction: CleanupRoute.Action
+    @ObservationIgnored @SharedReader(.transcriptDictionary) var transcriptDictionary: IdentifiedArrayOf<DictionaryEntry>
 
     let modelDownloadViewModel: ModelDownloadModel
     let cleanupDownload = LocalCleanupDownloadModel()

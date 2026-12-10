@@ -6,6 +6,7 @@ extension SettingsTab {
         switch self {
         case .general: "General"
         case .transcription: "Models"
+        case .dictionary: "Dictionary"
         case .intelligence: "Intelligence"
         case .router: "Router"
         case .recording: "Recording"
@@ -18,6 +19,7 @@ extension SettingsTab {
         switch self {
         case .general: "gearshape"
         case .transcription: "cube"
+        case .dictionary: "character.book.closed"
         case .intelligence: "sparkles"
         case .router: "arrow.triangle.branch"
         case .recording: "mic"
@@ -30,6 +32,7 @@ extension SettingsTab {
         switch self {
         case .general: .indigo
         case .transcription: .purple
+        case .dictionary: .green
         case .intelligence: .blue
         case .router: .teal
         case .recording: .pink

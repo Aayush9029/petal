@@ -241,7 +241,7 @@ extension AppModel {
                 }
                 stopTranscriptionProgressTracking()
                 await floatingCapsuleClient.updateTranscriptionProgress(1)
-                return text
+                return TranscriptDictionary.apply(transcriptDictionary, to: text)
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
@@ -258,7 +258,7 @@ extension AppModel {
             estimatedTranscriptionRTF = 0.75 * estimatedTranscriptionRTF + 0.25 * duration / elapsed
         }
         await floatingCapsuleClient.updateTranscriptionProgress(1)
-        return text
+        return TranscriptDictionary.apply(transcriptDictionary, to: text)
     }
 
     private func noSpeechDetected() async {

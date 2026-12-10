@@ -145,6 +145,39 @@ struct AppFeatureTranscriptionTests {
         #expect(!FileManager.default.fileExists(atPath: audio.path))
     }
 
+    @Test
+    func `the dictionary spells a misheard word the user's way, only as a whole word`() {
+        let entries = [
+            DictionaryEntry(id: .init(UUID(0)), word: "Petal", soundsLike: "pedal, petals app"),
+            DictionaryEntry(id: .init(UUID(1)), word: "OpenAI", soundsLike: "open ai"),
+        ]
+
+        expectNoDifference(
+            TranscriptDictionary.apply(entries, to: "Pedal and the petals app use Open  AI, not pedals or openair."),
+            "Petal and the Petal use OpenAI, not pedals or openair."
+        )
+    }
+
+    @Test(.dependencies { $0.transcriptionClient.transcribe = { _, _, _ in "I dictate with pedal." } })
+    func `a new install hears pedal and writes Petal in the saved transcript`() async throws {
+        let commits = LockIsolated<[AppendEntryRequest]>([])
+        let entry = historyEntry()
+        let model = withDependencies {
+            $0.historyClient.historyAudioURL = { _ in URL.temporaryDirectory.appending(path: "original.wav") }
+            $0.historyClient.persistArtifacts = { _ in PersistedArtifacts(transcriptRelativePath: "transcripts/new.txt") }
+            $0.historyClient.appendEntry = { request in
+                commits.withValue { $0.append(request) }
+                return request.currentDays
+            }
+        } operation: {
+            makeModel(with: entry)
+        }
+
+        await model.reprocessTranscriptHistoryButtonTapped(entry.id, cleansUp: false)
+
+        expectNoDifference(commits.value.map(\.transcript), ["I dictate with Petal."])
+    }
+
     private func makeModel(with entry: TranscriptHistoryEntry? = nil) -> AppModel {
         let model = AppModel()
         model.$hasCompletedSetup.withLock { $0 = true }

@@ -57,7 +57,7 @@ struct HistoryPane: View {
             .frame(maxHeight: .infinity, alignment: .top)
             .padding(.horizontal, SettingsLayout.contentPadding)
 
-            HistorySearchField(text: $searchText)
+            SettingsSearchField(prompt: "Search recordings", text: $searchText)
                 .frame(maxWidth: 360)
                 .padding(.horizontal, 26)
                 .padding(.bottom, 12)

@@ -133,6 +133,7 @@ public final class SettingsViewModel {
     public let downloadModel: ModelDownloadModel
     public let cleanupDownload: LocalCleanupDownloadModel
     public let history: HistoryLibraryModel
+    public let dictionary: DictionaryModel
     public private(set) var reprocessingHistoryEntryID: UUID?
     public let cloudCleanup: CloudCleanupModel
     public let router: RouterModel
@@ -148,6 +149,7 @@ public final class SettingsViewModel {
         downloadModel = appModel.modelDownloadViewModel
         cleanupDownload = appModel.cleanupDownload
         history = withDependencies(from: appModel) { HistoryLibraryModel() }
+        dictionary = withDependencies(from: appModel) { DictionaryModel() }
         cloudCleanup = appModel.cloudCleanup
         router = appModel.router
         self.appModel = appModel

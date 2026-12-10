@@ -14,6 +14,7 @@ struct SettingsView: View {
                     sidebarRow(.general)
                     sidebarRow(.recording)
                     sidebarRow(.transcription)
+                    sidebarRow(.dictionary)
                     sidebarRow(.intelligence)
                     sidebarRow(.router)
                 }
@@ -61,6 +62,8 @@ struct SettingsView: View {
             GeneralPane(viewModel: viewModel)
         case .transcription:
             TranscriptionPane(viewModel: viewModel)
+        case .dictionary:
+            DictionaryPane(model: viewModel.dictionary)
         case .intelligence:
             IntelligencePane(viewModel: viewModel) { selectedTab = .router }
         case .router:
