@@ -13,6 +13,8 @@ struct TranscriptWindow: Equatable, Sendable {
         static let sideInset: CGFloat = 20
         static let topInset: CGFloat = 13
         static let bottomInset: CGFloat = 1
+        /// Shorter than `topInset`, so the glass edge never dims resting words.
+        static let edgeFade: CGFloat = 10
         static let maxFootprint = CGSize(
             width: maxLineWidth + 2 * sideInset,
             height: CGFloat(visibleLines) * lineHeight + topInset + bottomInset

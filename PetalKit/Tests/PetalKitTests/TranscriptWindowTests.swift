@@ -195,4 +195,28 @@ import Testing
         #expect(window.footprint == .zero)
         #expect(window.lines.isEmpty)
     }
+
+    @Test func typesetterBreaksAtWords() {
+        let text = "The quick brown fox jumps over the lazy dog and keeps running through the long grass until the sun 🌅 goes down"
+        var window = TranscriptWindow()
+        window.update(text, cutting: TranscriptWindow.typeset)
+
+        #expect(window.lines.count == 3)
+        #expect(window.lines.allSatisfy { $0.width > Metrics.maxLineWidth / 2 && $0.width <= Metrics.maxLineWidth })
+        #expect(Self.held(window.lines) == text)
+    }
+
+    @Test func typesetterWrapsScriptsWithoutSpaces() {
+        let text = String(repeating: "今日はいい天気ですね。", count: 8)
+        let cuts = TranscriptWindow.typeset(text[...])
+        #expect(cuts.count > Metrics.visibleLines)
+        #expect(cuts.allSatisfy { $0.width <= Metrics.maxLineWidth })
+        #expect(cuts.last?.end == text.endIndex)
+
+        var window = TranscriptWindow()
+        window.update(text, cutting: TranscriptWindow.typeset)
+        #expect(window.footprint == Metrics.maxFootprint)
+        #expect(text.hasSuffix(window.lines.map(Self.shown).joined()))
+        #expect(window.lines.last?.fresh.isEmpty == false)
+    }
 }

@@ -33,6 +33,9 @@ struct CapsuleTimeline: Equatable, Sendable {
 
     var isPresented: Bool { presentedAt != nil && dismissedAt == nil }
 
+    /// Where the row's width is heading. The stage sizes the waveforms from this.
+    var targetWidth: CGFloat { width.to }
+
     var lastEventTime: Double {
         [
             presentedAt, dismissedAt, pulseAt, width.start, height.start, loft.start, split.start,

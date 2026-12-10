@@ -59,6 +59,10 @@ extension FloatingCapsuleState.Phase {
         }
     }
 
+    var showsTranscript: Bool {
+        self == .recording || self == .confirmCancel || isProcessing
+    }
+
     var capsuleGlow: SIMD3<Double> {
         switch self {
         case .hidden, .recording, .confirmCancel:

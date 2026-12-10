@@ -633,4 +633,32 @@ import Testing
         model.reserve(37)
         #expect(model.samples.count == 60)
     }
+
+    @Test func transcriptShowsInTheSixPhases() {
+        let shown: [FloatingCapsuleState.Phase] = [
+            .recording, .confirmCancel, .trimming, .speeding, .transcribing, .refining,
+        ]
+        let others: [FloatingCapsuleState.Phase] = [
+            .hidden, .copiedToClipboard, .accessibilityPrompt, .accessibilityEnabled, .error("x"),
+        ]
+        #expect(shown.allSatisfy { $0.showsTranscript })
+        #expect(!others.contains { $0.showsTranscript })
+    }
+
+    @Test func transcriptToneFollowsThePhase() {
+        typealias Tone = CapsuleTranscriptView.Tone
+        func tone(_ phase: FloatingCapsuleState.Phase, time: Double = 0, reduceMotion: Bool = false) -> Tone {
+            Tone(phase: phase, time: time, reduceMotion: reduceMotion)
+        }
+        #expect(tone(.recording) == .live)
+        #expect(tone(.confirmCancel, reduceMotion: true) == .live)
+        #expect(tone(.trimming) == .dimmed)
+        #expect(tone(.speeding) == .dimmed)
+        #expect(tone(.transcribing, time: 3) == .dimmed)
+        #expect(tone(.copiedToClipboard) == .dimmed)
+        #expect(tone(.refining) == .refining(sweep: 0))
+        #expect(tone(.refining, time: Tone.sweepPeriod / 2) == .refining(sweep: 0.5))
+        #expect(tone(.refining, time: Tone.sweepPeriod * 2.5) == .refining(sweep: 0.5))
+        #expect(tone(.refining, time: 2, reduceMotion: true) == .refining(sweep: nil))
+    }
 }
