@@ -198,7 +198,7 @@ struct CapsuleStage: View {
     @ViewBuilder
     private func phaseView(_ phase: FloatingCapsuleState.Phase) -> some View {
         if phase == .recording {
-            CapsuleRecordingPill(level: state.level, interaction: interaction) {
+            CapsuleRecordingPill(level: state.level, bars: WaveformMetrics.capsuleBars, interaction: interaction) {
                 guard interaction != .submitted else { return }
                 interaction = .submitted
                 state.onRecordingTapped?()

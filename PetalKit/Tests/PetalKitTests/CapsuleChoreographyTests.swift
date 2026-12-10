@@ -599,4 +599,38 @@ import Testing
             tall.contains(CGPoint(x: 0.5, y: y)) && tall.contains(CGPoint(x: 289.5, y: y))
         })
     }
+
+    @Test func rowBarsKeepTheDefaultMargin() {
+        #expect(WaveformMetrics.capsuleBars(forRowWidth: size.width) == 37)
+        #expect(WaveformMetrics.capsuleBars(forRowWidth: tallest.width) == 60)
+        #expect(WaveformMetrics.capsuleBars(forRowWidth: 120) == 37)
+        for width in stride(from: size.width, through: 400, by: 0.5) {
+            let bars = WaveformMetrics.capsuleBars(forRowWidth: width)
+            let drawn = WaveformMetrics.floating.width(bars: bars)
+            #expect(drawn <= width - 52 && drawn > width - 56)
+            #expect(WaveformMetrics.floatingRecording.width(bars: bars) == drawn)
+        }
+    }
+
+    @MainActor
+    @Test func waveformKeepsItsNewestSamplesWhenBarsGrow() async {
+        let model = LiveWaveformModel(sampleCount: 37)
+        model.updateLevel(0.8)
+        let sampling = Task { await model.run(sampleInterval: .milliseconds(1)) }
+        for _ in 0..<2000 where model.samples.allSatisfy({ $0 == 0 }) {
+            try? await Task.sleep(for: .milliseconds(1))
+        }
+        sampling.cancel()
+        await sampling.value
+        let heard = model.samples
+        #expect(heard.contains { $0 > 0 })
+
+        model.reserve(60)
+        #expect(model.samples.count == 60)
+        #expect(Array(model.samples.suffix(37)) == heard)
+        #expect(model.samples.prefix(23).allSatisfy { $0 == 0 })
+
+        model.reserve(37)
+        #expect(model.samples.count == 60)
+    }
 }
