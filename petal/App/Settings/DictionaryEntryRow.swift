@@ -5,8 +5,8 @@ import SwiftUI
 struct DictionaryEntryRow: View {
     let entry: DictionaryEntry
     var focus: FocusState<DictionaryModel.Field?>.Binding
-    let onHeardChanged: (String) -> Void
-    let onWordChanged: (String) -> Void
+    @Binding var heard: String
+    @Binding var word: String
     let onDelete: () -> Void
     @State private var isHovering = false
 
@@ -14,7 +14,7 @@ struct DictionaryEntryRow: View {
         HStack(spacing: 10) {
             TextField(
                 "Heard",
-                text: Binding(get: { entry.soundsLike }, set: onHeardChanged),
+                text: $heard,
                 prompt: Text("pedal, peddle")
             )
             .focused(focus, equals: .heard(entry.id))
@@ -28,7 +28,7 @@ struct DictionaryEntryRow: View {
 
             TextField(
                 "Written As",
-                text: Binding(get: { entry.word }, set: onWordChanged),
+                text: $word,
                 prompt: Text("Petal")
             )
             .focused(focus, equals: .word(entry.id))
@@ -39,7 +39,7 @@ struct DictionaryEntryRow: View {
                 title: "Delete",
                 keys: ["⌘", "⌫"],
                 style: .destructive,
-                shortcut: isActive ? KeyboardShortcut(.delete, modifiers: .command) : nil,
+                shortcut: nil,
                 action: onDelete
             )
             .frame(width: DictionaryLayout.accessoryWidth, alignment: .trailing)

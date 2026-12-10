@@ -211,6 +211,10 @@ struct AppFeatureTranscriptionTests {
         model.deleteButtonTapped(first)
         #expect(model.focus == .heard(second))
 
+        model[word: first] = "OpenAI"
+        model[heard: first] = "open ai"
+        expectNoDifference(model.entries.ids.elements, [second])
+
         model.draftHeard = "pedal"
         model.draftWord = "Petal"
         model.addButtonTapped()

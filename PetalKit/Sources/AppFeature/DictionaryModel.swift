@@ -78,12 +78,27 @@ public final class DictionaryModel {
         focus = .draftHeard
     }
 
-    public func wordChanged(_ id: DictionaryEntry.ID, to word: String) {
-        $entries.withLock { $0[id: id]?.word = word }
+    /// A text field sends its text again during view updates, and a row being deleted can send
+    /// stale text. The setters ignore a missing row and an unchanged value, so neither starts an update.
+    public subscript(heard id: DictionaryEntry.ID) -> String {
+        get { entries[id: id]?.soundsLike ?? "" }
+        set {
+            guard let entry = entries[id: id], entry.soundsLike != newValue else { return }
+            $entries.withLock { $0[id: id]?.soundsLike = newValue }
+        }
     }
 
-    public func soundsLikeChanged(_ id: DictionaryEntry.ID, to soundsLike: String) {
-        $entries.withLock { $0[id: id]?.soundsLike = soundsLike }
+    public subscript(word id: DictionaryEntry.ID) -> String {
+        get { entries[id: id]?.word ?? "" }
+        set {
+            guard let entry = entries[id: id], entry.word != newValue else { return }
+            $entries.withLock { $0[id: id]?.word = newValue }
+        }
+    }
+
+    public func deleteShortcutPressed() {
+        guard let id = focusedEntryID else { return }
+        deleteButtonTapped(id)
     }
 
     /// Focus moves to the next visible row, so ⌘⌫ can delete one row after another.
