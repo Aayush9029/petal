@@ -177,7 +177,7 @@ private final class LiveFloatingCapsuleRuntime: NSObject {
     }
 
     func updateLiveTranscript(_ text: String) {
-        guard state.phase == .recording || state.phase == .confirmCancel else { return }
+        guard text.isEmpty || state.phase == .recording || state.phase == .confirmCancel else { return }
         state.liveTranscript = text
         resizePanel()
     }

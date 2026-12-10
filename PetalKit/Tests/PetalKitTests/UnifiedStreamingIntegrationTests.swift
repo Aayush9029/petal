@@ -45,7 +45,10 @@ private func runUnifiedStreamingIntegration() async throws {
         }
     }
     do {
-        try await Task.sleep(for: .seconds(8))
+        let deadline = ContinuousClock.now + .seconds(30)
+        while await updates.count < 2, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(100))
+        }
         #expect(await updates.count > 1, "Partials must arrive before recording stops")
         if let path = ProcessInfo.processInfo.environment["PETAL_STREAMING_SCREENSHOT_PATH"] {
             let view = try #require(NSApp.windows.first(where: {
@@ -63,6 +66,10 @@ private func runUnifiedStreamingIntegration() async throws {
         let first = await updates.first ?? ""
         #expect(!text.isEmpty)
         #expect(text.hasPrefix(first))
+        // The flush must keep the words spoken after the last partial.
+        if let ending = ProcessInfo.processInfo.environment["PETAL_E2E_AUDIO_FINAL_WORDS"] {
+            #expect(text.localizedCaseInsensitiveContains(ending))
+        }
         print("Petal Unified integration: \(await updates.count) partials; final: \(text)")
     } catch {
         task.cancel()

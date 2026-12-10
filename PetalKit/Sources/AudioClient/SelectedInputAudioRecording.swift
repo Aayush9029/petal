@@ -15,9 +15,15 @@ final class SelectedInputAudioRecording: NSObject, AVCaptureAudioDataOutputSampl
     private var levelHandler: @Sendable (Double) -> Void = { _ in }
     private var levelProcessor = LevelProcessor()
     private var sampleProducer: AudioSampleProducer?
+    private var onInterruption: @Sendable () -> Void = {}
     private var didStartWriting = false
     private var isStopping = false
-    private var runtimeErrorObserver: (any NSObjectProtocol)?
+    private var isInterrupted = false
+    /// The encoder can briefly refuse input. Buffers wait here instead of leaving a gap in the recording.
+    private var pendingWrites: [CMSampleBuffer] = []
+    private var droppedWrites = 0
+    private static let pendingWriteLimit = 400
+    private var observers: [any NSObjectProtocol] = []
 
     init(
         device: AVCaptureDevice,
@@ -53,16 +59,34 @@ final class SelectedInputAudioRecording: NSObject, AVCaptureAudioDataOutputSampl
 
         // startRunning reports its failures only through this notification.
         let deviceName = device.localizedName
-        runtimeErrorObserver = NotificationCenter.default.addObserver(
+        let runtimeError = NotificationCenter.default.addObserver(
             forName: AVCaptureSession.runtimeErrorNotification, object: session, queue: nil
-        ) { notification in
+        ) { [weak self] notification in
             let error = notification.userInfo?[AVCaptureSessionErrorKey] as? Error
             audioCaptureLogger.error("Capture session error on \(deviceName, privacy: .public): \(error?.localizedDescription ?? "unknown", privacy: .public)")
+            self?.interrupt(error ?? AudioClientError.failedToStart)
         }
+        let disconnected = NotificationCenter.default.addObserver(
+            forName: AVCaptureDevice.wasDisconnectedNotification, object: device, queue: nil
+        ) { [weak self] _ in
+            audioCaptureLogger.error("Capture device disconnected: \(deviceName, privacy: .public)")
+            self?.interrupt(AudioClientError.failedToStart)
+        }
+        observers = [runtimeError, disconnected]
     }
 
     deinit {
-        if let runtimeErrorObserver { NotificationCenter.default.removeObserver(runtimeErrorObserver) }
+        for observer in observers { NotificationCenter.default.removeObserver(observer) }
+    }
+
+    /// Ends the live stream so recognition retries the saved audio, and tells the app to stop the recording.
+    private func interrupt(_ error: any Error) {
+        captureQueue.async { [self] in
+            guard didStartWriting, !isStopping, !isInterrupted else { return }
+            isInterrupted = true
+            sampleProducer?.finish(throwing: error)
+            onInterruption()
+        }
     }
 
     static func makeWriter(outputURL: URL) throws -> (AVAssetWriter, AVAssetWriterInput) {
@@ -84,12 +108,14 @@ final class SelectedInputAudioRecording: NSObject, AVCaptureAudioDataOutputSampl
 
     func start(
         levelHandler: @escaping @Sendable (Double) -> Void,
-        sampleProducer: AudioSampleProducer? = nil
+        sampleProducer: AudioSampleProducer? = nil,
+        onInterruption: @escaping @Sendable () -> Void = {}
     ) throws {
         guard streaming == (sampleProducer != nil) else { throw AudioClientError.invalidStreamFormat }
         captureQueue.sync {
             self.levelHandler = levelHandler
             self.sampleProducer = sampleProducer
+            self.onInterruption = onInterruption
         }
         session.startRunning()
         guard session.isRunning else {
@@ -107,6 +133,11 @@ final class SelectedInputAudioRecording: NSObject, AVCaptureAudioDataOutputSampl
                 throw AudioClientError.failedToStart
             }
 
+            drainPendingWrites(waitingUpTo: .seconds(1))
+            if droppedWrites > 0 || !pendingWrites.isEmpty {
+                audioCaptureLogger.error("Recording lost \(self.droppedWrites + self.pendingWrites.count, privacy: .public) audio buffers")
+            }
+            pendingWrites.removeAll()
             writerInput.markAsFinished()
             let semaphore = DispatchSemaphore(value: 0)
             writer.finishWriting {
@@ -134,6 +165,7 @@ final class SelectedInputAudioRecording: NSObject, AVCaptureAudioDataOutputSampl
             isStopping = true
             sampleProducer?.finish(throwing: CancellationError())
             if didStartWriting { writer.cancelWriting() }
+            pendingWrites.removeAll()
         }
     }
 
@@ -151,9 +183,12 @@ final class SelectedInputAudioRecording: NSObject, AVCaptureAudioDataOutputSampl
             didStartWriting = true
         }
 
-        if writerInput.isReadyForMoreMediaData {
-            writerInput.append(sampleBuffer)
+        pendingWrites.append(sampleBuffer)
+        if pendingWrites.count > Self.pendingWriteLimit {
+            pendingWrites.removeFirst()
+            droppedWrites += 1
         }
+        drainPendingWrites()
 
         if let channel = connection.audioChannels.first {
             let normalized = LevelProcessor.normalizePower(channel.averagePowerLevel)
@@ -161,6 +196,19 @@ final class SelectedInputAudioRecording: NSObject, AVCaptureAudioDataOutputSampl
             let handler = levelHandler
             DispatchQueue.main.async {
                 handler(smoothed)
+            }
+        }
+    }
+
+    private func drainPendingWrites(waitingUpTo limit: Duration = .zero) {
+        let deadline = ContinuousClock.now + limit
+        while !pendingWrites.isEmpty, writer.status == .writing {
+            if writerInput.isReadyForMoreMediaData {
+                guard writerInput.append(pendingWrites.removeFirst()) else { return }
+            } else if ContinuousClock.now < deadline {
+                Thread.sleep(forTimeInterval: 0.005)
+            } else {
+                return
             }
         }
     }

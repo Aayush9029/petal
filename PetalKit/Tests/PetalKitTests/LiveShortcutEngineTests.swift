@@ -233,6 +233,19 @@ struct LiveShortcutEngineTests {
         for await event in stream { events.append(event) }
         return events
     }
+
+    @Test
+    func `a hot key press while the event tap still holds a press abandons the tap's press first`() async {
+        let events = await reported {
+            engine.serve([.dictate: Self.optionSpace], accessibilityGranted: true)
+            system.emit?([.pressed(.dictate, at: 0)])
+            system.keyDown(Self.optionSpaceKeys)
+            system.emit?([.abandoned(.dictate)])
+            system.keyUp(Self.optionSpaceKeys)
+        }
+
+        #expect(events.map(Edge.init) == [.pressed, .abandoned, .pressed, .released])
+    }
 }
 
 private enum Edge: Equatable {

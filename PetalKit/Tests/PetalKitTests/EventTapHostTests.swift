@@ -413,6 +413,32 @@ struct EventTapHostTests {
         rig.wait(for: "the press after the tap is enabled again") { !$0.events.isEmpty }
         #expect(rig.events == [.pressed(.dictate, at: rig.now)])
     }
+
+    @Test
+    func `a release that the tap never saw ends a held trigger on the next serve of the same trigger`() {
+        rig.serve(.aTwice)
+        rig.keyDown(kVK_ANSI_A)
+        rig.keyUp(kVK_ANSI_A)
+        rig.keyDown(kVK_ANSI_A)
+        rig.keyUpUnseen(kVK_ANSI_A)
+
+        rig.serve(.aTwice)
+
+        #expect(rig.events == [.pressed(.dictate, at: rig.now), .released(.dictate, at: rig.now)])
+    }
+
+    @Test
+    func `granting Accessibility during a held chord passes the release whose key-down reached the app`() {
+        rig.system.update { $0.canListen = true }
+        rig.serve(.rightOptionSpace, accessibilityGranted: false)
+        rig.press(.rightOption)
+        #expect(rig.keyDown(kVK_Space) == .pass)
+
+        rig.serve(.rightOptionSpace)
+
+        #expect(rig.taps.map(\.options) == [.listenOnly, .defaultTap])
+        #expect(rig.keyUp(kVK_Space) == .pass)
+    }
 }
 
 private func mask(_ types: CGEventType...) -> CGEventMask {

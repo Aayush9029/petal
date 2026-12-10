@@ -512,6 +512,33 @@ struct AppFeatureRecordingTests {
         }
     }
 
+    @Test
+    func `a microphone that stops during a recording ends it and transcribes the captured speech`() async {
+        let transcribed = Mutex(0)
+        let model = makeModel {
+            $0.continuousClock = ImmediateClock()
+            $0.logClient.error = { _, _ in }
+            $0.audioClient.isRecording = { true }
+            $0.audioClient.stopRecording = { FileManager.default.temporaryDirectory.appending(path: UUID().uuidString) }
+            $0.systemContextClient.focusedApp = { nil }
+            $0.transcriptionClient.audioDurationSeconds = { _ in 1 }
+            $0.transcriptionClient.transcribe = { _, _, _ in
+                transcribed.withLock { $0 += 1 }
+                return ""
+            }
+            $0.historyClient.persistArtifacts = { _ in nil }
+            $0.historyClient.appendEntry = { $0.currentDays }
+        }
+        await model.pushToTalkKeyDown(at: pressTime)
+        await model.pushToTalkKeyUp(at: pressTime.addingTimeInterval(0.1))
+        expectNoDifference(model.sessionState, .recording)
+
+        await model.audioInputInterrupted()
+
+        #expect(transcribed.withLock { $0 } == 1)
+        expectNoDifference(model.sessionState, .idle)
+    }
+
     private func makeModel(_ configure: (inout DependencyValues) -> Void) -> AppModel {
         withDependencies {
             $0.uuid = .incrementing

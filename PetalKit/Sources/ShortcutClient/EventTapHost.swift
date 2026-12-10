@@ -164,6 +164,8 @@ final class TapSession {
 
     fileprivate func converge() {
         if !disables.allowsTap(at: system.now()) { removeTap() }
+        // During Secure Input the tap sees no key-up, so a serve of the same triggers checks that a held trigger is still down.
+        if matcher.isEngaged { resync() }
         let staysForSwallowedKey = tap?.shape.swallows == true && !matcher.canSwallow
         guard staysForSwallowedKey || tap?.shape != wantedShape else { return }
         resync()
@@ -204,9 +206,11 @@ final class TapSession {
         }
         guard let input = system.parse(type, event) else { return .pass }
         let output = matcher.handle(input)
+        let drops = output.swallow && tap?.shape.swallows == true
+        if output.swallow, !drops, case let .keyDown(key, _) = input.kind { matcher.keyPassedThrough(key) }
         report(output.events)
         convergeIfShapeChanged()
-        return output.swallow && tap?.shape.swallows == true ? .drop : .pass
+        return drops ? .drop : .pass
     }
 
     private func convergeIfShapeChanged() {

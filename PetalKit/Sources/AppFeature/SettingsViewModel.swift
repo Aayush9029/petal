@@ -325,4 +325,10 @@ public final class SettingsViewModel {
     public func pasteLastTranscriptionShortcutRecorded() {
         appModel.shortcutRecorded()
     }
+
+    public func showLiveTranscriptToggled(_ isOn: Bool) {
+        $showLiveTranscript.withLock { $0 = isOn }
+        guard !isOn else { return }
+        Task { await appModel.hideLiveTranscript() }
+    }
 }

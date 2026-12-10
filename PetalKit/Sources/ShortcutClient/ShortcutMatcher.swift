@@ -69,6 +69,15 @@ struct ShortcutMatcher {
         !swallowedKeys.isEmpty
     }
 
+    var isEngaged: Bool {
+        slots.values.contains(where: \.isEngaged)
+    }
+
+    /// A listen-only tap cannot drop a key-down, so the front app owns that key's release.
+    mutating func keyPassedThrough(_ key: KeyCode) {
+        swallowedKeys.remove(key)
+    }
+
     var canSwallow: Bool {
         slots.values.contains { $0.chordKey != nil }
     }

@@ -46,9 +46,9 @@ final class LiveShortcutEngine {
             let boot = Date(timeIntervalSinceNow: -InputEvent.now)
             for event in events {
                 switch event {
-                case let .pressed(action, time): output.yield(.pressed(action, at: boot.addingTimeInterval(time)))
-                case let .released(action, time): output.yield(.released(action, at: boot.addingTimeInterval(time)))
-                case let .abandoned(action): output.yield(.abandoned(action))
+                case let .pressed(action, time): output.yield(.pressed(action, at: boot.addingTimeInterval(time)), from: .eventTap)
+                case let .released(action, time): output.yield(.released(action, at: boot.addingTimeInterval(time)), from: .eventTap)
+                case let .abandoned(action): output.yield(.abandoned(action), from: .eventTap)
                 }
             }
         }
@@ -64,7 +64,7 @@ final class LiveShortcutEngine {
         for (action, slot) in hotKeys where slot.trigger != triggers[action] || !slot.hotKey.isRegistered() {
             slot.hotKey.unregister()
             hotKeys[action] = nil
-            if slot.isDown { output.yield(.abandoned(action)) }
+            if slot.isDown { output.yield(.abandoned(action), from: .hotKey) }
         }
         // The system refuses a hot key that this process already holds, so every removal comes before the first registration.
         for (action, trigger) in triggers where hotKeys[action] == nil {
@@ -82,32 +82,57 @@ final class LiveShortcutEngine {
     private func hotKeyDown(_ action: ShortcutAction) {
         guard let slot = hotKeys[action] else { return }
         let now = Date()
-        if slot.isDown { output.yield(.released(action, at: now)) }
+        if slot.isDown { output.yield(.released(action, at: now), from: .hotKey) }
         hotKeys[action]?.isDown = true
-        output.yield(.pressed(action, at: now))
+        output.yield(.pressed(action, at: now), from: .hotKey)
     }
 
     private func hotKeyUp(_ action: ShortcutAction) {
         guard hotKeys[action]?.isDown == true else { return }
         hotKeys[action]?.isDown = false
-        output.yield(.released(action, at: Date()))
+        output.yield(.released(action, at: Date()), from: .hotKey)
     }
 }
 
+/// The event tap and the hot keys report on different threads. A route change can start a press on one before the other ends its own.
+/// This keeps the `ShortcutEvent` contract across both: a press from a new source abandons the open press of the old one first.
 private final class EventOutput: Sendable {
-    private let continuation = Mutex<AsyncStream<ShortcutEvent>.Continuation?>(nil)
+    enum Source {
+        case eventTap
+        case hotKey
+    }
+
+    private struct State {
+        var continuation: AsyncStream<ShortcutEvent>.Continuation?
+        var openPresses: [ShortcutAction: Source] = [:]
+    }
+
+    private let state = Mutex(State())
 
     func makeStream() -> AsyncStream<ShortcutEvent> {
         let (stream, continuation) = AsyncStream.makeStream(of: ShortcutEvent.self)
-        self.continuation.withLock {
-            $0?.finish()
-            $0 = continuation
+        state.withLock {
+            $0.continuation?.finish()
+            $0.continuation = continuation
+            $0.openPresses = [:]
         }
         return stream
     }
 
-    func yield(_ event: ShortcutEvent) {
-        continuation.withLock { _ = $0?.yield(event) }
+    func yield(_ event: ShortcutEvent, from source: Source) {
+        state.withLock { state in
+            switch event {
+            case let .pressed(action, _):
+                if let open = state.openPresses[action], open != source {
+                    state.continuation?.yield(.abandoned(action))
+                }
+                state.openPresses[action] = source
+            case let .released(action, _), let .abandoned(action):
+                guard state.openPresses[action] == source else { return }
+                state.openPresses[action] = nil
+            }
+            state.continuation?.yield(event)
+        }
     }
 }
 

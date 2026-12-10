@@ -341,6 +341,26 @@ extension AppModel {
         }
     }
 
+    func listenForAudioInterruptions() {
+        let interruptions = audioClient.interruptions()
+        audioInterruptionsTask = Task { [weak self] in
+            for await _ in interruptions {
+                await self?.audioInputInterrupted()
+            }
+        }
+    }
+
+    /// Keeps the speech captured before the microphone stopped.
+    func audioInputInterrupted() async {
+        guard recordingSession != nil, sessionState == .recording, recordingTransition != .ending else { return }
+        logClient.error("AppModel", "The microphone stopped during a recording")
+        await endRecording(.transcribe)
+    }
+
+    func hideLiveTranscript() async {
+        await floatingCapsuleClient.updateLiveTranscript("")
+    }
+
     private func handleShortcutEvent(_ event: ShortcutEvent) async {
         switch event {
         case let .pressed(.dictate, time): await pushToTalkKeyDown(at: time)

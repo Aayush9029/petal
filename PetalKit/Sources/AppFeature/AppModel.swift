@@ -118,6 +118,7 @@ public final class AppModel {
     @ObservationIgnored var cleanupWarmupTask: Task<Void, Never>?
     @ObservationIgnored var pasteLastTranscriptionTask: Task<Void, Never>?
     @ObservationIgnored var shortcutEventsTask: Task<Void, Never>?
+    @ObservationIgnored var audioInterruptionsTask: Task<Void, Never>?
     @ObservationIgnored var isShowingMiniDownload = false
     @ObservationIgnored var recordingSession: RecordingSession?
     @ObservationIgnored var streamingTask: Task<String, any Error>?
@@ -256,6 +257,7 @@ public final class AppModel {
             if hasCompletedSetup, !isRecordingLifecycleBusy, sessionState != .recording { scheduleWarmup() }
         }
         listenForShortcutEvents()
+        listenForAudioInterruptions()
         serveShortcuts()
         listenForPasteLastTranscriptionShortcut()
         registerKeyboardMonitor()
@@ -595,6 +597,7 @@ public final class AppModel {
         permissionMonitorTask?.cancel()
         pasteLastTranscriptionTask?.cancel()
         shortcutEventsTask?.cancel()
+        audioInterruptionsTask?.cancel()
     }
 }
 

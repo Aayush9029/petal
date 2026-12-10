@@ -82,7 +82,7 @@ struct GeneralPane: View {
                     description: "Show your words above the capsule as you speak. Works with models that transcribe live."
                 ) {
                     SettingsSwitch(isOn: viewModel.showLiveTranscript) { value in
-                        viewModel.$showLiveTranscript.withLock { $0 = value }
+                        viewModel.showLiveTranscriptToggled(value)
                     }
                 }
             }

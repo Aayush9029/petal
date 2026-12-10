@@ -3,6 +3,7 @@ import CoreAudio
 import Foundation
 import OSLog
 import Shared
+import Synchronization
 
 let audioCaptureLogger = Logger(subsystem: "com.optimalapps.petal", category: "AudioClient")
 
@@ -26,6 +27,7 @@ final class LiveAudioCaptureRuntime: @unchecked Sendable {
     private var levelHandler: @Sendable (Double) -> Void = { _ in }
     private var levelTimer: DispatchSourceTimer?
     private var levelProcessor = LevelProcessor()
+    private let interruption = Mutex<AsyncStream<Void>.Continuation?>(nil)
 
     init(audioFixtureURL: @escaping @Sendable () -> URL? = LiveAudioCaptureRuntime.e2eAudioFixtureURL) {
         self.audioFixtureURL = audioFixtureURL
@@ -50,6 +52,16 @@ final class LiveAudioCaptureRuntime: @unchecked Sendable {
                     || activeRecording?.isRecording == true)
             }
         }
+    }
+
+    /// One stream for the life of the app. It reports a microphone that stops during a recording.
+    func interruptions() -> AsyncStream<Void> {
+        let (stream, continuation) = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
+        interruption.withLock {
+            $0?.finish()
+            $0 = continuation
+        }
+        return stream
     }
 
     func warmup(streaming: Bool) {
@@ -192,7 +204,9 @@ final class LiveAudioCaptureRuntime: @unchecked Sendable {
         do {
             switch recording {
             case .capture(let capture):
-                try capture.start(levelHandler: levelHandler, sampleProducer: sampleProducer)
+                try capture.start(levelHandler: levelHandler, sampleProducer: sampleProducer) { [weak self] in
+                    self?.interruption.withLock { _ = $0?.yield() }
+                }
             case .recorder(let recorder):
                 guard recorder.record() else { throw AudioClientError.failedToStart }
             }

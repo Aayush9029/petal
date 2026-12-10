@@ -46,6 +46,8 @@ public struct AudioClient: Sendable {
     public var startStreamingRecording: @Sendable (@escaping @Sendable (Double) -> Void) async throws -> AudioSampleStream
     public var stopRecording: @Sendable () async throws -> URL
     public var cancelRecording: @Sendable () async -> Void = {}
+    /// Reports a microphone that stops during a recording, for example a USB microphone that is unplugged.
+    public var interruptions: @Sendable () -> AsyncStream<Void> = { .finished }
     public var unfinishedRecordings: @Sendable () async -> [URL] = { [] }
 }
 
@@ -73,6 +75,9 @@ extension AudioClient: DependencyKey {
             cancelRecording: {
                 await LiveAudioCaptureRuntime.shared.cancelRecording()
             },
+            interruptions: {
+                LiveAudioCaptureRuntime.shared.interruptions()
+            },
             unfinishedRecordings: {
                 await LiveAudioCaptureRuntime.shared.unfinishedRecordings()
             }
@@ -90,6 +95,7 @@ extension AudioClient: TestDependencyKey {
             startStreamingRecording: { _ in AudioSampleStream { $0.finish() } },
             stopRecording: { URL(fileURLWithPath: "/dev/null") },
             cancelRecording: {},
+            interruptions: { .finished },
             unfinishedRecordings: { [] }
         )
     }
