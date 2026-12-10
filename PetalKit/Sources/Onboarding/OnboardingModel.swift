@@ -154,6 +154,7 @@ public final class OnboardingModel {
 
     public var onCompleted: (@MainActor () -> Void)?
     public var onMinimize: (@MainActor () -> Void)?
+    public var onShortcutRecorded: (@MainActor () -> Void)?
 
     @ObservationIgnored @Dependency(\.permissionsClient) private var permissionsClient
     @ObservationIgnored @Dependency(\.foundationModelClient) private var foundationModelClient
@@ -207,7 +208,10 @@ public final class OnboardingModel {
             access(keyPath: \.shortcut)
             return recordingShortcut.current()
         }
-        set { withMutation(keyPath: \.shortcut) { recordingShortcut.record(newValue) } }
+        set {
+            withMutation(keyPath: \.shortcut) { recordingShortcut.record(newValue) }
+            onShortcutRecorded?()
+        }
     }
 
     func welcomeAppeared() async {

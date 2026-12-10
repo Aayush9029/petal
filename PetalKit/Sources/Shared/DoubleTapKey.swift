@@ -9,8 +9,6 @@ public struct DoubleTapKey: Codable, Hashable, Sendable {
         self.isModifier = isModifier
     }
 
-    public static let unconfigured = DoubleTapKey(keyCode: -1, isModifier: false)
-
     public var isConfigured: Bool { keyCode >= 0 }
 
     public var displayName: String {

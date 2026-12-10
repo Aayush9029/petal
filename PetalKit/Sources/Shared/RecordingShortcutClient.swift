@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import Dependencies
 import DependenciesMacros
 import KeyboardShortcuts
@@ -14,45 +15,17 @@ public struct RecordingShortcutClient: Sendable {
 extension RecordingShortcutClient: DependencyKey {
     public static let liveValue = Self(
         current: {
-            @SharedReader(.shortcutTriggerMode) var mode
-            switch mode {
-            case .combo:
-                guard let combo = KeyboardShortcuts.getShortcut(for: .pushToTalk) else { return .unconfigured }
-                var names: [String] = []
-                if combo.modifiers.contains(.control) { names.append("⌃") }
-                if combo.modifiers.contains(.option) { names.append("⌥") }
-                if combo.modifiers.contains(.command) { names.append("⌘") }
-                names.append(combo.keyToCharacter()?.capitalized ?? "Key \(combo.carbonKeyCode)")
-                return .combo(keyCode: combo.carbonKeyCode, carbonModifiers: combo.carbonModifiers, displayNames: names)
-
-            case .doubleTap:
-                @SharedReader(.doubleTapKey) var key
-                guard key.isConfigured else { return .unconfigured }
-                return .singleKey(keyCode: key.keyCode, isModifier: key.isModifier, displayName: key.displayName)
-            }
+            @SharedReader(.pushToTalkShortcut) var setting
+            return RecordedShortcut(setting)
         },
         record: { shortcut in
-            @Shared(.shortcutTriggerMode) var mode
-            @Shared(.doubleTapKey) var key
-            switch shortcut {
-            case .unconfigured:
-                KeyboardShortcuts.setShortcut(nil, for: .pushToTalk)
-                $key.withLock { $0 = .unconfigured }
-            case let .singleKey(keyCode, isModifier, _):
-                @Shared(.doubleTapInterval) var interval
-                $mode.withLock { $0 = .doubleTap }
-                $key.withLock { $0 = DoubleTapKey(keyCode: keyCode, isModifier: isModifier) }
-                $interval.withLock { $0 = 0.4 }
-                KeyboardShortcuts.setShortcut(nil, for: .pushToTalk)
-            case let .combo(keyCode, modifiers, _):
-                $mode.withLock { $0 = .combo }
-                KeyboardShortcuts.setShortcut(.init(carbonKeyCode: keyCode, carbonModifiers: modifiers), for: .pushToTalk)
-                $key.withLock { $0 = .unconfigured }
-            }
+            @Shared(.pushToTalkShortcut) var setting
+            $setting.withLock { $0 = ShortcutSetting(shortcut) }
         },
         resolvePasteConflict: {
-            guard let combo = KeyboardShortcuts.getShortcut(for: .pushToTalk),
-                  combo == KeyboardShortcuts.getShortcut(for: .pasteLastTranscription)
+            @SharedReader(.pushToTalkShortcut) var setting
+            guard let paste = KeyboardShortcuts.getShortcut(for: .pasteLastTranscription),
+                  setting.conflicts(with: paste)
             else { return }
             KeyboardShortcuts.setShortcut(nil, for: .pasteLastTranscription)
             NSSound.beep()
@@ -66,5 +39,66 @@ public extension DependencyValues {
     var recordingShortcut: RecordingShortcutClient {
         get { self[RecordingShortcutClient.self] }
         set { self[RecordingShortcutClient.self] = newValue }
+    }
+}
+
+extension ShortcutSetting {
+    init(_ recorded: RecordedShortcut) {
+        self = switch recorded {
+        case .unconfigured:
+            .off
+        case let .singleKey(keyCode, _, _):
+            SingleKey(legacyKeyCode: keyCode).map { .on(.doubleTap($0)) } ?? .off
+        case let .combo(keyCode, carbonModifiers, _):
+            KeyChord(carbonKeyCode: keyCode, carbonModifiers: carbonModifiers).map { .on(.chord($0)) } ?? .off
+        }
+    }
+
+    func conflicts(with shortcut: KeyboardShortcuts.Shortcut) -> Bool {
+        guard case let .hotKey(keyCode, modifiers)? = trigger?.route else { return false }
+        return KeyboardShortcuts.Shortcut(carbonKeyCode: keyCode, carbonModifiers: modifiers) == shortcut
+    }
+}
+
+extension RecordedShortcut {
+    @MainActor
+    init(_ setting: ShortcutSetting) {
+        switch setting.trigger {
+        case nil:
+            self = .unconfigured
+        case let .doubleTap(single)?:
+            guard let (keyCode, isModifier) = single.legacyKey else {
+                self = .unconfigured
+                return
+            }
+            let displayName = DoubleTapKey(keyCode: keyCode, isModifier: isModifier).displayName
+            self = .singleKey(keyCode: keyCode, isModifier: isModifier, displayName: displayName)
+        case let trigger?:
+            guard case let .hotKey(keyCode, modifiers) = trigger.route else {
+                self = .unconfigured
+                return
+            }
+            let combo = KeyboardShortcuts.Shortcut(carbonKeyCode: keyCode, carbonModifiers: modifiers)
+            var names: [String] = []
+            if combo.modifiers.contains(.control) { names.append("⌃") }
+            if combo.modifiers.contains(.option) { names.append("⌥") }
+            if combo.modifiers.contains(.command) { names.append("⌘") }
+            names.append(combo.keyToCharacter()?.capitalized ?? "Key \(keyCode)")
+            self = .combo(keyCode: keyCode, carbonModifiers: modifiers, displayNames: names)
+        }
+    }
+}
+
+private extension SingleKey {
+    var legacyKey: (keyCode: Int, isModifier: Bool)? {
+        switch self {
+        case let .key(code): (Int(code.rawValue), false)
+        case .function: (kVK_Function, true)
+        case .modifier(.control, .either): (kVK_Control, true)
+        case .modifier(.option, .either): (kVK_Option, true)
+        case .modifier(.shift, .either): (kVK_Shift, true)
+        case .modifier(.command, .either): (kVK_Command, true)
+        case .modifier: nil
+        }
     }
 }

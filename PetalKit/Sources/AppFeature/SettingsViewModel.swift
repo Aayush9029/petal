@@ -39,7 +39,7 @@ public final class SettingsViewModel {
     @ObservationIgnored @Shared(.showLiveTranscript) public var showLiveTranscript
     @ObservationIgnored @Shared(.duckSystemAudioDuringRecording) public var duckSystemAudioDuringRecording
     @ObservationIgnored @Shared(.pushToTalkThreshold) public var pushToTalkThreshold: PushToTalkThreshold
-    @ObservationIgnored @SharedReader(.shortcutTriggerMode) private var shortcutTriggerMode: ShortcutTriggerMode
+    @ObservationIgnored @SharedReader(.pushToTalkShortcut) private var pushToTalkShortcut: ShortcutSetting
     @ObservationIgnored @Shared(.selectedAudioInputDeviceID) private var selectedAudioInputDeviceID
     public var microphoneAuthorized: Bool { appModel.microphoneAuthorized }
     public var accessibilityAuthorized: Bool { appModel.accessibilityAuthorized }
@@ -77,17 +77,15 @@ public final class SettingsViewModel {
         }
         set {
             withMutation(keyPath: \.shortcut) { recordingShortcut.record(newValue) }
-            if case .combo = newValue { recordingShortcut.resolvePasteConflict() }
-            appModel.registerShortcutHandlers()
+            appModel.shortcutRecorded()
         }
     }
 
     public var shortcutDescription: String {
-        switch shortcutTriggerMode {
-        case .combo:
-            "Tap to toggle recording, or hold and release to stop."
-        case .doubleTap:
+        if case .on(.doubleTap) = pushToTalkShortcut {
             "Press the same key twice quickly to activate. Hold the second press for push-to-talk."
+        } else {
+            "Tap to toggle recording, or hold and release to stop."
         }
     }
 
@@ -325,6 +323,6 @@ public final class SettingsViewModel {
     }
 
     public func pasteLastTranscriptionShortcutRecorded() {
-        recordingShortcut.resolvePasteConflict()
+        appModel.shortcutRecorded()
     }
 }

@@ -3,7 +3,6 @@ import AudioClient
 import class SwiftUI.NSHostingView
 import CloudCleanupClient
 import CloudCleanupFeature
-import DoubleTapClient
 import FloatingCapsuleClient
 import FoundationModelClient
 import Foundation
@@ -19,6 +18,7 @@ import PasteClient
 import PermissionsClient
 import PlaybackDuckingClient
 import RouterFeature
+import ShortcutClient
 import LocalCleanupClient
 import Shared
 import SoundClient
@@ -50,9 +50,7 @@ public final class AppModel {
     @ObservationIgnored @Shared(.restoreClipboardAfterPaste) var restoreClipboardAfterPaste
     @ObservationIgnored @Shared(.showLiveTranscript) var showLiveTranscript
     @ObservationIgnored @Shared(.duckSystemAudioDuringRecording) var duckSystemAudioDuringRecording
-    @ObservationIgnored @Shared(.shortcutTriggerMode) var shortcutTriggerMode: ShortcutTriggerMode
-    @ObservationIgnored @Shared(.doubleTapKey) var doubleTapKey: DoubleTapKey
-    @ObservationIgnored @Shared(.doubleTapInterval) var doubleTapInterval: Double
+    @ObservationIgnored @Shared(.pushToTalkShortcut) var pushToTalkShortcut: ShortcutSetting
     @ObservationIgnored @Shared(.transcriptHistoryDays) var transcriptHistoryDays: [TranscriptHistoryDay]
     @ObservationIgnored @Shared(.modelCatalog) var modelCatalog: IdentifiedArrayOf<ModelCatalogEntry>
     @ObservationIgnored @Shared(.cleanupRoutes) var cleanupRoutes: IdentifiedArrayOf<CleanupRoute>
@@ -77,7 +75,9 @@ public final class AppModel {
     var isWarmingModel = false
     var microphonePermissionState: MicrophonePermissionState = .notDetermined
     var microphoneAuthorized: Bool { microphonePermissionState == .authorized }
-    var accessibilityAuthorized = false
+    var accessibilityAuthorized = false {
+        didSet { if accessibilityAuthorized != oldValue { serveShortcuts() } }
+    }
 
     var onboardingModel: OnboardingModel?
 
@@ -97,7 +97,8 @@ public final class AppModel {
     @ObservationIgnored @Dependency(\.foundationModelClient) var foundationModelClient
     @ObservationIgnored @Dependency(\.localCleanupClient) var localCleanupClient
     @ObservationIgnored @Dependency(\.cloudCleanupClient) var cloudCleanupClient
-    @ObservationIgnored @Dependency(\.doubleTapClient) var doubleTapClient
+    @ObservationIgnored @Dependency(\.shortcutClient) var shortcutClient
+    @ObservationIgnored @Dependency(\.recordingShortcut) var recordingShortcutClient
     @ObservationIgnored @Dependency(\.windowClient) var windowClient
     @ObservationIgnored @Dependency(\.playbackDuckingClient) var playbackDuckingClient
     @ObservationIgnored @Dependency(\.systemContextClient) var systemContextClient
@@ -116,6 +117,7 @@ public final class AppModel {
     @ObservationIgnored var gpuKeepWarmTask: Task<Void, Never>?
     @ObservationIgnored var cleanupWarmupTask: Task<Void, Never>?
     @ObservationIgnored var pasteLastTranscriptionTask: Task<Void, Never>?
+    @ObservationIgnored var shortcutEventsTask: Task<Void, Never>?
     @ObservationIgnored var isShowingMiniDownload = false
     @ObservationIgnored var recordingSession: RecordingSession?
     @ObservationIgnored var streamingTask: Task<String, any Error>?
@@ -253,7 +255,8 @@ public final class AppModel {
             expandFromMiniDownload()
             if hasCompletedSetup, !isRecordingLifecycleBusy, sessionState != .recording { scheduleWarmup() }
         }
-        registerShortcutHandlers()
+        listenForShortcutEvents()
+        serveShortcuts()
         listenForPasteLastTranscriptionShortcut()
         registerKeyboardMonitor()
         startPermissionMonitoring()
@@ -401,6 +404,9 @@ public final class AppModel {
         model.onMinimize = { [weak self] in
             self?.minimizeToMiniDownload()
         }
+        model.onShortcutRecorded = { [weak self] in
+            self?.shortcutRecorded()
+        }
         onboardingModel = model
     }
 
@@ -434,7 +440,6 @@ public final class AppModel {
         isShowingMiniDownload = false
         onboardingModel = nil
         $hasCompletedSetup.withLock { $0 = true }
-        registerShortcutHandlers()
         menuTransientMessage = nil
         await windowClient.close(WindowConfig.miniDownload.id)
         await windowClient.close(WindowConfig.onboarding.id)
@@ -476,6 +481,7 @@ public final class AppModel {
             while !Task.isCancelled {
                 guard let self else { return }
                 await self.refreshPermissionStatusAsync()
+                self.serveShortcuts()
                 let hasAllPermissions = self.microphoneAuthorized && self.accessibilityAuthorized
                 try? await self.clock.sleep(for: .seconds(hasAllPermissions ? 10 : 1))
             }
@@ -588,6 +594,7 @@ public final class AppModel {
         cleanupWarmupTask?.cancel()
         permissionMonitorTask?.cancel()
         pasteLastTranscriptionTask?.cancel()
+        shortcutEventsTask?.cancel()
     }
 }
 
