@@ -2,9 +2,6 @@ import CoreGraphics
 import Shared
 
 public enum FloatingCapsuleLayout {
-    private static let transcriptHeight: CGFloat = 112
-    private static let transcriptSpacing: CGFloat = 12
-
     static func usesStage(style: FloatingCapsuleBackgroundStyle) -> Bool {
         CapsuleStage.Material(style: style) != nil
     }
@@ -13,11 +10,7 @@ public enum FloatingCapsuleLayout {
         guard usesStage(style: style) else {
             return CGSize(width: 400, height: showsLiveTranscript ? 178 : 52)
         }
-        let stage = CapsuleChoreography.stageSize
-        guard showsLiveTranscript else { return stage }
-        let transcriptTop = CapsuleChoreography.bottomInset + CapsuleChoreography.pillHeight
-            + transcriptSpacing + transcriptHeight
-        return CGSize(width: stage.width, height: max(stage.height, transcriptTop + 4))
+        return CapsuleChoreography.stageSize
     }
 
     public static func bottomOffset(style: FloatingCapsuleBackgroundStyle) -> CGFloat {

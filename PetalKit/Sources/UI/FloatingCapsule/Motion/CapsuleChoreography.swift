@@ -2,7 +2,8 @@ import CoreGraphics
 import Foundation
 
 enum CapsuleChoreography {
-    static let stageSize = CGSize(width: 440, height: 150)
+    // The stage always has room for the tallest body, so the panel never resizes under a moving capsule.
+    static let stageSize = CGSize(width: 440, height: 150 + TranscriptWindow.Metrics.maxFootprint.height)
     static let pillHeight: CGFloat = 50
     static let bottomInset: CGFloat = 44
     static let restCenter = CGPoint(x: stageSize.width / 2, y: stageSize.height - bottomInset - pillHeight / 2)

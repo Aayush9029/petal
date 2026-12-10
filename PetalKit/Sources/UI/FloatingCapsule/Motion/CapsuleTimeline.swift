@@ -19,6 +19,9 @@ struct CapsuleTimeline: Equatable, Sendable {
     private(set) var orbitEnd: Double?
     private var width = CapsuleSpring(defaultSize.width, omega: 11)
     private var height = CapsuleSpring(defaultSize.height, omega: 11)
+    private var loft = CapsuleSpring(0, omega: 11)
+    private var rowWidth = defaultSize.width
+    private var loftWidth: CGFloat = 0
     private var split = CapsuleSpring(0, omega: 12)
     private var stopHover = CapsuleSpring(0, omega: 14)
     private var transcribeHover = CapsuleSpring(0, omega: 14)
@@ -32,7 +35,7 @@ struct CapsuleTimeline: Equatable, Sendable {
 
     var lastEventTime: Double {
         [
-            presentedAt, dismissedAt, pulseAt, width.start, height.start, split.start,
+            presentedAt, dismissedAt, pulseAt, width.start, height.start, loft.start, split.start,
             stopHover.start, transcribeHover.start, danger.start, glowStart,
         ]
             .compactMap { $0 }
@@ -54,12 +57,15 @@ struct CapsuleTimeline: Equatable, Sendable {
         time >= settledTime
     }
 
-    mutating func present(size: CGSize, glow: SIMD3<Double>, at time: Double) {
+    mutating func present(size: CGSize, loft loftSize: CGSize = .zero, glow: SIMD3<Double>, at time: Double) {
         presentedAt = time
         dismissedAt = nil
         pulseAt = nil
-        width.retarget(size.width, at: time, snap: true)
+        rowWidth = size.width
+        loftWidth = loftSize.width
+        width.retarget(max(rowWidth, loftWidth), at: time, snap: true)
         height.retarget(size.height, at: time, snap: true)
+        loft.retarget(loftSize.height, at: time, snap: true)
         split.retarget(0, at: time, snap: true)
         stopHover.retarget(0, at: time, snap: true)
         transcribeHover.retarget(0, at: time, snap: true)
@@ -75,8 +81,19 @@ struct CapsuleTimeline: Equatable, Sendable {
     mutating func resize(to size: CGSize, at time: Double) {
         guard let presentedAt, dismissedAt == nil else { return }
         let snap = time - presentedAt < 0.1
-        width.retarget(size.width, at: time, snap: snap)
+        rowWidth = size.width
+        width.retarget(max(rowWidth, loftWidth), at: time, snap: snap)
         height.retarget(size.height, at: time, snap: snap)
+    }
+
+    /// The glass the body needs above its row: `size.height` points of it, over a row at least
+    /// `size.width` wide. `.zero` shrinks the capsule back to the row.
+    mutating func setLoft(_ size: CGSize, at time: Double) {
+        guard let presentedAt, dismissedAt == nil else { return }
+        let snap = time - presentedAt < 0.1
+        loftWidth = size.width
+        width.retarget(max(rowWidth, loftWidth), at: time, snap: snap)
+        loft.retarget(size.height, at: time, snap: snap)
     }
 
     mutating func setSplit(_ isSplit: Bool, at time: Double) {
@@ -164,10 +181,12 @@ struct CapsuleTimeline: Equatable, Sendable {
         let rise = reduceMotion ? 0 : exp(-1.65 * Curve.smoothMax(t - 0.08))
         let targetWidth = reduceMotion ? width.to : width.value(at: time)
         let targetHeight = reduceMotion ? height.to : height.value(at: time)
+        let targetLoft = reduceMotion ? loft.to : loft.value(at: time)
         let splitValue = reduceMotion ? split.to : split.value(at: time)
 
         var pillWidth = targetWidth * grow
         var pillHeight = min(pillWidth, targetHeight)
+        var loftValue = targetLoft * grow
         let pairShift = (secondarySize.width + Curve.gap) / 2
         var pillX = rest.x - pairShift * splitValue
         var y = rest.y + Curve.riseDistance * rise
@@ -189,6 +208,7 @@ struct CapsuleTimeline: Equatable, Sendable {
             let wobble = 0.07 * sin(age * 2 * .pi * 2.4) * exp(-age * 5.5)
             pillHeight *= 1 - wobble
             pillWidth *= 1 + 0.4 * wobble
+            loftValue *= 1 - wobble
         }
 
         var contentOpacity = reduceMotion
@@ -213,6 +233,7 @@ struct CapsuleTimeline: Equatable, Sendable {
                 let swell = 1 + 0.07 * Curve.smoothstep(0, 0.07, elapsed)
                 pillWidth *= swell
                 pillHeight *= swell
+                loftValue *= swell
                 secondary = CGSize(width: secondary.width * swell, height: secondary.height * swell)
                 visibility *= 1 - Curve.smoothstep(0.05, 0.16, elapsed)
                 contentOpacity *= 1 - Curve.smoothstep(0, 0.08, elapsed)
@@ -226,7 +247,8 @@ struct CapsuleTimeline: Equatable, Sendable {
                     center: CGPoint(x: pillX, y: y),
                     halfSize: CGSize(width: targetWidth / 2, height: targetHeight / 2),
                     age: elapsed,
-                    strength: 1
+                    strength: 1,
+                    loft: targetLoft
                 )
             } else if reduceMotion {
                 let fade = 1 - Curve.smoothstep(0, Curve.reducedMotionFade, elapsed)
@@ -244,6 +266,7 @@ struct CapsuleTimeline: Equatable, Sendable {
                 secondaryX += (pillX - secondaryX) * merge
                 pillWidth = (targetWidth + (targetHeight - targetWidth) * round) * shrink
                 pillHeight = targetHeight * shrink
+                loftValue = targetLoft * (1 - round) * shrink
                 secondary = CGSize(width: secondary.width * shrink, height: secondary.height * shrink)
                 y -= Curve.liftDistance * pow(Curve.clamp((elapsed - 0.02) / 0.48), 1.15)
 
@@ -260,6 +283,7 @@ struct CapsuleTimeline: Equatable, Sendable {
 
         return CapsuleFrame(
             pill: .init(center: CGPoint(x: pillX, y: y), size: CGSize(width: pillWidth, height: pillHeight)),
+            loft: loftValue,
             secondary: .init(center: CGPoint(x: secondaryX, y: y), size: secondary),
             contentOpacity: contentOpacity,
             contentBlur: contentBlur,
@@ -283,7 +307,13 @@ struct CapsuleTimeline: Equatable, Sendable {
     private func ripple(at time: Double, presentedAt: Double, pillX: CGFloat) -> CapsuleFrame.Ripple? {
         let halfSize = CGSize(width: width.to / 2, height: height.to / 2)
         if let pulseAt, time >= pulseAt {
-            return .init(center: CGPoint(x: pillX, y: Curve.restCenter.y), halfSize: halfSize, age: time - pulseAt, strength: 0.55)
+            return .init(
+                center: CGPoint(x: pillX, y: Curve.restCenter.y),
+                halfSize: halfSize,
+                age: time - pulseAt,
+                strength: 0.55,
+                loft: loft.to
+            )
         }
         let delay = Curve.appearRippleDelay
         let y = Curve.restCenter.y + Curve.riseDistance * exp(-1.65 * Curve.smoothMax(delay - 0.08))
@@ -291,7 +321,8 @@ struct CapsuleTimeline: Equatable, Sendable {
             center: CGPoint(x: Curve.restCenter.x, y: y),
             halfSize: halfSize,
             age: time - presentedAt - delay,
-            strength: 1
+            strength: 1,
+            loft: loft.to
         )
     }
 }
