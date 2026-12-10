@@ -10,7 +10,7 @@ struct HoldDurationPreview: View {
 
     var body: some View {
         HoldDurationTrack(
-            span: span,
+            stillSpan: span,
             fillDuration: seconds,
             holdDuration: Self.holdDuration,
             cycle: longestSeconds + Self.holdDuration + Self.gapDuration,

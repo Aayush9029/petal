@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct HoldDurationTrack: NSViewRepresentable {
-    let span: Double
+    let stillSpan: Double
     let fillDuration: Double
     let holdDuration: Double
     let cycle: Double
@@ -13,7 +13,7 @@ struct HoldDurationTrack: NSViewRepresentable {
 
     func updateNSView(_ view: HoldDurationTrackView, context: Context) {
         view.style = HoldDurationTrackView.Style(
-            span: span,
+            stillSpan: stillSpan,
             fillDuration: fillDuration,
             holdDuration: holdDuration,
             cycle: cycle,
