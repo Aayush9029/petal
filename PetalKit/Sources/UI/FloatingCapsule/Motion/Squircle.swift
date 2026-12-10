@@ -3,13 +3,16 @@ import SwiftUI
 // Keep the exponent in sync with squircle() in FutureGlass.metal.
 public struct Squircle: Shape {
     public var exponent: Double = 2.15
+    /// Points of the rect's height that sit above the row. The corners keep the row's radius.
+    public var loft: CGFloat = 0
 
-    public init(exponent: Double = 2.15) {
+    public init(exponent: Double = 2.15, loft: CGFloat = 0) {
         self.exponent = exponent
+        self.loft = loft
     }
 
     public func path(in rect: CGRect) -> Path {
-        let radius = min(rect.width, rect.height) / 2
+        let radius = min(rect.width, rect.height - loft) / 2
         guard radius > 0 else { return Path() }
         let inner = rect.insetBy(dx: radius, dy: radius)
         let corners: [(center: CGPoint, start: Double)] = [

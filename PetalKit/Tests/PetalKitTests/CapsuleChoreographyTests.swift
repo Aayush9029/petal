@@ -1,5 +1,6 @@
 import CoreGraphics
 import Shared
+import SwiftUI
 import Testing
 @testable import UI
 
@@ -578,5 +579,24 @@ import Testing
         let next = together.frame(at: 6)
         #expect(next.loft == 0)
         #expect(abs(next.pill.size.width - size.width) < 0.01)
+    }
+
+    @Test func squircleWithALoftKeepsTheRowRadius() {
+        let loft = tallest.height
+        let row = Squircle().path(in: CGRect(x: 0, y: 0, width: 290, height: 50))
+        let tall = Squircle(loft: loft).path(in: CGRect(x: 0, y: 0, width: 290, height: 50 + loft))
+        #expect(tall.contains(CGPoint(x: 2, y: 30)))
+        #expect(!tall.contains(CGPoint(x: 2, y: 2)))
+
+        let upperHalf = stride(from: 0.5, to: 290, by: 1).flatMap { x in
+            stride(from: 0.5, to: 25, by: 1).map { CGPoint(x: x, y: $0) }
+        }
+        #expect(upperHalf.allSatisfy { tall.contains($0) == row.contains($0) })
+        #expect(upperHalf.allSatisfy {
+            tall.contains(CGPoint(x: $0.x, y: $0.y + 25 + loft)) == row.contains(CGPoint(x: $0.x, y: $0.y + 25))
+        })
+        #expect(stride(from: 25.5, to: 25 + loft, by: 1).allSatisfy { y in
+            tall.contains(CGPoint(x: 0.5, y: y)) && tall.contains(CGPoint(x: 289.5, y: y))
+        })
     }
 }

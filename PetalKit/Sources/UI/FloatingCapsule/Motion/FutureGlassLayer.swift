@@ -38,7 +38,8 @@ struct FutureGlassLayer: View {
             .float4(Float(light.time), Float(light.level), Float(frame.danger), Float(light.strength)),
             .float2(Float(frame.stopHover), Float(frame.transcribeHover)),
             .float4(Float(light.orbitTurns), Float(light.orbitStrength), light.orbitIsStill ? 1 : 0, 0),
-            .float4(Float(frame.burstAge ?? 0), frame.burstAge == nil ? 0 : 1, clearDroplets ? 1 : 0, 0)
+            .float4(Float(frame.burstAge ?? 0), frame.burstAge == nil ? 0 : 1, clearDroplets ? 1 : 0, 0),
+            .float2(Float(frame.loft), Float(ripple?.loft ?? 0))
         )
     }
 
