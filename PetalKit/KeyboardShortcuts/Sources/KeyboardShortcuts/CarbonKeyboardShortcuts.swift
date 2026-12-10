@@ -51,6 +51,17 @@ enum CarbonKeyboardShortcuts {
 	]
 
 	private static let keyEventMonitor = RunLoopLocalEventMonitor(events: [.keyDown, .keyUp], runLoopMode: .eventTracking) { event in
+		// A held hot key repeats during menu tracking. Only its first key-down is a press.
+		if event.type == .keyDown, event.isARepeat {
+			guard let shortcut = KeyboardShortcuts.Shortcut(event: event),
+				  hotKeys.values.contains(where: { $0.shortcut == shortcut })
+			else {
+				return event
+			}
+
+			return nil
+		}
+
 		guard
 			let eventRef = OpaquePointer(event.eventRef),
 			handleRawKeyEvent(eventRef) == noErr
