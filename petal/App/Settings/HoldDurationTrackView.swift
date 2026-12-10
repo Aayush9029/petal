@@ -3,7 +3,7 @@ import QuartzCore
 
 final class HoldDurationTrackView: NSView {
     struct Style: Equatable {
-        var span: Double
+        var stillSpan: Double
         var fillDuration: Double
         var holdDuration: Double
         var cycle: Double
@@ -52,7 +52,7 @@ final class HoldDurationTrackView: NSView {
     private func render() {
         guard let style, bounds.width > 0, bounds.height > 0 else { return }
         let height = bounds.height
-        let fullWidth = bounds.width * style.span
+        let fullWidth = bounds.width * (style.isAnimated ? 1 : style.stillSpan)
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
