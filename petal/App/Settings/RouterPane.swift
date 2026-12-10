@@ -2,27 +2,25 @@ import AppFeature
 import RouterFeature
 import Shared
 import SwiftUI
+import SwiftUINavigation
 
 struct RouterPane: View {
     @Bindable var viewModel: SettingsViewModel
-    let onOpenIntelligence: () -> Void
 
     private var router: RouterModel { viewModel.router }
 
     var body: some View {
         SettingsPaneLayout {
             if let notice = viewModel.routerNotice {
-                RouterNoticeBanner(notice: notice, onOpenIntelligence: onOpenIntelligence)
+                RouterNoticeBanner(notice: notice, onOpenIntelligence: viewModel.openIntelligenceButtonTapped)
             }
 
             if viewModel.downloadedModelOptions.count > 1 {
                 SettingsPanelSection(title: "Speech Models") {
                     SpeechModelRoutes(
                         models: viewModel.downloadedModelOptions,
-                        dictationModel: ModelOption(rawValue: viewModel.selectedModelID),
-                        fileModel: viewModel.fileTranscriptionModel,
-                        onDictationModel: { viewModel.dictationModelPicked($0) },
-                        onFileModel: { viewModel.fileTranscriptionModelPicked($0) }
+                        dictationModel: $viewModel.dictationModel,
+                        fileModel: $viewModel.fileTranscriptionModel
                     )
                 }
             }
@@ -62,10 +60,10 @@ struct RouterPane: View {
         .animation(.smooth(duration: 0.2), value: router.selection)
         .animation(.smooth(duration: 0.2), value: router.selectedStyle)
         .task { await router.task() }
-        .sheet(isPresented: isShowingPromptEditor) {
+        .sheet(isPresented: Bindable(router).destination.promptEditor) {
             PromptEditorSheet(
                 title: "\(router.selectedRoute?.trigger.title ?? "All Other Apps") Instructions",
-                text: Binding(get: { router.selectedPrompt }, set: { router.promptChanged($0) }),
+                text: Bindable(router).selectedPrompt,
                 showsVariables: router.effectiveCleanupModel != .appleIntelligence,
                 isTranscriptTagMissing: router.isTranscriptTagMissing,
                 canReset: router.canResetPrompt,
@@ -90,12 +88,11 @@ struct RouterPane: View {
             }
         ) {
             RouteAddButton(isPresented: router.destination == .addRoute) { router.addRouteButtonTapped() }
-                .popover(isPresented: isShowingAddRoute, arrowEdge: .bottom) {
+                .popover(isPresented: Bindable(router).destination.addRoute, arrowEdge: .bottom) {
                     RouteAddPopover(
-                        query: router.addRouteQuery,
+                        query: Bindable(router).addRouteQuery,
                         apps: router.addRouteApps,
                         website: router.addRouteWebsite,
-                        onQueryChange: { router.addRouteQuery = $0 },
                         onApp: { router.runningAppTapped($0) },
                         onWebsite: { router.websiteTapped() },
                         onSubmit: { router.addRouteSubmitted() },
@@ -154,7 +151,7 @@ struct RouterPane: View {
                 }
 
                 if let model = viewModel.unreadyRouteCleanupModel {
-                    CleanupModelNotReadyWarning(model: model, onSetUp: onOpenIntelligence)
+                    CleanupModelNotReadyWarning(model: model, onSetUp: viewModel.openIntelligenceButtonTapped)
                 }
 
                 if router.isTranscriptTagMissing {
@@ -214,23 +211,9 @@ struct RouterPane: View {
         case .off, .cloud: "Click the prompt to edit it and insert variables, such as your name or the window title."
         }
     }
-
-    private var isShowingPromptEditor: Binding<Bool> {
-        Binding(
-            get: { router.destination == .promptEditor },
-            set: { if !$0 { router.promptEditorDoneButtonTapped() } }
-        )
-    }
-
-    private var isShowingAddRoute: Binding<Bool> {
-        Binding(
-            get: { router.destination == .addRoute },
-            set: { if !$0 { router.addRouteDismissed() } }
-        )
-    }
 }
 
 #Preview {
-    RouterPane(viewModel: SettingsViewModel(appModel: AppModel.makePreview())) {}
+    RouterPane(viewModel: SettingsViewModel(appModel: AppModel.makePreview()))
         .frame(width: 515, height: 900)
 }

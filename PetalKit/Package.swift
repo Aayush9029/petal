@@ -34,6 +34,7 @@ extension Target.Dependency {
     static let tagged: Self = .product(name: "Tagged", package: "swift-tagged")
     static let debugSnapshots: Self = .product(name: "DebugSnapshots", package: "swift-debug-snapshots")
     static let casePaths: Self = .product(name: "CasePaths", package: "swift-case-paths")
+    static let swiftNavigation: Self = .product(name: "SwiftNavigation", package: "swift-navigation")
     static let keyboardShortcuts: Self = .product(name: "KeyboardShortcuts", package: "KeyboardShortcuts")
     static let sauce: Self = .product(name: "Sauce", package: "Sauce")
     static let fluidAudio: Self = .product(name: "FluidAudio", package: "FluidAudio")
@@ -96,6 +97,7 @@ let package = Package(
         .package(url: "https://github.com/pointfreeco/swift-case-paths", from: "1.10.0"),
         .package(url: "https://github.com/pointfreeco/swift-tagged", from: "0.10.0"),
         .package(url: "https://github.com/pointfreeco/swift-debug-snapshots", from: "0.5.3"),
+        .package(url: "https://github.com/pointfreeco/swift-navigation", from: "2.8.0"),
         .package(name: "KeyboardShortcuts", path: "KeyboardShortcuts"),
         .package(url: "https://github.com/Clipy/Sauce.git", from: "2.5.2"),
         .package(url: "https://github.com/Neywa-Labs/mlx-audio-swift.git", from: "0.2.1"),
@@ -163,7 +165,7 @@ let package = Package(
                 .shared, .ui, .modelDownloadFeature, .permissionsClient, .historyClient,
                 .windowClient, .foundationModelClient, .soundClient, .shortcutClient,
                 .logClient, .playbackDuckingClient, .localCleanupClient, .cloudCleanupClient,
-                .systemContextClient, .cloudCleanupFeature, .keyboardShortcuts,
+                .systemContextClient, .cloudCleanupFeature, .keyboardShortcuts, .swiftNavigation,
                 "Onboarding", "RouterFeature", "AudioClient", "PasteClient", "KeyboardClient",
                 "FloatingCapsuleClient", "TranscriptionClient",
             ]

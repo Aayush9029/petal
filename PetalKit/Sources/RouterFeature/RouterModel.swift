@@ -92,7 +92,8 @@ public final class RouterModel {
     }
 
     public var selectedPrompt: String {
-        prompt(of: selection)
+        get { prompt(of: selection) }
+        set { updateSelection { _, prompt in prompt = newValue } }
     }
 
     public var selectedPreset: CloudPromptPreset? {
@@ -273,10 +274,6 @@ public final class RouterModel {
 
     public func promptEditorDoneButtonTapped() {
         destination = nil
-    }
-
-    public func promptChanged(_ prompt: String) {
-        updateSelection { _, current in current = prompt }
     }
 
     public func resetPromptButtonTapped() {

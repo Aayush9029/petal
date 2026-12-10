@@ -5,7 +5,6 @@ import SwiftUI
 
 struct AdvancedPane: View {
     @Bindable var viewModel: SettingsViewModel
-    @State private var historyAlert: HistoryAlert?
 
     var body: some View {
         SettingsPaneLayout {
@@ -52,9 +51,7 @@ struct AdvancedPane: View {
                     symbol: "waveform.badge.minus",
                     tint: .orange
                 ) {
-                    SettingsActionButton(title: "Delete…", tint: .red) {
-                        historyAlert = .deleteMedia
-                    }
+                    SettingsActionButton(title: "Delete…", tint: .red, action: viewModel.deleteHistoryMediaButtonTapped)
                 }
 
                 SettingsCardDivider()
@@ -65,9 +62,7 @@ struct AdvancedPane: View {
                     symbol: "trash",
                     tint: .red
                 ) {
-                    SettingsActionButton(title: "Delete All…", tint: .red) {
-                        historyAlert = .deleteAll
-                    }
+                    SettingsActionButton(title: "Delete All…", tint: .red, action: viewModel.deleteAllHistoryButtonTapped)
                 }
             }
 
@@ -93,48 +88,6 @@ struct AdvancedPane: View {
                 }
             }
         }
-        .alert(item: $historyAlert) { alert in
-            Alert(
-                title: Text(alert.title),
-                message: Text(alert.message),
-                primaryButton: .destructive(Text(alert.confirmTitle)) { performHistoryAction(for: alert) },
-                secondaryButton: .cancel()
-            )
-        }
-    }
-
-    private func performHistoryAction(for alert: HistoryAlert) {
-        switch alert {
-        case .deleteAll: viewModel.history.deleteAllHistory()
-        case .deleteMedia: viewModel.history.deleteMediaOnly()
-        }
     }
 }
 
-private enum HistoryAlert: Identifiable {
-    var id: Self { self }
-
-    case deleteAll
-    case deleteMedia
-
-    var title: String {
-        switch self {
-        case .deleteAll: "Delete All History & Media"
-        case .deleteMedia: "Delete Media Only"
-        }
-    }
-
-    var confirmTitle: String {
-        switch self {
-        case .deleteAll: "Delete All"
-        case .deleteMedia: "Delete Media"
-        }
-    }
-
-    var message: String {
-        switch self {
-        case .deleteAll: "This permanently deletes all transcription history, audio, and transcript files."
-        case .deleteMedia: "This deletes saved audio files but keeps transcription history."
-        }
-    }
-}

@@ -10,6 +10,7 @@
 		A10000010000000000000002 /* KeyboardShortcuts in Frameworks */ = {isa = PBXBuildFile; productRef = A10000040000000000000002 /* KeyboardShortcuts */; };
 		A10000010000000000000005 /* Dependencies in Frameworks */ = {isa = PBXBuildFile; productRef = A10000040000000000000005 /* Dependencies */; };
 		A10000010000000000000007 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = A10000040000000000000007 /* Sparkle */; };
+		A10000010000000000000009 /* SwiftUINavigation in Frameworks */ = {isa = PBXBuildFile; productRef = A10000040000000000000009 /* SwiftUINavigation */; };
 		B10000010000000000000001 /* Shared in Frameworks */ = {isa = PBXBuildFile; productRef = B10000040000000000000001 /* Shared */; };
 		B10000010000000000000002 /* AudioClient in Frameworks */ = {isa = PBXBuildFile; productRef = B10000040000000000000002 /* AudioClient */; };
 		B10000010000000000000009 /* HistoryClient in Frameworks */ = {isa = PBXBuildFile; productRef = B10000040000000000000009 /* HistoryClient */; };
@@ -58,6 +59,7 @@
 				A10000010000000000000002 /* KeyboardShortcuts in Frameworks */,
 				A10000010000000000000005 /* Dependencies in Frameworks */,
 				A10000010000000000000007 /* Sparkle in Frameworks */,
+				A10000010000000000000009 /* SwiftUINavigation in Frameworks */,
 				B10000010000000000000001 /* Shared in Frameworks */,
 				B10000010000000000000002 /* AudioClient in Frameworks */,
 				B10000010000000000000009 /* HistoryClient in Frameworks */,
@@ -117,6 +119,7 @@
 				A10000040000000000000002 /* KeyboardShortcuts */,
 				A10000040000000000000005 /* Dependencies */,
 				A10000040000000000000007 /* Sparkle */,
+				A10000040000000000000009 /* SwiftUINavigation */,
 				B10000040000000000000001 /* Shared */,
 				B10000040000000000000002 /* AudioClient */,
 				B10000040000000000000009 /* HistoryClient */,
@@ -162,6 +165,7 @@
 				B10000020000000000000001 /* XCLocalSwiftPackageReference "PetalKit" */,
 				A10000030000000000000003 /* XCRemoteSwiftPackageReference "swift-dependencies" */,
 				A10000030000000000000006 /* XCRemoteSwiftPackageReference "Sparkle" */,
+				A10000030000000000000009 /* XCRemoteSwiftPackageReference "swift-navigation" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 51F8695A2F469BEA004C06DD /* Products */;
@@ -490,6 +494,14 @@
 				minimumVersion = 2.10.1;
 			};
 		};
+		A10000030000000000000009 /* XCRemoteSwiftPackageReference "swift-navigation" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/pointfreeco/swift-navigation";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 2.8.0;
+			};
+		};
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
@@ -501,6 +513,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = A10000030000000000000003 /* XCRemoteSwiftPackageReference "swift-dependencies" */;
 			productName = Dependencies;
+		};
+		A10000040000000000000009 /* SwiftUINavigation */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = A10000030000000000000009 /* XCRemoteSwiftPackageReference "swift-navigation" */;
+			productName = SwiftUINavigation;
 		};
 		A10000040000000000000007 /* Sparkle */ = {
 			isa = XCSwiftPackageProductDependency;

@@ -30,9 +30,8 @@ struct SettingsSwitch: View {
         }
         .buttonStyle(.plain)
         .animation(.snappy(duration: 0.2, extraBounce: 0.08), value: isOn)
-        .accessibilityRepresentation {
-            Toggle(isOn: Binding(get: { isOn }, set: onChange)) { EmptyView() }
-        }
+        .accessibilityAddTraits(.isToggle)
+        .accessibilityValue(isOn ? "On" : "Off")
     }
 }
 

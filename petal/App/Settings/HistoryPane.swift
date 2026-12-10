@@ -5,12 +5,10 @@ import SwiftUI
 
 struct HistoryPane: View {
     @Bindable var viewModel: SettingsViewModel
-    @State private var searchText = ""
-    @State private var playback = HistoryPlaybackModel()
 
     var body: some View {
         let readyCleanupModels = viewModel.readyCleanupModels
-        let days = viewModel.history.historyDays(matching: searchText)
+        let days = viewModel.history.historyDays(matching: viewModel.historySearchText)
         ZStack(alignment: .bottom) {
             VStack(alignment: .leading, spacing: 0) {
                 if !viewModel.history.hasLoadedHistory {
@@ -29,7 +27,7 @@ struct HistoryPane: View {
                                             contents: viewModel.history.contents(for: entry),
                                             isReprocessing: viewModel.reprocessingHistoryEntryID == entry.id,
                                             canCleanUp: readyCleanupModels.contains(viewModel.historyCleanupModel(for: entry)),
-                                            playback: playback,
+                                            playback: viewModel.historyPlayback,
                                             onCopy: { viewModel.copyButtonTapped($0) },
                                             onTranscribeAgain: {
                                                 Task { await viewModel.reprocessHistoryEntry(entry, cleansUp: false) }
@@ -38,7 +36,7 @@ struct HistoryPane: View {
                                                 Task { await viewModel.reprocessHistoryEntry(entry, cleansUp: true) }
                                             },
                                             onDelete: {
-                                                playback.historyEntryDeleted(entry.id)
+                                                viewModel.historyPlayback.historyEntryDeleted(entry.id)
                                                 viewModel.deleteHistoryEntry(entry)
                                             }
                                         )
@@ -57,7 +55,7 @@ struct HistoryPane: View {
             .frame(maxHeight: .infinity, alignment: .top)
             .padding(.horizontal, SettingsLayout.contentPadding)
 
-            SettingsSearchField(prompt: "Search recordings", text: $searchText)
+            SettingsSearchField(prompt: "Search recordings", text: $viewModel.historySearchText)
                 .frame(maxWidth: 360)
                 .padding(.horizontal, 26)
                 .padding(.bottom, 12)
@@ -71,10 +69,10 @@ struct HistoryPane: View {
 
     @ViewBuilder
     private var emptyState: some View {
-        if searchText.isEmpty {
+        if viewModel.historySearchText.isEmpty {
             HistoryEmptyState()
         } else {
-            ContentUnavailableView.search(text: searchText)
+            ContentUnavailableView.search(text: viewModel.historySearchText)
         }
     }
 

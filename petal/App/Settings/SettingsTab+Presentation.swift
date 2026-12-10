@@ -41,3 +41,11 @@ extension SettingsTab {
         }
     }
 }
+
+extension SettingsTab {
+    /// A sidebar `List` selects an optional tab. Clearing the selection keeps the current tab.
+    var listSelection: SettingsTab? {
+        get { self }
+        set { if let newValue { self = newValue } }
+    }
+}

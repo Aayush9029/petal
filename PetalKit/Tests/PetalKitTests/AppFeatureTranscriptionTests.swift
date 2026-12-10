@@ -222,6 +222,27 @@ struct AppFeatureTranscriptionTests {
         expectNoDifference(model.entries.ids.elements, [second])
     }
 
+    @Test
+    func `Reset History asks first, and only Delete All clears the history`() async {
+        let retentions = LockIsolated<[HistoryRetentionMode]>([])
+        let model = withDependencies {
+            $0.historyClient.applyRetention = { mode, _ in
+                retentions.withValue { $0.append(mode) }
+                return []
+            }
+        } operation: {
+            makeModel(with: historyEntry())
+        }
+        let settings = withDependencies(from: model) { SettingsViewModel(appModel: model) }
+
+        settings.deleteAllHistoryButtonTapped()
+        #expect(settings.destination == .alert(.deleteAllHistory))
+        #expect(retentions.value.isEmpty)
+
+        await settings.alertButtonTapped(.deleteAllHistory)
+        expectNoDifference(retentions.value, [HistoryRetentionMode.none])
+    }
+
     private func makeModel(with entry: TranscriptHistoryEntry? = nil) -> AppModel {
         let model = AppModel()
         model.$hasCompletedSetup.withLock { $0 = true }

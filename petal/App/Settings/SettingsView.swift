@@ -1,15 +1,15 @@
 import AppFeature
 import Shared
 import SwiftUI
+import SwiftUINavigation
 
 struct SettingsView: View {
-    @State private var selectedTab: SettingsTab = .general
     @State private var columnVisibility = NavigationSplitViewVisibility.all
     @Bindable var viewModel: SettingsViewModel
 
     var body: some View {
         NavigationSplitView(columnVisibility: $columnVisibility) {
-            List(selection: sidebarSelection) {
+            List(selection: $viewModel.selectedTab.listSelection) {
                 Section("Petal") {
                     sidebarRow(.general)
                     sidebarRow(.recording)
@@ -32,17 +32,14 @@ struct SettingsView: View {
             .toolbar(removing: .sidebarToggle)
         } detail: {
             pane
-                .id(selectedTab)
+                .id(viewModel.selectedTab)
                 .transition(.opacity)
-                .navigationTitle(selectedTab.title)
+                .navigationTitle(viewModel.selectedTab.title)
                 .navigationSplitViewColumnWidth(SettingsLayout.detailWidth)
         }
         .navigationSplitViewStyle(.balanced)
-        .animation(.easeOut(duration: 0.16), value: selectedTab)
-    }
-
-    private var sidebarSelection: Binding<SettingsTab?> {
-        Binding(get: { selectedTab }, set: { selectedTab = $0 ?? selectedTab })
+        .animation(.easeOut(duration: 0.16), value: viewModel.selectedTab)
+        .alert($viewModel.destination.alert) { await viewModel.alertButtonTapped($0) }
     }
 
     private func sidebarRow(_ tab: SettingsTab) -> some View {
@@ -57,7 +54,7 @@ struct SettingsView: View {
 
     @ViewBuilder
     private var pane: some View {
-        switch selectedTab {
+        switch viewModel.selectedTab {
         case .general:
             GeneralPane(viewModel: viewModel)
         case .transcription:
@@ -65,9 +62,9 @@ struct SettingsView: View {
         case .dictionary:
             DictionaryPane(model: viewModel.dictionary)
         case .intelligence:
-            IntelligencePane(viewModel: viewModel) { selectedTab = .router }
+            IntelligencePane(viewModel: viewModel)
         case .router:
-            RouterPane(viewModel: viewModel) { selectedTab = .intelligence }
+            RouterPane(viewModel: viewModel)
         case .recording:
             RecordingPane(viewModel: viewModel)
         case .history:

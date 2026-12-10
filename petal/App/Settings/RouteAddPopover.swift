@@ -2,10 +2,9 @@ import Shared
 import SwiftUI
 
 struct RouteAddPopover: View {
-    let query: String
+    @Binding var query: String
     let apps: [MacApp]
     let website: String?
-    let onQueryChange: (String) -> Void
     let onApp: (MacApp) -> Void
     let onWebsite: () -> Void
     let onSubmit: () -> Void
@@ -41,7 +40,7 @@ struct RouteAddPopover: View {
         HStack(spacing: 7) {
             Image(systemName: "magnifyingglass")
                 .foregroundStyle(.secondary)
-            TextField("Search apps or type a website", text: Binding(get: { query }, set: onQueryChange))
+            TextField("Search apps or type a website", text: $query)
                 .textFieldStyle(.plain)
                 .focused($isSearchFocused)
                 .onSubmit(onSubmit)
@@ -105,7 +104,7 @@ struct RouteAddPopover: View {
 
 #Preview {
     RouteAddPopover(
-        query: "github.com",
+        query: .constant("github.com"),
         apps: [
             MacApp(bundleID: "com.apple.mail", name: "Mail"),
             MacApp(bundleID: "com.apple.Terminal", name: "Terminal"),
@@ -114,7 +113,6 @@ struct RouteAddPopover: View {
             MacApp(bundleID: "com.apple.MobileSMS", name: "Messages"),
         ],
         website: "github.com",
-        onQueryChange: { _ in },
         onApp: { _ in },
         onWebsite: {},
         onSubmit: {},

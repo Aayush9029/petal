@@ -1,6 +1,7 @@
 import AppFeature
 import Shared
 import SwiftUI
+import SwiftUINavigation
 
 struct DictionaryPane: View {
     @Bindable var model: DictionaryModel
@@ -33,23 +34,16 @@ struct DictionaryPane: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { SettingsBackdrop() }
         .background { deleteShortcut }
-        .onChange(of: focus) { _, field in model.focus = field }
-        .onAppear { perform(model.onAppear) }
+        .bind($model.focus, to: $focus)
+        .defaultFocus($focus, .draftHeard)
         .onDisappear(perform: model.onDisappear)
         .animation(.snappy(duration: 0.2), value: model.entries.count)
-    }
-
-    /// The model moves focus only from an action. A second `onChange` from the model back to
-    /// `focus` made AppKit and SwiftUI pass focus back and forth after a delete, and the app hung.
-    private func perform(_ action: () -> Void) {
-        action()
-        if focus != model.focus { focus = model.focus }
     }
 
     /// One fixed ⌘⌫ command. A shortcut on each row moved to the next row after a delete
     /// and fired again for the same key press.
     private var deleteShortcut: some View {
-        Button("Delete Word") { perform(model.deleteShortcutPressed) }
+        Button("Delete Word", action: model.deleteShortcutPressed)
             .keyboardShortcut(.delete, modifiers: .command)
             .disabled(model.focusedEntryID == nil)
             .opacity(0)
@@ -67,7 +61,7 @@ struct DictionaryPane: View {
                     word: $model.draftWord,
                     hint: model.draftHint,
                     focus: $focus,
-                    onAdd: { perform(model.addButtonTapped) }
+                    onAdd: model.addButtonTapped
                 )
                 ForEach(entries) { entry in
                     SettingsCardDivider()
@@ -77,7 +71,7 @@ struct DictionaryPane: View {
                         focus: $focus,
                         heard: $model[heard: entry.id],
                         word: $model[word: entry.id],
-                        onDelete: { perform { model.deleteButtonTapped(entry.id) } }
+                        onDelete: { model.deleteButtonTapped(entry.id) }
                     )
                     .transition(.opacity)
                 }

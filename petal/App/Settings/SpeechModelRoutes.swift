@@ -3,10 +3,8 @@ import SwiftUI
 
 struct SpeechModelRoutes: View {
     let models: [ModelOption]
-    let dictationModel: ModelOption?
-    let fileModel: ModelOption?
-    let onDictationModel: (ModelOption) -> Void
-    let onFileModel: (ModelOption?) -> Void
+    @Binding var dictationModel: ModelOption?
+    @Binding var fileModel: ModelOption?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -15,7 +13,7 @@ struct SpeechModelRoutes: View {
                 description: "Runs each time you record, so a fast model works best.",
                 systemImage: "mic.fill"
             ) {
-                Picker("Dictation", selection: dictationSelection) {
+                Picker("Dictation", selection: $dictationModel) {
                     ForEach(models) { model in
                         Text(model.displayName).tag(ModelOption?.some(model))
                     }
@@ -29,7 +27,7 @@ struct SpeechModelRoutes: View {
                 description: "Dropped and chosen files can use a slower, more accurate model.",
                 systemImage: "waveform"
             ) {
-                Picker("Audio Files", selection: fileSelection) {
+                Picker("Audio Files", selection: $fileModel) {
                     Text("Same as Dictation").tag(ModelOption?.none)
                     ForEach(models.filter { $0 != dictationModel }) { model in
                         Text(model.displayName).tag(ModelOption?.some(model))
@@ -37,14 +35,6 @@ struct SpeechModelRoutes: View {
                 }
             }
         }
-    }
-
-    private var dictationSelection: Binding<ModelOption?> {
-        Binding(get: { dictationModel }, set: { if let model = $0 { onDictationModel(model) } })
-    }
-
-    private var fileSelection: Binding<ModelOption?> {
-        Binding(get: { fileModel }, set: { onFileModel($0) })
     }
 
     private func row(
@@ -79,10 +69,8 @@ struct SpeechModelRoutes: View {
 #Preview {
     SpeechModelRoutes(
         models: [.parakeetTDTCTC110M, .nemotronUnified06B, .qwen3ASR17B8bit],
-        dictationModel: .parakeetTDTCTC110M,
-        fileModel: .qwen3ASR17B8bit,
-        onDictationModel: { _ in },
-        onFileModel: { _ in }
+        dictationModel: .constant(.parakeetTDTCTC110M),
+        fileModel: .constant(.qwen3ASR17B8bit)
     )
     .frame(width: 480)
 }

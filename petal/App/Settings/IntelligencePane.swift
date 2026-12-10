@@ -3,11 +3,10 @@ import CloudCleanupFeature
 import ModelDownloadFeature
 import Shared
 import SwiftUI
+import SwiftUINavigation
 
 struct IntelligencePane: View {
     @Bindable var viewModel: SettingsViewModel
-    let onOpenRouter: () -> Void
-    @State private var modelPendingDelete: CleanupModel?
 
     var body: some View {
         SettingsPaneLayout {
@@ -25,17 +24,6 @@ struct IntelligencePane: View {
                 viewModel.cleanupDownload.task()
                 viewModel.cloudCleanup.task()
             }
-            .confirmationDialog(
-                "Delete \(modelPendingDelete?.displayName ?? "")?",
-                isPresented: Binding(get: { modelPendingDelete != nil }, set: { if !$0 { modelPendingDelete = nil } }),
-                presenting: modelPendingDelete
-            ) { model in
-                Button("Delete", role: .destructive) {
-                    Task { await viewModel.cleanupDownload.deleteButtonTapped() }
-                }
-            } message: { model in
-                Text("Cleanup turns off until you download \(model.displayName) again.")
-            }
 
             if viewModel.cleanupModel != .off {
                 SettingsPanelSection(title: "Minimum Words") {
@@ -50,7 +38,7 @@ struct IntelligencePane: View {
                         symbol: SettingsTab.router.symbol,
                         tint: SettingsTab.router.fill
                     ) {
-                        SettingsActionButton(title: "Open", action: onOpenRouter)
+                        SettingsActionButton(title: "Open", action: viewModel.openRouterButtonTapped)
                     }
                 }
                 .transition(.opacity.combined(with: .move(edge: .bottom)))
@@ -100,7 +88,7 @@ struct IntelligencePane: View {
             detail: model == .cloud ? viewModel.cloudCleanupDetail : nil,
             needsSetup: model == .cloud && !viewModel.cloudCleanup.isConfigured,
             onCancelDownload: { viewModel.cleanupDownload.cancelButtonTapped() },
-            onDeleteDownload: { modelPendingDelete = model }
+            onDeleteDownload: { viewModel.deleteCleanupModelButtonTapped(model) }
         ) {
             Task { await viewModel.cleanupModelTapped(model) }
         }

@@ -12,6 +12,7 @@ import PasteClient
 import PermissionsClient
 import RouterFeature
 import Shared
+import SwiftNavigation
 
 @MainActor
 @Observable
@@ -130,6 +131,10 @@ public final class SettingsViewModel {
         return providers.flatMap { provider in options.filter { $0.provider == provider } }
     }
 
+    public var selectedTab: SettingsTab = .general
+    public var destination: Destination?
+    public var historySearchText = ""
+    public let historyPlayback: HistoryPlaybackModel
     public let downloadModel: ModelDownloadModel
     public let cleanupDownload: LocalCleanupDownloadModel
     public let history: HistoryLibraryModel
@@ -150,6 +155,7 @@ public final class SettingsViewModel {
         cleanupDownload = appModel.cleanupDownload
         history = withDependencies(from: appModel) { HistoryLibraryModel() }
         dictionary = withDependencies(from: appModel) { DictionaryModel() }
+        historyPlayback = withDependencies(from: appModel) { HistoryPlaybackModel() }
         cloudCleanup = appModel.cloudCleanup
         router = appModel.router
         self.appModel = appModel
@@ -256,8 +262,17 @@ public final class SettingsViewModel {
         return downloadModel.isModelDownloaded(option) ? .ready : .needsDownload
     }
 
+    public var dictationModel: ModelOption? {
+        get { ModelOption(rawValue: selectedModelID) }
+        set {
+            guard let newValue, downloadModel.isModelDownloaded(newValue) else { return }
+            selectedModelID = newValue.rawValue
+        }
+    }
+
     public var fileTranscriptionModel: ModelOption? {
-        appModel.fileTranscriptionModelOverride
+        get { appModel.fileTranscriptionModelOverride }
+        set { $fileTranscriptionModelID.withLock { $0 = newValue?.rawValue ?? "" } }
     }
 
     public var downloadedModelOptions: [ModelOption] {
@@ -274,15 +289,6 @@ public final class SettingsViewModel {
 
     public func spokenLanguagePicked(_ language: SpokenLanguage?) {
         $spokenLanguageCode.withLock { $0 = language?.rawValue ?? "" }
-    }
-
-    public func dictationModelPicked(_ option: ModelOption) {
-        guard downloadModel.isModelDownloaded(option) else { return }
-        selectedModelID = option.rawValue
-    }
-
-    public func fileTranscriptionModelPicked(_ option: ModelOption?) {
-        $fileTranscriptionModelID.withLock { $0 = option?.rawValue ?? "" }
     }
 
     public func deleteDownloadedModel(_ option: ModelOption) async {

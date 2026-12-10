@@ -1,5 +1,5 @@
 {
-  "originHash" : "b9039dde4cc0713eaef24b50850929ee8e2423e6fcce3b0b27a04a9823c8f259",
+  "originHash" : "cf340247d94eec8af0102d139514c6bdee0cf35a0f13c94f39bea8c462b494f4",
   "pins" : [
     {
       "identity" : "argmax-oss-swift",
@@ -197,6 +197,15 @@
       "state" : {
         "revision" : "3104efda56131c37dda52e9142f02cc2425c02e6",
         "version" : "3.2.1"
+      }
+    },
+    {
+      "identity" : "swift-navigation",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/pointfreeco/swift-navigation",
+      "state" : {
+        "revision" : "7e95e5e9ff0a64f6ad8bca59083f8d6ba381b6ff",
+        "version" : "2.11.2"
       }
     },
     {

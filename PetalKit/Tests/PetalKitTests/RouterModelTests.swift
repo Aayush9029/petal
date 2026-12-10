@@ -187,7 +187,7 @@ struct RouterModelTests {
         let model = RouterModel(cloud: CloudCleanupModel())
         model.runningAppTapped(.slack)
         model.presetTapped(.notes)
-        model.promptChanged(CloudPromptPreset.notes.prompt + " Use bullets.")
+        model.selectedPrompt = CloudPromptPreset.notes.prompt + " Use bullets."
         #expect(model.selectedStyle == .custom)
         #expect(model.canResetPrompt)
 
@@ -216,7 +216,7 @@ struct RouterModelTests {
         let model = RouterModel(cloud: CloudCleanupModel())
         model.$cleanupModel.withLock { $0 = .cloud }
         model.runningAppTapped(.slack)
-        model.promptChanged("Fix my words.  \n")
+        model.selectedPrompt = "Fix my words.  \n"
         #expect(model.isTranscriptTagMissing)
 
         model.addTranscriptTagButtonTapped()
@@ -235,7 +235,7 @@ struct RouterModelTests {
         let model = RouterModel(cloud: CloudCleanupModel())
         model.$cleanupModel.withLock { $0 = .cloud }
         model.runningAppTapped(.slack)
-        model.promptChanged("Be brief.")
+        model.selectedPrompt = "Be brief."
         model.sampleTranscript = "um hi"
 
         await model.runTestButtonTapped()

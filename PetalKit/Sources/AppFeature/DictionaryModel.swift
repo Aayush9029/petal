@@ -24,7 +24,7 @@ public final class DictionaryModel {
     public var searchText = ""
     public var draftHeard = ""
     public var draftWord = ""
-    public var focus: Field?
+    public var focus: Field? = .draftHeard
 
     @ObservationIgnored @Dependency(\.uuid) private var uuid
 
@@ -42,10 +42,6 @@ public final class DictionaryModel {
     public var draftHint: DraftHint {
         if !canAddDraft, focus == .draftHeard { return .tab }
         return .add(enabled: canAddDraft)
-    }
-
-    public func onAppear() {
-        if focus == nil { focus = .draftHeard }
     }
 
     public var focusedEntryID: DictionaryEntry.ID? {
@@ -114,7 +110,7 @@ public final class DictionaryModel {
 
     /// An entry whose word the user erased does nothing, so it goes when the user leaves the pane.
     public func onDisappear() {
-        focus = nil
+        focus = .draftHeard
         $entries.withLock { $0.removeAll { !$0.isValid } }
     }
 }
