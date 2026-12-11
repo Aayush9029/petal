@@ -391,20 +391,23 @@ extension CapsuleScene where Transcript == EmptyView {
 }
 
 extension CapsuleScene {
-    /// The words keep their place above the row. The glass edge passes over them and the mask softens it.
+    /// The words keep their place above the row. The glass outline passes over them and the mask softens its edge.
     private var transcriptInLoft: some View {
         let loft = frame.loftBlob
+        let outline = frame.body.size
         return transcript
             .frame(width: max(loft.size.width, 0), height: loft.size.height, alignment: .bottom)
-            .mask {
-                LinearGradient(
-                    stops: [
-                        .init(color: .clear, location: 0),
-                        .init(color: .black, location: min(TranscriptWindow.Metrics.edgeFade / loft.size.height, 1)),
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
+            .mask(alignment: .top) {
+                Squircle(loft: frame.loft)
+                    .fill(LinearGradient(
+                        stops: [
+                            .init(color: .clear, location: 0),
+                            .init(color: .black, location: min(TranscriptWindow.Metrics.edgeFade / outline.height, 1)),
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ))
+                    .frame(height: outline.height)
             }
             .blur(radius: frame.contentBlur)
             .opacity(frame.contentOpacity)
