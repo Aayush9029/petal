@@ -40,6 +40,7 @@ private struct WordsProbe {
                 },
                 "loft size": words.size == frame.loftBlob.size,
                 "finite": words.isFinite,
+                "feather is not negative": lines.allSatisfy { $0.feather >= 0 },
             ]
             return checks.filter { !$0.value }.map(\.key)
         }
@@ -237,15 +238,31 @@ private extension TranscriptPose {
         #expect(writtenShare(from: 2, to: 3, line: 0) < 0.5)
     }
 
-    @Test func wordThatCausesTheFirstWrapIsWrittenAtTheGlassPace() {
+    @Test(arguments: [
+        [(5.0, TranscriptMotionTests.words(6))],
+        [(5.0, TranscriptMotionTests.words(5)), (5.1, "w0000000000 " + Fixture.sentence(1..<5))],
+    ])
+    func wordWrittenWhileTheGlassWidensKeepsASoftEdge(script: [(Double, String)]) {
         var probe = WordsProbe()
-        probe.act(at: 1) { $0.resize(to: Self.wideRow, at: $1) }
         probe.say(Self.words(3), at: 3)
-        probe.say(Self.words(6), at: 5)
+        for (time, text) in script { probe.say(text, at: time) }
         probe.run(until: 6)
         #expect(probe.breaks == [])
-        #expect(Self.written(probe, line: 0, at: 5.15) < 215)
-        #expect(Self.written(probe, line: 0, at: 5.9) > 233)
+        let last = script[script.count - 1].0
+        let hidden = probe.samples(from: last + 2 * WordsProbe.step, to: 6).filter {
+            $0.words.lines[0].box.maxX + Metrics.overhang > $0.room.maxX + 1
+        }
+        #expect(!hidden.isEmpty)
+        #expect(hidden.allSatisfy { $0.words.lines[0].feather > 0 })
+    }
+
+    @Test func firstWordsAreInPlaceWithoutASnapFromTheCaller() {
+        let window = Fixture.window(Self.words(6))
+        var plain = TranscriptTimeline()
+        plain.show(window, at: 1, snap: false)
+        var snapped = TranscriptTimeline()
+        snapped.show(window, at: 1, snap: true)
+        #expect(plain == snapped)
     }
 
     @Test(arguments: [0.4, 1, 2])
@@ -366,36 +383,32 @@ private extension TranscriptPose {
         #expect(Self.written(probe, line: 1, at: 5.1) <= 54 + Metrics.overhang)
     }
 
-    private static let wideRow = CGSize(width: 400, height: CapsuleChoreography.pillHeight)
-
     private static func written(_ probe: WordsProbe, line: Int, at time: Double) -> CGFloat {
         let line = probe.sample(at: time).words.lines[line]
         return line.inked.maxX - line.box.minX
     }
 
-    @Test func revealThatChangesRateKeepsItsPlace() {
+    @Test func revealThatChangesRateNeverMovesBack() {
         var probe = WordsProbe()
-        probe.act(at: 1) { $0.resize(to: Self.wideRow, at: $1) }
         probe.say(Self.words(3), at: 3)
-        probe.say(Self.words(5), at: 5)
-        probe.say("w0000000000 " + Fixture.sentence(1..<5), at: 5.1)
+        probe.say(Self.words(2), at: 5)
+        probe.say(Self.words(2) + " wwwwwww", at: 5.05)
+        probe.say(Self.words(3), at: 5.1)
         probe.run(until: 6)
         #expect(probe.breaks == [])
-        #expect(probe.window.lines.map(\.width) == [246, 54])
-        #expect(abs(Self.written(probe, line: 0, at: 5.1) - Self.written(probe, line: 0, at: 5.1 - WordsProbe.step)) < 3)
-        #expect(Self.written(probe, line: 0, at: 5.25) > 240)
+        let written = probe.samples(from: 5.05, to: 6).map { $0.words.lines[0].inked.maxX - $0.words.lines[0].box.minX }
+        #expect(zip(written, written.dropFirst()).allSatisfy { $0 <= $1 + 1e-9 })
+        #expect(Self.written(probe, line: 0, at: 5.25) < 165)
     }
 
     @Test func revealInFlightKeepsItsRateWhenAnotherLineIsWritten() {
         var probe = WordsProbe()
-        probe.act(at: 1) { $0.resize(to: Self.wideRow, at: $1) }
         probe.say(Self.words(3), at: 3)
-        probe.say(Self.words(5), at: 5)
-        probe.say(Self.words(6), at: 5.1)
+        probe.say(Self.words(6), at: 5)
+        probe.say(Self.words(7), at: 5.3)
         probe.run(until: 6)
         #expect(probe.breaks == [])
-        #expect(abs(Self.written(probe, line: 0, at: 5.1) - Self.written(probe, line: 0, at: 5.1 - WordsProbe.step)) < 3)
-        #expect(Self.written(probe, line: 0, at: 5.2) < 225)
+        #expect(abs(Self.written(probe, line: 0, at: 5.3) - Self.written(probe, line: 0, at: 5.3 - WordsProbe.step)) < 3)
     }
 
     @Test func revisionThatKeepsEveryWidthMovesNothing() {

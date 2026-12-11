@@ -38,13 +38,15 @@ struct TranscriptTimeline: Equatable, Sendable {
 
     mutating func show(_ window: TranscriptWindow, at time: Double, snap: Bool) {
         guard let newest = window.lines.last else { return }
-        let snap = snap || window.epoch != epoch
+        let snap = snap || entries.isEmpty || window.epoch != epoch
         epoch = window.epoch
-        let hasRoom = window.blockWidth == block.to
-        let revealOmega = hasRoom ? Self.revealOmegaWithRoom : CapsuleTimeline.sizeOmega
+        block.retarget(window.blockWidth, at: time, snap: snap)
+        let blockWidthNow = block.value(at: time)
         let old = entries
         entries = window.lines.map { line in
             let kept = snap ? nil : old.first { $0.line.id == line.id }?.reveal
+            let hasRoom = line.width <= blockWidthNow + Metrics.overhang
+            let revealOmega = hasRoom ? Self.revealOmegaWithRoom : CapsuleTimeline.sizeOmega
             var reveal = kept ?? CapsuleSpring(line.width, omega: revealOmega)
             let before = reveal
             reveal.retarget(line.width, at: time, snap: kept == nil)
@@ -54,9 +56,8 @@ struct TranscriptTimeline: Equatable, Sendable {
             }
             return Entry(line: line, reveal: reveal)
         }
-        block.retarget(window.blockWidth, at: time, snap: snap)
         scroll.retarget(Double(newest.id), at: time, snap: snap)
-        scroll.startWithin(Double(Metrics.scrollLag))
+        scroll.clampFrom(within: Double(Metrics.scrollLag))
     }
 
     func pose(at time: Double, in loft: CGSize, still: Bool, leaving: Bool) -> TranscriptPose {
@@ -82,7 +83,7 @@ struct TranscriptTimeline: Equatable, Sendable {
             let cut = ink.intersection(room)
             let inked = cut.isNull ? CGRect.zero : cut
             let shown = inked.maxX - Metrics.overhang - box.minX
-            let feather = isWritten || inked.isEmpty
+            let feather = isWritten
                 ? 0
                 : max(0, min(Metrics.revealFeather, shown - entry.reveal.from, entry.reveal.to - shown))
             return TranscriptPose.Line(
@@ -98,7 +99,7 @@ struct TranscriptTimeline: Equatable, Sendable {
 }
 
 private extension CapsuleSpring {
-    mutating func startWithin(_ distance: Double) {
+    mutating func clampFrom(within distance: Double) {
         from = min(max(from, to - distance), to + distance)
     }
 }
