@@ -12,11 +12,6 @@ final class LiveWaveformModel {
         samples = Array(repeating: 0, count: sampleCount)
     }
 
-    func padHistory(to count: Int) {
-        guard count > samples.count else { return }
-        samples.insert(contentsOf: repeatElement(0, count: count - samples.count), at: 0)
-    }
-
     func updateLevel(_ level: Double) {
         targetLevel = min(max(level, 0), 1)
     }

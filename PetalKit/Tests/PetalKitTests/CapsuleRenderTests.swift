@@ -81,7 +81,7 @@ struct CapsuleRenderTests {
                 let scene = CapsuleScene(frame: Self.timeline(at: shot.time).frame(at: shot.time), material: material) {
                     Group {
                         if shot.phase == .recording {
-                            CapsuleRecordingPill(level: 0.6, bars: WaveformMetrics.capsuleBars, interaction: shot.interaction) {}
+                            CapsuleRecordingPill(level: 0.6, interaction: shot.interaction) {}
                         } else {
                             FloatingCapsulePhaseContent(state: state, phase: shot.phase, blur: 0)
                         }
@@ -111,7 +111,7 @@ struct CapsuleRenderTests {
         let frame = Self.timeline(at: 1.9).frame(at: 1.9)
         for (time, level) in [(0.0, 0.0), (1.0, 0.0), (2.0, 0.0), (3.0, 0.0), (4.0, 0.0), (2.0, 0.9)] {
             let scene = CapsuleScene(frame: frame, light: CapsuleLight(time: time, level: level, strength: 0.5)) {
-                CapsuleRecordingPill(level: 0.6, bars: WaveformMetrics.capsuleBars, interaction: .idle) {}
+                CapsuleRecordingPill(level: 0.6, interaction: .idle) {}
                     .fixedSize()
                     .environment(\.colorScheme, .dark)
             } secondary: {
@@ -172,7 +172,7 @@ struct CapsuleRenderTests {
                     let scene = CapsuleScene(frame: timeline.frame(at: time), material: material, light: light) {
                         Group {
                             if recording {
-                                CapsuleRecordingPill(level: 0.6, bars: WaveformMetrics.capsuleBars, interaction: .confirmingCancel) {}
+                                CapsuleRecordingPill(level: 0.6, interaction: .confirmingCancel) {}
                             } else {
                                 FloatingCapsulePhaseContent(state: state, phase: .transcribing, blur: 0)
                             }
@@ -360,13 +360,12 @@ struct CapsuleRenderTests {
                         orbitStrength: shot.orbitTurns == nil ? 0 : 1,
                         orbitIsStill: shot.reduceMotion
                     )
-                    let frame = shot.timeline.frame(at: shot.time)
-                    let scene = CapsuleScene(frame: frame, material: material, light: light) {
+                    let scene = CapsuleScene(frame: shot.timeline.frame(at: shot.time), material: material, light: light) {
                         Group {
                             if shot.phase == .recording {
-                                CapsuleRecordingPill(level: 0.6, bars: frame.fittedRowBars, interaction: shot.interaction) {}
+                                CapsuleRecordingPill(level: 0.6, interaction: shot.interaction) {}
                             } else {
-                                FloatingCapsulePhaseContent(state: state, phase: shot.phase, blur: 0, bars: frame.targetRowBars)
+                                FloatingCapsulePhaseContent(state: state, phase: shot.phase, blur: 0)
                             }
                         }
                         .fixedSize()

@@ -42,14 +42,13 @@ struct CapsuleStage: View {
             paused: isSettled && (reduceMotion || !timeline.isPresented)
         )) { context in
             let now = context.date.timeIntervalSinceReferenceDate
-            let frame = timeline.frame(at: isSettled ? timeline.settledTime : now)
             CapsuleScene(
-                frame: frame,
+                frame: timeline.frame(at: isSettled ? timeline.settledTime : now),
                 material: material,
                 showsRipple: !reduceTransparency,
                 light: light(at: now)
             ) {
-                pillContent(frame)
+                pillContent
             } transcript: { pose in
                 transcriptContent(pose, at: now)
             } secondary: {
@@ -225,9 +224,9 @@ struct CapsuleStage: View {
         .accessibilityValue(state.liveTranscript)
     }
 
-    private func pillContent(_ frame: CapsuleFrame) -> some View {
+    private var pillContent: some View {
         ZStack {
-            phaseView(displayedPhase, frame: frame)
+            phaseView(displayedPhase)
                 .fixedSize()
                 .onGeometryChange(for: CGSize.self, of: \.size) { [id = displayedPhase.contentID] size in
                     contentSizes[id] = size
@@ -244,15 +243,15 @@ struct CapsuleStage: View {
     }
 
     @ViewBuilder
-    private func phaseView(_ phase: FloatingCapsuleState.Phase, frame: CapsuleFrame) -> some View {
+    private func phaseView(_ phase: FloatingCapsuleState.Phase) -> some View {
         if phase == .recording {
-            CapsuleRecordingPill(level: state.level, bars: frame.fittedRowBars, interaction: interaction) {
+            CapsuleRecordingPill(level: state.level, interaction: interaction) {
                 guard interaction != .submitted else { return }
                 interaction = .submitted
                 state.onRecordingTapped?()
             }
         } else {
-            FloatingCapsulePhaseContent(state: state, phase: phase, blur: 0, bars: frame.targetRowBars)
+            FloatingCapsulePhaseContent(state: state, phase: phase, blur: 0)
         }
     }
 
