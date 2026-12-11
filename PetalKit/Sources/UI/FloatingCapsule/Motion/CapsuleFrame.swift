@@ -9,6 +9,9 @@ struct CapsuleFrame: Equatable, Sendable {
     var contentBlur: Double
     var secondaryOpacity: Double
     var secondaryBlur: Double
+    /// The words in the loft. They leave with the pill's content, and on their own when only the loft closes.
+    var loftOpacity: Double = 1
+    var loftBlur: Double = 0
     var ripple: Ripple?
     var glow: SIMD3<Double>
     var visibility: Double

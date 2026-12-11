@@ -284,6 +284,10 @@ struct CapsuleTimeline: Equatable, Sendable {
             }
         }
 
+        // A loft that closes under a capsule that stays narrows as it goes. Its words leave first,
+        // on the curves the pill's content leaves a dismissal with.
+        let closing = loft.to == 0 && loft.from > 0 ? time - loft.start : 0
+
         return CapsuleFrame(
             pill: .init(center: CGPoint(x: pillX, y: y), size: CGSize(width: pillWidth, height: pillHeight)),
             loft: loftValue,
@@ -292,6 +296,8 @@ struct CapsuleTimeline: Equatable, Sendable {
             contentBlur: contentBlur,
             secondaryOpacity: secondaryOpacity,
             secondaryBlur: secondaryBlur,
+            loftOpacity: contentOpacity * (1 - Curve.smoothstep(0.03, 0.20, closing)),
+            loftBlur: max(contentBlur, 8 * Curve.smoothstep(0.0, 0.18, closing)),
             ripple: reduceMotion ? nil : burstRipple ?? ripple(at: time, presentedAt: presentedAt, pillX: pillX),
             glow: glowValue(at: time),
             visibility: visibility,

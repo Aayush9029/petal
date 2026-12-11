@@ -409,8 +409,8 @@ extension CapsuleScene {
                     ))
                     .frame(height: outline.height)
             }
-            .blur(radius: frame.contentBlur)
-            .opacity(frame.contentOpacity)
+            .blur(radius: frame.loftBlur)
+            .opacity(frame.loftOpacity)
             .allowsHitTesting(false)
             .position(loft.center)
     }

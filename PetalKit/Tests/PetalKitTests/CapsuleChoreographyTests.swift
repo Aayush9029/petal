@@ -537,6 +537,23 @@ import Testing
         }
     }
 
+    @Test func wordsLeaveAClosingLoftBeforeItsGlassDoes() {
+        var timeline = presented()
+        timeline.setLoft(CGSize(width: tallest.width, height: 46), at: 1)
+        timeline.setLoft(tallest, at: 2)
+        #expect(timeline.frame(at: 2.1).loftOpacity == 1)
+
+        timeline.setLoft(.zero, at: 3)
+        #expect(timeline.frame(at: 3).loftOpacity == 1)
+        let closing = timeline.frame(at: 3.2)
+        #expect(closing.loftOpacity == 0)
+        #expect(closing.loft > 10)
+        #expect(closing.contentOpacity == 1)
+
+        timeline.setLoft(tallest, at: 3.2)
+        #expect(timeline.frame(at: 3.3).loftOpacity == 1)
+    }
+
     @Test func loftSnapsUnderReduceMotion() {
         var timeline = presented()
         timeline.reduceMotion = true
