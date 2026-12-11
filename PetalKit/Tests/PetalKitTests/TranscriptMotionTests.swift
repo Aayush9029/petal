@@ -23,11 +23,11 @@ private struct WordsProbe {
 
         var holds: Bool {
             let lines = words.lines
-            let ids = lines.map(\.id)
+            let ids = lines.map(\.text.id)
             let onePlace = window.lines.isEmpty || ids == window.lines.map(\.id)
             let ascending = zip(ids, ids.dropFirst()).allSatisfy { $0 < $1 }
             let pitch = zip(lines, lines.dropFirst()).allSatisfy { upper, lower in
-                abs(lower.box.minY - upper.box.minY - CGFloat(lower.id - upper.id) * Metrics.lineHeight) < 1e-9
+                abs(lower.box.minY - upper.box.minY - CGFloat(lower.text.id - upper.text.id) * Metrics.lineHeight) < 1e-9
             }
             let aligned = lines.allSatisfy { $0.box.minX == words.block.minX }
             let centred = lines.isEmpty || abs(words.block.midX - words.size.width / 2) < 1e-9
@@ -230,7 +230,7 @@ private extension TranscriptPose {
 
         let before = probe.sample(at: 5 - WordsProbe.step).words
         let event = probe.sample(at: 5).words
-        #expect(event.lines.map(\.id) == [0, 1])
+        #expect(event.lines.map(\.text.id) == [0, 1])
         #expect(event.lines[0].box.origin.isClose(to: before.lines[0].box.origin))
         #expect(event.lines[1].box.minY == event.size.height - Metrics.bottomInset)
         #expect(event.lines[1].opacity == 0)
@@ -257,7 +257,7 @@ private extension TranscriptPose {
         #expect(probe.samples.allSatisfy { $0.holds })
         for sample in probe.samples(from: 4, to: 8) {
             let newest = sample.window.lines[sample.window.lines.count - 1].id
-            for line in sample.words.lines where line.id > newest - Metrics.visibleLines {
+            for line in sample.words.lines where line.text.id > newest - Metrics.visibleLines {
                 #expect(line.box.minY >= Metrics.topInset - 1e-6)
             }
         }
@@ -272,7 +272,7 @@ private extension TranscriptPose {
         #expect(probe.samples.allSatisfy { $0.holds })
         for (earlier, later) in zip(probe.samples, probe.samples.dropFirst()) where earlier.time >= 4.9 {
             for line in earlier.words.lines where line.opacity > 0 {
-                let next = later.words.lines.first { $0.id == line.id }
+                let next = later.words.lines.first { $0.text.id == line.text.id }
                 #expect(next != nil)
                 #expect(abs((next?.opacity ?? 0) - line.opacity) < 0.2)
             }
@@ -294,6 +294,25 @@ private extension TranscriptPose {
         }
         #expect(probe.samples(from: 5, to: 5.15).contains { $0.words.lines[0].feather > 0 })
         #expect(probe.sample(at: 7.9).words.lines[0].feather == 0)
+    }
+
+    @Test func glyphsAreNotCutAtTheLineBox() {
+        var probe = WordsProbe()
+        probe.say(Self.words(9), at: 3)
+        probe.run(until: 6)
+        let rest = probe.sample(at: 5.9).words
+        #expect(rest.lines.allSatisfy { $0.inked.minY == 0 && $0.inked.maxY == rest.size.height })
+    }
+
+    @Test func wordThatReturnsToAShrunkLineIsWrittenAgain() {
+        var probe = WordsProbe()
+        probe.say(Self.words(3), at: 3)
+        probe.say(Self.words(2), at: 5)
+        probe.say(Self.words(3), at: 5.1)
+        probe.run(until: 6)
+        #expect(probe.samples.allSatisfy { $0.holds })
+        let line = probe.sample(at: 5.1).words.lines[0]
+        #expect(line.inked.maxX - line.box.minX <= 114 + Metrics.overhang)
     }
 
     @Test func revisionThatKeepsEveryWidthMovesNothing() {
@@ -400,7 +419,7 @@ private extension TranscriptPose {
         #expect(probe.samples.allSatisfy { $0.holds })
         let rest = probe.sample(at: 7.9).words.anchored
         #expect(zip(probe.sample(at: 5.1).words.anchored, rest).allSatisfy { $0.isClose(to: $1) })
-        #expect(probe.sample(at: 5.1).words.lines.map(\.id) == [0])
+        #expect(probe.sample(at: 5.1).words.lines.map(\.text.id) == [0])
     }
 
     @Test func sameWindowTwiceChangesNothing() {

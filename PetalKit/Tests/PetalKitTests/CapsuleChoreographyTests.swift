@@ -299,6 +299,10 @@ import Testing
         #expect(abs(settled.secondary.center.x - later.secondary.center.x) < 0.01)
     }
 
+    @Test func springThatWasNeverRetargetedReadsItsValue() {
+        #expect(CapsuleSpring(42, omega: CapsuleTimeline.sizeOmega).value(at: 0) == 42)
+    }
+
     @Test func reduceMotionFadesInPlace() {
         var timeline = presented()
         timeline.reduceMotion = true
