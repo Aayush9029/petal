@@ -221,6 +221,20 @@ import Testing
         #expect(abs(timeline.frame(at: 2).pill.size.width - 240) < 0.01)
     }
 
+    @MainActor @Test func levelSentEveryFrameFollowsTheVoice() {
+        let start = 800_000_000.0
+        let motion = CapsuleMotion()
+        #expect(motion.level.value(at: start) == 0)
+        for frame in 0 ..< 120 {
+            motion.level.retarget(frame.isMultiple(of: 2) ? 0.58 : 0.62, at: start + Double(frame) / 60)
+        }
+        #expect(abs(motion.level.value(at: start + 2) - 0.6) < 0.05)
+        for frame in 120 ..< 240 {
+            motion.level.retarget(frame.isMultiple(of: 2) ? 0 : 0.01, at: start + Double(frame) / 60)
+        }
+        #expect(abs(motion.level.value(at: start + 4)) < 0.05)
+    }
+
     @Test func diffusionSoftensFormingPulsingAndLeaving() {
         var timeline = presented()
         #expect(timeline.frame(at: 0.05).diffusion > 0.8)
