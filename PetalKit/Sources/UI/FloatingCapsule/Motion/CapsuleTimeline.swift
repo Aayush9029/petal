@@ -36,8 +36,6 @@ struct CapsuleTimeline: Equatable, Sendable {
 
     var isPresented: Bool { presentedAt != nil && dismissedAt == nil }
 
-    var targetWidth: CGFloat { width.to }
-
     var lastEventTime: Double {
         [
             presentedAt, dismissedAt, pulseAt, width.start, height.start, loft.start, split.start,
@@ -326,6 +324,8 @@ struct CapsuleTimeline: Equatable, Sendable {
             still: reduceMotion,
             leaving: loft.to == 0 || frame.isDismissing
         )
+        frame.targetRowBars = WaveformMetrics.capsuleBars(forRowWidth: width.to)
+        frame.fittedRowBars = WaveformMetrics.fittedCapsuleBars(of: frame.targetRowBars, inRowWidth: pillWidth)
         return frame
     }
 

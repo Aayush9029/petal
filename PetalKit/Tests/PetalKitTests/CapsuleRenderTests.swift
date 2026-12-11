@@ -360,13 +360,13 @@ struct CapsuleRenderTests {
                         orbitStrength: shot.orbitTurns == nil ? 0 : 1,
                         orbitIsStill: shot.reduceMotion
                     )
-                    let bars = WaveformMetrics.capsuleBars(forRowWidth: shot.timeline.targetWidth)
-                    let scene = CapsuleScene(frame: shot.timeline.frame(at: shot.time), material: material, light: light) {
+                    let frame = shot.timeline.frame(at: shot.time)
+                    let scene = CapsuleScene(frame: frame, material: material, light: light) {
                         Group {
                             if shot.phase == .recording {
-                                CapsuleRecordingPill(level: 0.6, bars: bars, interaction: shot.interaction) {}
+                                CapsuleRecordingPill(level: 0.6, bars: frame.fittedRowBars, interaction: shot.interaction) {}
                             } else {
-                                FloatingCapsulePhaseContent(state: state, phase: shot.phase, blur: 0, bars: bars)
+                                FloatingCapsulePhaseContent(state: state, phase: shot.phase, blur: 0, bars: frame.targetRowBars)
                             }
                         }
                         .fixedSize()

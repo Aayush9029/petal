@@ -47,4 +47,9 @@ struct WaveformMetrics {
     static func capsuleBars(forRowWidth width: CGFloat) -> Int {
         max(capsuleBars, Int((width - 2 * capsuleMargin + floating.gapX) / floating.pitchX))
     }
+
+    static func fittedCapsuleBars(of bars: Int, inRowWidth width: CGFloat) -> Int {
+        let hiddenPairs = max(bars - capsuleBars(forRowWidth: width), 0) / 2
+        return bars - 2 * hiddenPairs
+    }
 }
