@@ -2,7 +2,7 @@
 
 Choose **Parakeet Unified 0.6B** in Petal's model picker and download its model.
 Recording with the shortcut, capsule or `petal://start` then shows English text
-above the floating capsule as you speak. Stop normally to finalize and paste.
+inside the floating capsule as you speak. Stop normally to finalize and paste.
 Live text is a preview; Petal pastes once, after the decoder flushes its remaining
 audio and any requested Apple Intelligence refinement completes.
 
