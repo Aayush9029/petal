@@ -661,6 +661,35 @@ private extension TranscriptPose {
         #expect(abs(size.width - pose.size.width) < 0.5 && abs(size.height - pose.size.height) < 0.5)
     }
 
+    @Test @MainActor func wordsAreDrawnOnTheSamePixelsWhateverTheSizeOfTheWordsArea() throws {
+        let line = Fixture.window(Self.words(2)).lines[0]
+        func pixels(in loft: CGSize) throws -> Data {
+            let box = CGRect(
+                x: (loft.width - line.width) / 2,
+                y: loft.height - Metrics.bottomInset - Metrics.lineHeight,
+                width: line.width,
+                height: Metrics.lineHeight
+            )
+            let pose = TranscriptPose(
+                size: loft,
+                block: CGRect(x: box.minX, y: 0, width: line.width, height: loft.height),
+                lines: [.init(text: line, box: box, inked: CGRect(origin: .zero, size: loft), feather: 0, opacity: 1)]
+            )
+            let renderer = ImageRenderer(
+                content: CapsuleTranscriptView(pose: pose, tone: .live).frame(width: 320, height: 80, alignment: .bottom)
+            )
+            renderer.scale = 2
+            return try #require(renderer.cgImage?.dataProvider?.data) as Data
+        }
+        let reference = try pixels(in: CGSize(width: 200, height: 30))
+        #expect(reference.contains { $0 != 0 })
+        let sizes = [CGSize(width: 200.5, height: 30), CGSize(width: 201.25, height: 37.5), CGSize(width: 233, height: 46),
+                     CGSize(width: 288.75, height: 62)]
+        for loft in sizes {
+            #expect(try pixels(in: loft) == reference, "words area \(loft.width) by \(loft.height)")
+        }
+    }
+
     @Test @MainActor func aWordWakesASettledCapsuleWhenTheGlassStaysStill() {
         let motion = CapsuleMotion()
         motion.update(at: 0) { $0.present(size: CapsuleTimeline.defaultSize, glow: .zero, at: $1) }
