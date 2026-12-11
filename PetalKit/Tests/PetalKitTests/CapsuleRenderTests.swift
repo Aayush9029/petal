@@ -227,7 +227,7 @@ struct CapsuleRenderTests {
         ) -> CapsuleTimeline {
             var timeline = CapsuleTimeline()
             timeline.present(size: CapsuleTimeline.defaultSize, glow: Phase.recording.capsuleGlow, at: 0)
-            timeline.setLoft(window.footprint, at: 2)
+            timeline.setWords(window, at: 2)
             events(&timeline)
             return timeline
         }
@@ -253,7 +253,7 @@ struct CapsuleRenderTests {
         let transcribing = timeline(threeLines, processing(.transcribing))
         let refining = timeline(threeLines, processing(.refining))
         let copied = timeline(threeLines) {
-            $0.setLoft(.zero, at: 4)
+            $0.setWords(TranscriptWindow(), at: 4)
             $0.pulse(at: 4)
             $0.setGlow(Phase.copiedToClipboard.capsuleGlow, at: 4)
         }

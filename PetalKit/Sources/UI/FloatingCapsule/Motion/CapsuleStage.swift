@@ -197,8 +197,8 @@ struct CapsuleStage: View {
         Words(phase: state.phase, text: state.liveTranscript)
     }
 
-    private var loftSize: CGSize {
-        if case .live = words { transcript.footprint } else { .zero }
+    private var shownWords: TranscriptWindow {
+        if case .live = words { transcript } else { TranscriptWindow() }
     }
 
     private func wordsChanged(_ words: Words) {
@@ -210,7 +210,7 @@ struct CapsuleStage: View {
         case .closed:
             break
         }
-        update { $0.setLoft(loftSize, at: $1) }
+        update { $0.setWords(shownWords, at: $1) }
     }
 
     private func transcriptContent(at now: Double) -> some View {
@@ -295,7 +295,7 @@ struct CapsuleStage: View {
             }
             let size = contentSizes[new.contentID] ?? CapsuleTimeline.defaultSize
             update { timeline, now in
-                timeline.present(size: size, loft: loftSize, glow: new.capsuleGlow, at: now)
+                timeline.present(size: size, words: shownWords, glow: new.capsuleGlow, at: now)
                 timeline.setOrbit(new.isProcessing, at: now)
             }
         case .resize, .pulse:

@@ -8,6 +8,7 @@ import Testing
     private typealias Curve = CapsuleChoreography
     private let size = CGSize(width: 198, height: 50)
     private let tallest = TranscriptWindow.Metrics.maxFootprint
+    private let threeLines = TranscriptFixture.tallest
 
     private func presented(at time: Double = 0) -> CapsuleTimeline {
         var timeline = CapsuleTimeline()
@@ -360,7 +361,7 @@ import Testing
     @Test func loftGrowsAboveARowThatDoesNotMove() {
         let plain = presented()
         var timeline = presented()
-        timeline.setLoft(tallest, at: 2)
+        timeline.setWords(threeLines, at: 2)
         var top = plain.frame(at: 2).pill.rect.minY
         for step in 0...240 {
             let time = 2 + Double(step) / 120
@@ -394,7 +395,7 @@ import Testing
             for (time, apply) in events {
                 apply(&plain, time)
                 apply(&timeline, time)
-                timeline.setLoft(.zero, at: time)
+                timeline.setWords(TranscriptWindow(), at: time)
             }
             plain.dismiss(at: 6, style: style)
             timeline.dismiss(at: 6, style: style)
@@ -414,31 +415,31 @@ import Testing
         }
 
         var loftFirst = presented()
-        loftFirst.setLoft(tallest, at: 2)
+        loftFirst.setWords(threeLines, at: 2)
         let mid = width(loftFirst, at: 2.1)
         #expect(mid > size.width && mid < tallest.width)
         #expect(abs(width(loftFirst, at: 4) - tallest.width) < 0.01)
         loftFirst.resize(to: CGSize(width: 240, height: 50), at: 4)
         #expect(abs(width(loftFirst, at: 6) - tallest.width) < 0.01)
-        loftFirst.setLoft(.zero, at: 6)
+        loftFirst.setWords(TranscriptWindow(), at: 6)
         #expect(abs(width(loftFirst, at: 8) - 240) < 0.01)
 
         var rowFirst = presented()
         rowFirst.resize(to: CGSize(width: 320, height: 50), at: 2)
-        rowFirst.setLoft(tallest, at: 3)
+        rowFirst.setWords(threeLines, at: 3)
         #expect(abs(width(rowFirst, at: 5) - 320) < 0.01)
         rowFirst.resize(to: size, at: 5)
         #expect(abs(width(rowFirst, at: 7) - tallest.width) < 0.01)
 
         var oneWord = presented()
-        oneWord.setLoft(CGSize(width: 76, height: 30), at: 2)
+        oneWord.setWords(TranscriptFixture.window("abcdef"), at: 2)
         #expect(abs(width(oneWord, at: 4) - size.width) < 0.01)
         #expect(abs(oneWord.frame(at: 4).loft - 30) < 0.01)
     }
 
     @Test func stopDropSplitsAtTheRowCentreUnderATallBody() {
         var timeline = presented()
-        timeline.setLoft(tallest, at: 2)
+        timeline.setWords(threeLines, at: 2)
         timeline.setSplit(true, at: 4)
         let frame = timeline.frame(at: 6)
         #expect(frame.isSplit)
@@ -452,14 +453,14 @@ import Testing
 
     @Test func ripplesStartFromTheBodyTheCapsuleIsHeadingTo() throws {
         var appear = CapsuleTimeline()
-        appear.present(size: size, loft: tallest, glow: .zero, at: 0)
+        appear.present(size: size, words: threeLines, glow: .zero, at: 0)
         let first = try #require(appear.frame(at: 0.3).ripple)
         #expect(first.loft == tallest.height)
         #expect(first.halfSize == CGSize(width: tallest.width / 2, height: size.height / 2))
 
         var pulse = presented()
-        pulse.setLoft(tallest, at: 2)
-        pulse.setLoft(.zero, at: 5)
+        pulse.setWords(threeLines, at: 2)
+        pulse.setWords(TranscriptWindow(), at: 5)
         pulse.pulse(at: 5)
         let leaving = pulse.frame(at: 5.05)
         #expect(leaving.loft > tallest.height / 2)
@@ -467,14 +468,14 @@ import Testing
         #expect(try #require(leaving.ripple).halfSize.width == size.width / 2)
 
         var burst = presented()
-        burst.setLoft(tallest, at: 2)
+        burst.setWords(threeLines, at: 2)
         burst.dismiss(at: 5, style: .burst)
         #expect(abs(try #require(burst.frame(at: 5.1).ripple).loft - tallest.height) < 0.01)
     }
 
     @Test func pulseSquashesTheWholeBody() {
         var timeline = presented()
-        timeline.setLoft(tallest, at: 2)
+        timeline.setWords(threeLines, at: 2)
         timeline.pulse(at: 5)
         let frame = timeline.frame(at: 5.1)
         #expect(frame.pill.size.height < size.height)
@@ -482,19 +483,19 @@ import Testing
     }
 
     @Test func dismissalKeepsTheRowOnTodaysPath() {
-        func dismissed(loft: CGSize?, style: CapsuleTimeline.DismissStyle) -> CapsuleTimeline {
+        func dismissed(words: TranscriptWindow?, style: CapsuleTimeline.DismissStyle) -> CapsuleTimeline {
             var timeline = presented()
-            if let loft {
-                timeline.setLoft(loft, at: 1)
+            if let words {
+                timeline.setWords(words, at: 1)
             }
             timeline.setSplit(true, at: 2)
             timeline.dismiss(at: 4, style: style)
             return timeline
         }
         for style in [CapsuleTimeline.DismissStyle.shrink, .burst] {
-            let plain = dismissed(loft: nil, style: style)
-            let narrow = dismissed(loft: CGSize(width: 180, height: tallest.height), style: style)
-            let wide = dismissed(loft: tallest, style: style)
+            let plain = dismissed(words: nil, style: style)
+            let narrow = dismissed(words: TranscriptFixture.window(TranscriptFixture.sentence(0..<2)), style: style)
+            let wide = dismissed(words: threeLines, style: style)
             for step in 0...600 {
                 let time = 4 + Double(step) / 1000
                 let today = plain.frame(at: time)
@@ -512,7 +513,7 @@ import Testing
 
     @Test func tallBodyLeavesAsTheSameBead() {
         var timeline = presented()
-        timeline.setLoft(tallest, at: 1)
+        timeline.setWords(threeLines, at: 1)
         timeline.dismiss(at: 4)
         var loft = timeline.frame(at: 4).loft
         for step in 1...500 {
@@ -529,7 +530,7 @@ import Testing
         let room = CGRect(origin: .zero, size: Curve.stageSize).insetBy(dx: 18, dy: 18)
         for style in [CapsuleTimeline.DismissStyle.shrink, .burst] {
             var timeline = presented()
-            timeline.setLoft(tallest, at: 1)
+            timeline.setWords(threeLines, at: 1)
             timeline.dismiss(at: 4, style: style)
             for step in 0...600 {
                 #expect(room.contains(timeline.frame(at: 4 + Double(step) / 1000).outline.rect))
@@ -539,41 +540,41 @@ import Testing
 
     @Test func wordsLeaveAClosingLoftBeforeItsGlassDoes() {
         var timeline = presented()
-        timeline.setLoft(CGSize(width: tallest.width, height: 46), at: 1)
-        timeline.setLoft(tallest, at: 2)
+        timeline.setWords(TranscriptFixture.window(TranscriptFixture.sentence(0..<5)), at: 1)
+        timeline.setWords(threeLines, at: 2)
         #expect(timeline.frame(at: 2.1).loftContentOpacity == 1)
 
-        timeline.setLoft(.zero, at: 3)
+        timeline.setWords(TranscriptWindow(), at: 3)
         #expect(timeline.frame(at: 3).loftContentOpacity == 1)
         let closing = timeline.frame(at: 3.2)
         #expect(closing.loftContentOpacity == 0)
         #expect(closing.loft > 10)
         #expect(closing.contentOpacity == 1)
 
-        timeline.setLoft(tallest, at: 3.2)
+        timeline.setWords(threeLines, at: 3.2)
         #expect(timeline.frame(at: 3.3).loftContentOpacity == 1)
     }
 
     @Test @MainActor func settledCapsuleStaysSettledWhenAnEventMovesNothing() {
         let motion = CapsuleMotion()
         motion.update(at: 0) { $0.present(size: size, glow: [0.3, 0.12, 0.19], at: $1) }
-        motion.update(at: 1) { $0.setLoft(CGSize(width: 100, height: 30), at: $1) }
+        motion.update(at: 1) { $0.setWords(TranscriptFixture.window("alpha beta"), at: $1) }
         #expect(!motion.isSettled)
 
         let settled = motion.timeline.settledTime
         motion.isSettled = true
-        motion.update(at: settled + 1) { $0.setLoft(CGSize(width: 120, height: 30), at: $1) }
+        motion.update(at: settled + 1) { $0.setWords(TranscriptFixture.window("gamma beta"), at: $1) }
         #expect(motion.isSettled)
         #expect(motion.timeline.settledTime == settled)
 
-        motion.update(at: settled + 2) { $0.setLoft(CGSize(width: 120, height: 46), at: $1) }
+        motion.update(at: settled + 2) { $0.setWords(TranscriptFixture.tallest, at: $1) }
         #expect(!motion.isSettled)
     }
 
     @Test func loftSnapsUnderReduceMotion() {
         var timeline = presented()
         timeline.reduceMotion = true
-        timeline.setLoft(tallest, at: 2)
+        timeline.setWords(threeLines, at: 2)
         let frame = timeline.frame(at: 2)
         #expect(frame.loft == tallest.height)
         #expect(frame.pill.size == CGSize(width: tallest.width, height: size.height))
@@ -584,21 +585,21 @@ import Testing
 
     @Test func loftEventsOutsideAPresentationAreIgnored() {
         var early = CapsuleTimeline()
-        early.setLoft(tallest, at: 1)
+        early.setWords(threeLines, at: 1)
         #expect(early == CapsuleTimeline())
 
         var timeline = presented()
         timeline.dismiss(at: 2)
         let dismissed = timeline
-        timeline.setLoft(tallest, at: 2.1)
+        timeline.setWords(threeLines, at: 2.1)
         #expect(timeline == dismissed)
     }
 
     @Test func presentCanStartWithALoft() {
         var together = CapsuleTimeline()
-        together.present(size: size, loft: tallest, glow: [0.3, 0.12, 0.19], at: 0)
+        together.present(size: size, words: threeLines, glow: [0.3, 0.12, 0.19], at: 0)
         var apart = presented()
-        apart.setLoft(tallest, at: 0.05)
+        apart.setWords(threeLines, at: 0.05)
         for step in 0...240 {
             let time = Double(step) / 120
             #expect(apart.frame(at: time) == together.frame(at: time))

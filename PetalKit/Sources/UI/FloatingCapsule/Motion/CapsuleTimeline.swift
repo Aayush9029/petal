@@ -24,6 +24,7 @@ struct CapsuleTimeline: Equatable, Sendable {
     private var loft = CapsuleSpring(0, omega: sizeOmega)
     private var rowWidth = defaultSize.width
     private var loftWidth: CGFloat = 0
+    private var words = TranscriptTimeline()
     private var split = CapsuleSpring(0, omega: 12)
     private var stopHover = CapsuleSpring(0, omega: 14)
     private var transcribeHover = CapsuleSpring(0, omega: 14)
@@ -40,7 +41,7 @@ struct CapsuleTimeline: Equatable, Sendable {
     var lastEventTime: Double {
         [
             presentedAt, dismissedAt, pulseAt, width.start, height.start, loft.start, split.start,
-            stopHover.start, transcribeHover.start, danger.start, glowStart,
+            stopHover.start, transcribeHover.start, danger.start, glowStart, words.lastStart,
         ]
             .compactMap { $0 }
             .filter(\.isFinite)
@@ -61,15 +62,19 @@ struct CapsuleTimeline: Equatable, Sendable {
         time >= settledTime
     }
 
-    mutating func present(size: CGSize, loft loftSize: CGSize = .zero, glow: SIMD3<Double>, at time: Double) {
+    mutating func present(
+        size: CGSize,
+        words window: TranscriptWindow = TranscriptWindow(),
+        glow: SIMD3<Double>,
+        at time: Double
+    ) {
         presentedAt = time
         dismissedAt = nil
         pulseAt = nil
         rowWidth = size.width
-        loftWidth = loftSize.width
-        width.retarget(max(rowWidth, loftWidth), at: time, snap: true)
         height.retarget(size.height, at: time, snap: true)
-        loft.retarget(loftSize.height, at: time, snap: true)
+        words = TranscriptTimeline()
+        aim(at: window, time: time, snap: true)
         split.retarget(0, at: time, snap: true)
         stopHover.retarget(0, at: time, snap: true)
         transcribeHover.retarget(0, at: time, snap: true)
@@ -90,12 +95,18 @@ struct CapsuleTimeline: Equatable, Sendable {
         height.retarget(size.height, at: time, snap: snap)
     }
 
-    mutating func setLoft(_ size: CGSize, at time: Double) {
+    mutating func setWords(_ window: TranscriptWindow, at time: Double) {
         guard let presentedAt, dismissedAt == nil else { return }
-        let snap = time - presentedAt < 0.1
+        aim(at: window, time: time, snap: time - presentedAt < 0.1)
+    }
+
+    private mutating func aim(at window: TranscriptWindow, time: Double, snap: Bool) {
+        let wasClosed = loft.to == 0
+        let size = window.footprint
         loftWidth = size.width
         width.retarget(max(rowWidth, loftWidth), at: time, snap: snap)
         loft.retarget(size.height, at: time, snap: snap)
+        words.show(window, at: time, snap: snap || wasClosed)
     }
 
     mutating func setSplit(_ isSplit: Bool, at time: Double) {
@@ -286,7 +297,7 @@ struct CapsuleTimeline: Equatable, Sendable {
         // The glass narrows as a loft closes under a capsule that stays, so its words exit first.
         let loftClosingAge = loft.to == 0 && loft.from > 0 ? time - loft.start : 0
 
-        return CapsuleFrame(
+        var frame = CapsuleFrame(
             pill: .init(center: CGPoint(x: pillX, y: y), size: CGSize(width: pillWidth, height: pillHeight)),
             loft: loftValue,
             secondary: .init(center: CGPoint(x: secondaryX, y: y), size: secondary),
@@ -309,6 +320,14 @@ struct CapsuleTimeline: Equatable, Sendable {
             isSplit: splitValue > 0.9 && dismissedAt == nil,
             isVisible: isVisible
         )
+        // Words leaving with the glass keep their full width, and the outline cuts them as it narrows.
+        frame.words = words.pose(
+            at: time,
+            in: frame.loftBlob.size,
+            still: reduceMotion,
+            leaving: loft.to == 0 || frame.isDismissing
+        )
+        return frame
     }
 
     private static func exitOpacity(_ age: Double) -> Double {

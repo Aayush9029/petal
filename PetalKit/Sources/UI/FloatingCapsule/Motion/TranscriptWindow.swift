@@ -4,12 +4,17 @@ import Foundation
 struct TranscriptWindow: Equatable, Sendable {
     enum Metrics {
         static let visibleLines = 3
+        static let scrollLag = 2
+        static let heldLines = visibleLines + scrollLag
         static let lineHeight: CGFloat = 16
         static let maxLineWidth: CGFloat = 250
         static let sideInset: CGFloat = 20
         static let topInset: CGFloat = 13
         static let bottomInset: CGFloat = 1
         static let edgeFade: CGFloat = 10
+        // Glyph ink may pass its typographic box, and the drawn width may differ from the typeset width, by this much.
+        static let overhang: CGFloat = 1
+        static let revealFeather: CGFloat = 8
         static let maxFootprint = CGSize(
             width: maxLineWidth + 2 * sideInset,
             height: CGFloat(visibleLines) * lineHeight + topInset + bottomInset
@@ -31,6 +36,8 @@ struct TranscriptWindow: Equatable, Sendable {
     typealias Cutter = (Substring) -> [Cut]
 
     private(set) var lines: [Line] = []
+    // Line ids are comparable only between windows of one epoch.
+    private(set) var epoch = 0
 
     private var anchor = 0
     private var firstID = 0
@@ -69,7 +76,9 @@ struct TranscriptWindow: Equatable, Sendable {
 
     mutating func update(_ text: String, cutting cut: Cutter) {
         guard Self.hasWords(text) else {
+            let epoch = epoch + 1
             self = TranscriptWindow()
+            self.epoch = epoch
             return
         }
         var text = text
@@ -88,7 +97,7 @@ struct TranscriptWindow: Equatable, Sendable {
             cuts = cut(tail)
         }
 
-        let scrolledOut = max(cuts.count - Metrics.visibleLines - 1, 0)
+        let scrolledOut = max(cuts.count - Metrics.heldLines, 0)
         var lineStart = scrolledOut > 0 ? cuts[scrolledOut - 1].end : tail.startIndex
         anchor += tail.utf8.distance(from: tail.startIndex, to: lineStart)
         firstID += scrolledOut
@@ -129,6 +138,7 @@ struct TranscriptWindow: Equatable, Sendable {
         }
         anchor = utf8.distance(from: utf8.startIndex, to: start)
         firstID = anchor == 0 ? 0 : (lines.last?.id ?? 0) + 1
+        epoch += 1
     }
 
     private static func tail(of text: String, from offset: Int) -> Substring {

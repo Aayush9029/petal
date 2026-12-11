@@ -22,6 +22,7 @@ struct CapsuleFrame: Equatable, Sendable {
     var burstAge: Double?
     var isSplit: Bool
     var isVisible: Bool
+    var words = TranscriptPose.empty
 
     struct Blob: Equatable, Sendable {
         var center: CGPoint
