@@ -46,34 +46,38 @@ struct CapsuleTranscriptView: View {
     }
 
     // A Canvas keeps no view per line, so SwiftUI has no drawing of a line to cross-fade or insert.
-    // It takes the loft's size even as a mask, where it is laid out in the sweep's narrower frame.
+    // It has a fixed size even as a mask, where it is laid out in the sweep's narrower frame.
     private var ink: some View {
-        Canvas { context, _ in
-            // SwiftUI places a Text view on the pixel grid, so the words at rest look as they did as views.
+        Canvas { context, size in
+            // Rounded from the loft's bottom centre, which does not move as the loft resizes, so words keep their pixels.
+            let shift = CGSize(width: (size.width - pose.size.width) / 2, height: size.height - pose.size.height)
             let scale = context.environment.displayScale
             func snapped(_ value: CGFloat) -> CGFloat { (value * scale).rounded() / scale }
             for line in pose.lines where line.opacity > 0 && !line.inked.isEmpty {
                 var layer = context
                 layer.opacity = line.opacity
+                let inked = line.inked.offsetBy(dx: shift.width, dy: shift.height)
                 if line.feather > 0 {
                     layer.clipToLayer { mask in
-                        let edge = line.inked.maxX
-                        mask.fill(Path(line.inked), with: .linearGradient(
+                        mask.fill(Path(inked), with: .linearGradient(
                             Gradient(colors: [.black, .clear]),
-                            startPoint: CGPoint(x: edge - line.feather, y: 0),
-                            endPoint: CGPoint(x: edge, y: 0)
+                            startPoint: CGPoint(x: inked.maxX - line.feather, y: 0),
+                            endPoint: CGPoint(x: inked.maxX, y: 0)
                         ))
                     }
                 } else {
-                    layer.clip(to: Path(line.inked))
+                    layer.clip(to: Path(inked))
                 }
                 let text = layer.resolve(Self.text(line.text))
                 let height = text.measure(in: CGSize(width: CGFloat.infinity, height: .infinity)).height
-                let origin = CGPoint(x: snapped(line.box.minX), y: snapped(line.box.midY - height / 2))
+                let origin = CGPoint(
+                    x: snapped(line.box.minX + shift.width),
+                    y: snapped(line.box.midY - height / 2 + shift.height)
+                )
                 layer.draw(text, at: origin, anchor: .topLeading)
             }
         }
-        .frame(width: pose.size.width, height: pose.size.height)
+        .frame(width: TranscriptWindow.Metrics.maxFootprint.width, height: TranscriptWindow.Metrics.maxFootprint.height)
     }
 
     private static func text(_ line: TranscriptWindow.Line) -> Text {

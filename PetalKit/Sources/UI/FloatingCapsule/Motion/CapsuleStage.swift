@@ -404,7 +404,7 @@ extension CapsuleScene {
         let loft = frame.loftBlob
         let outline = frame.outline.size
         return transcript(frame.words)
-            .frame(width: max(loft.size.width, 0), height: loft.size.height)
+            .frame(width: max(loft.size.width, 0), height: loft.size.height, alignment: .bottom)
             .mask(alignment: .top) {
                 Squircle(loft: frame.loft)
                     .fill(LinearGradient(
