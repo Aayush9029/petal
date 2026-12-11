@@ -204,6 +204,23 @@ private extension TranscriptPose {
         #expect(newest(7.9).inked.maxX >= newest(7.9).box.maxX)
     }
 
+    @Test func wordIsWrittenAtOnceWhereTheBlockAlreadyHasRoom() {
+        func writtenShare(from before: Int, to after: Int, line: Int) -> Double {
+            var probe = WordsProbe()
+            probe.say(Self.words(before), at: 3)
+            probe.say(Self.words(after), at: 5)
+            probe.run(until: 5.2)
+            #expect(probe.samples.allSatisfy { $0.holds })
+            let written = { (time: Double) in
+                let line = probe.sample(at: time).words.lines[line]
+                return line.inked.maxX - line.feather - line.box.minX
+            }
+            return (written(5.15) - written(5)) / (probe.window.lines[line].width - written(5))
+        }
+        #expect(writtenShare(from: 5, to: 6, line: 1) > 0.9)
+        #expect(writtenShare(from: 2, to: 3, line: 0) < 0.5)
+    }
+
     @Test func newLineRisesFromBelowTheLoft() {
         var probe = WordsProbe()
         probe.say(Self.words(4), at: 3)

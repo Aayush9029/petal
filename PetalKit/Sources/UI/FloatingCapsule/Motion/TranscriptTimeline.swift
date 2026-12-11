@@ -27,6 +27,9 @@ struct TranscriptTimeline: Equatable, Sendable {
         var reveal: CapsuleSpring
     }
 
+    // A wrapped block already has the room for a new word. A single line gets its room from the glass.
+    static let writingOmega = CapsuleTimeline.sizeOmega * 3
+
     private var entries: [Entry] = []
     private var epoch = 0
     private var block = CapsuleSpring(0, omega: CapsuleTimeline.sizeOmega)
@@ -40,11 +43,14 @@ struct TranscriptTimeline: Equatable, Sendable {
         guard let newest = window.lines.last else { return }
         let snap = snap || entries.isEmpty || window.epoch != epoch
         epoch = window.epoch
+        let pace = window.hasWrapped ? Self.writingOmega : CapsuleTimeline.sizeOmega
         let old = entries
         entries = window.lines.map { line in
             let kept = snap ? nil : old.first { $0.line.id == line.id }?.reveal
-            var reveal = kept ?? CapsuleSpring(line.width, omega: CapsuleTimeline.sizeOmega)
+            var reveal = kept ?? CapsuleSpring(line.width, omega: pace)
+            let restarts = reveal.to != line.width
             reveal.retarget(line.width, at: time, snap: kept == nil)
+            if restarts { reveal.omega = pace }
             return Entry(line: line, reveal: reveal)
         }
         block.retarget(window.blockWidth, at: time, snap: snap)

@@ -61,7 +61,7 @@ struct TranscriptWindow: Equatable, Sendable {
         return hasWrapped ? Metrics.maxLineWidth : newest.width
     }
 
-    private var hasWrapped: Bool {
+    var hasWrapped: Bool {
         lines.last.map { $0.id > 0 } ?? false
     }
 
