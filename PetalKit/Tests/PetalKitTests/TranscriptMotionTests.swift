@@ -262,11 +262,14 @@ private extension TranscriptPose {
         plain.show(window, at: 1, snap: false)
         var snapped = TranscriptTimeline()
         snapped.show(window, at: 1, snap: true)
-        #expect(plain == snapped)
+        for time in [1, 1.1, 2] {
+            let pose = plain.pose(at: time, in: window.footprint, still: false, leaving: false)
+            #expect(pose == snapped.pose(at: time, in: window.footprint, still: false, leaving: false))
+        }
     }
 
     @Test(arguments: [0.02, 0.05, 0.1], [false, true])
-    func softEdgeFadesWhenARevealEndsBehindTheOpeningGlass(gap: Double, reopened: Bool) {
+    func softEdgeFadesWhenARevealEndsBehindTheOpeningGlass(gap: Double, reopened: Bool) throws {
         var probe = WordsProbe()
         var opened = 3.0
         if reopened {
@@ -278,10 +281,29 @@ private extension TranscriptPose {
         probe.say(Self.words(4), at: opened + gap)
         probe.run(until: opened + 1.5)
         #expect(probe.breaks == [])
-        let feathers = probe.samples(from: opened + gap, to: opened + 1.5).map { $0.words.lines[0].feather }
-        #expect(feathers.contains { $0 > 0 })
+        let samples = probe.samples(from: opened + gap, to: opened + 1.5)
+        let feathers = samples.map { $0.words.lines[0].feather }
+        let lastSoft = try #require(feathers.lastIndex { $0 > 0 })
+        let written = try #require(samples.dropFirst(lastSoft + 1).first, "the soft edge never ends")
+        #expect(written.words.lines[0].box.maxX > written.room.maxX, "the reveal ends behind the glass")
         let steepestDrop = zip(feathers, feathers.dropFirst()).map { $0 - $1 }.max() ?? 0
         #expect(steepestDrop < Metrics.revealFeather / 2, "the soft edge lost \(steepestDrop) pt in one frame")
+    }
+
+    @Test func wordThatReturnsBeforeTheBlockHasMovedIsWrittenAtOnce() {
+        var probe = WordsProbe()
+        probe.say(Self.words(3), at: 3)
+        probe.say(String(Self.words(3).dropLast(2)), at: 5)
+        let returned = 5 + WordsProbe.step
+        probe.say(Self.words(3), at: returned)
+        probe.run(until: 6)
+        #expect(probe.breaks == [])
+        let written = { (time: Double) in
+            let line = probe.sample(at: time).words.lines[0]
+            return line.inked.maxX - line.feather - line.box.minX
+        }
+        let share = (written(returned + 0.15) - written(returned)) / (probe.window.lines[0].width - written(returned))
+        #expect(share > 0.9)
     }
 
     @Test func softEdgeNeverReachesBackOverInkThatWasAlreadyWritten() {
@@ -430,7 +452,7 @@ private extension TranscriptPose {
         #expect(probe.breaks == [])
         let written = probe.samples(from: 5.05, to: 6).map { $0.words.lines[0].inked.maxX - $0.words.lines[0].box.minX }
         #expect(zip(written, written.dropFirst()).allSatisfy { $0 <= $1 + 1e-9 })
-        #expect(Self.written(probe, line: 0, at: 5.25) < 165)
+        #expect(Self.written(probe, line: 0, at: 5.25) < 165, "the word at 5.1 is written at the rate of the glass")
     }
 
     @Test func revealInFlightKeepsItsRateWhenAnotherLineIsWritten() {
