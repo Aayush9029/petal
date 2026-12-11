@@ -25,7 +25,7 @@ struct TranscriptTimeline: Equatable, Sendable {
         var reveal: CapsuleSpring
     }
 
-    static let wrappedRevealOmega = CapsuleTimeline.sizeOmega * 3
+    static let revealOmegaWithRoom = CapsuleTimeline.sizeOmega * 3
 
     private var entries: [Entry] = []
     private var epoch = 0
@@ -40,14 +40,15 @@ struct TranscriptTimeline: Equatable, Sendable {
         guard let newest = window.lines.last else { return }
         let snap = snap || window.epoch != epoch
         epoch = window.epoch
-        let revealOmega = window.hasWrapped ? Self.wrappedRevealOmega : CapsuleTimeline.sizeOmega
+        let hasRoom = window.blockWidth == block.to
+        let revealOmega = hasRoom ? Self.revealOmegaWithRoom : CapsuleTimeline.sizeOmega
         let old = entries
         entries = window.lines.map { line in
             let kept = snap ? nil : old.first { $0.line.id == line.id }?.reveal
             var reveal = kept ?? CapsuleSpring(line.width, omega: revealOmega)
-            let start = reveal.start
+            let before = reveal
             reveal.retarget(line.width, at: time, snap: kept == nil)
-            if reveal.start != start {
+            if reveal != before {
                 reveal.omega = revealOmega
                 reveal.from = min(reveal.from, line.width)
             }
@@ -78,14 +79,16 @@ struct TranscriptTimeline: Equatable, Sendable {
             let left = box.minX - Metrics.overhang
             let right = isWritten ? room.maxX : box.minX + written + Metrics.overhang
             let ink = CGRect(x: left, y: room.minY, width: right - left, height: room.height)
-            let inked = ink.intersection(room)
-            let feather = isWritten || inked.maxX < right
+            let cut = ink.intersection(room)
+            let inked = cut.isNull ? CGRect.zero : cut
+            let shown = inked.maxX - Metrics.overhang - box.minX
+            let feather = isWritten || inked.isEmpty
                 ? 0
-                : min(Metrics.revealFeather, written - entry.reveal.from, entry.reveal.to - written)
+                : max(0, min(Metrics.revealFeather, shown - entry.reveal.from, entry.reveal.to - shown))
             return TranscriptPose.Line(
                 text: entry.line,
                 box: box,
-                inked: inked.isNull ? .zero : inked,
+                inked: inked,
                 feather: feather,
                 opacity: Curve.smoothstep(-1, 0, slot) * (1 - Curve.smoothstep(visible - 1, visible, slot))
             )

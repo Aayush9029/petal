@@ -236,6 +236,28 @@ private extension TranscriptPose {
         #expect(writtenShare(from: 2, to: 3, line: 0) < 0.5)
     }
 
+    @Test func wordThatCausesTheFirstWrapIsWrittenAtTheGlassPace() {
+        var probe = WordsProbe()
+        probe.act(at: 1) { $0.resize(to: Self.wideRow, at: $1) }
+        probe.say(Self.words(3), at: 3)
+        probe.say(Self.words(6), at: 5)
+        probe.run(until: 6)
+        #expect(probe.breaks == [])
+        #expect(Self.written(probe, line: 0, at: 5.15) < 215)
+        #expect(Self.written(probe, line: 0, at: 5.9) > 233)
+    }
+
+    @Test(arguments: [0.4, 1, 2])
+    func revealEdgeIsSoftWhenTheGlassTrailsTheLine(gap: Double) {
+        var probe = WordsProbe()
+        probe.say(Self.words(3), at: 3)
+        probe.say(Self.words(4), at: 3 + gap)
+        probe.run(until: 4 + gap)
+        #expect(probe.breaks == [])
+        let writing = probe.samples(from: 3.05 + gap, to: 3.2 + gap)
+        #expect(writing.allSatisfy { $0.words.lines[0].feather > 0 })
+    }
+
     @Test func newLineRisesFromBelowTheLoft() {
         var probe = WordsProbe()
         probe.say(Self.words(4), at: 3)
@@ -328,21 +350,51 @@ private extension TranscriptPose {
         #expect(probe.breaks == [])
         let line = probe.sample(at: 5.1).words.lines[0]
         #expect(line.inked.maxX - line.box.minX <= 114 + Metrics.overhang)
+        let rest = probe.sample(at: 5.9).words.lines[0]
+        #expect(rest.inked.maxX >= rest.box.maxX)
+    }
+
+    @Test func wordThatReturnsAfterTwoUpdatesInOneInstantIsWrittenFromTheLineEnd() {
+        var probe = WordsProbe()
+        probe.say(Self.words(6), at: 3)
+        probe.say(Self.words(7), at: 5)
+        probe.say(Self.words(5), at: 5)
+        probe.say(Self.words(6), at: 5.1)
+        probe.run(until: 6)
+        #expect(probe.breaks == [])
+        #expect(Self.written(probe, line: 1, at: 5.1) <= 54 + Metrics.overhang)
+    }
+
+    private static let wideRow = CGSize(width: 400, height: CapsuleChoreography.pillHeight)
+
+    private static func written(_ probe: WordsProbe, line: Int, at time: Double) -> CGFloat {
+        let line = probe.sample(at: time).words.lines[line]
+        return line.inked.maxX - line.box.minX
     }
 
     @Test func revealThatChangesRateKeepsItsPlace() {
         var probe = WordsProbe()
-        probe.say(Self.words(2), at: 3)
-        probe.say(Self.words(3), at: 5)
+        probe.act(at: 1) { $0.resize(to: Self.wideRow, at: $1) }
+        probe.say(Self.words(3), at: 3)
+        probe.say(Self.words(5), at: 5)
+        probe.say("w0000000000 " + Fixture.sentence(1..<5), at: 5.1)
+        probe.run(until: 6)
+        #expect(probe.breaks == [])
+        #expect(probe.window.lines.map(\.width) == [246, 54])
+        #expect(abs(Self.written(probe, line: 0, at: 5.1) - Self.written(probe, line: 0, at: 5.1 - WordsProbe.step)) < 3)
+        #expect(Self.written(probe, line: 0, at: 5.25) > 240)
+    }
+
+    @Test func revealInFlightKeepsItsRateWhenAnotherLineIsWritten() {
+        var probe = WordsProbe()
+        probe.act(at: 1) { $0.resize(to: Self.wideRow, at: $1) }
+        probe.say(Self.words(3), at: 3)
+        probe.say(Self.words(5), at: 5)
         probe.say(Self.words(6), at: 5.1)
         probe.run(until: 6)
         #expect(probe.breaks == [])
-        #expect(probe.window.hasWrapped)
-        let written = { (time: Double) in
-            let line = probe.sample(at: time).words.lines[0]
-            return line.inked.maxX - line.box.minX
-        }
-        #expect(abs(written(5.1) - written(5.1 - WordsProbe.step)) < 3)
+        #expect(abs(Self.written(probe, line: 0, at: 5.1) - Self.written(probe, line: 0, at: 5.1 - WordsProbe.step)) < 3)
+        #expect(Self.written(probe, line: 0, at: 5.2) < 225)
     }
 
     @Test func revisionThatKeepsEveryWidthMovesNothing() {
@@ -467,9 +519,9 @@ private extension TranscriptPose {
 
     @Test func reopenedLoftStartsFromTheNewWords() {
         var probe = WordsProbe()
-        probe.say(Self.words(12), at: 3)
+        probe.say(Self.words(11), at: 3)
         probe.close(at: 5)
-        probe.say(Fixture.sentence(20..<36), at: 5.1)
+        probe.say(Self.words(16), at: 5.1)
         probe.run(until: 8)
         #expect(probe.breaks == [])
         let rest = probe.sample(at: 7.9).words
@@ -477,6 +529,9 @@ private extension TranscriptPose {
             #expect(sample.words.lines.map(\.text) == probe.window.lines)
             #expect(zip(sample.words.anchored, rest.anchored).allSatisfy { $0.isClose(to: $1) })
             #expect(sample.words.lines.map(\.opacity) == rest.lines.map(\.opacity))
+            #expect(sample.words.lines.allSatisfy {
+                $0.feather == 0 && ($0.inked.isEmpty || abs($0.inked.maxX - sample.room.maxX) < 1e-9)
+            })
         }
     }
 
