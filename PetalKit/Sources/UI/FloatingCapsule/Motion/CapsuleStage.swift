@@ -229,7 +229,6 @@ struct CapsuleStage: View {
                 .transition(.blurReplace)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .contentShape(Rectangle())
         .environment(\.capsuleStageDrawsGlass, true)
         .modifier(DarkContentOnFutureGlass(material: material))
         .onHover { isPillHovered = $0 }
@@ -313,10 +312,7 @@ struct CapsuleStage: View {
     }
 
     private func update(_ change: (inout CapsuleTimeline, Double) -> Void) {
-        let before = motion.timeline
-        change(&motion.timeline, Date.now.timeIntervalSinceReferenceDate)
-        guard motion.timeline != before else { return }
-        motion.isSettled = false
+        motion.update(at: Date.now.timeIntervalSinceReferenceDate, change)
     }
 }
 

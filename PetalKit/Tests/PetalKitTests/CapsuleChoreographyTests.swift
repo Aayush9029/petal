@@ -380,7 +380,7 @@ import Testing
         #expect(abs(settled.outline.size.width - tallest.width) < 0.01)
     }
 
-    @Test func noLoftIsTodaysFrame() {
+    @Test func zeroLoftChangesNothing() {
         let events: [(Double, (inout CapsuleTimeline, Double) -> Void)] = [
             (2, { $0.setSplit(true, at: $1) }),
             (2.5, { $0.setHover(stop: true, transcribe: false, at: $1) }),
@@ -552,6 +552,22 @@ import Testing
 
         timeline.setLoft(tallest, at: 3.2)
         #expect(timeline.frame(at: 3.3).loftContentOpacity == 1)
+    }
+
+    @Test @MainActor func settledCapsuleStaysSettledWhenAnEventMovesNothing() {
+        let motion = CapsuleMotion()
+        motion.update(at: 0) { $0.present(size: size, glow: [0.3, 0.12, 0.19], at: $1) }
+        motion.update(at: 1) { $0.setLoft(CGSize(width: 100, height: 30), at: $1) }
+        #expect(!motion.isSettled)
+
+        let settled = motion.timeline.settledTime
+        motion.isSettled = true
+        motion.update(at: settled + 1) { $0.setLoft(CGSize(width: 120, height: 30), at: $1) }
+        #expect(motion.isSettled)
+        #expect(motion.timeline.settledTime == settled)
+
+        motion.update(at: settled + 2) { $0.setLoft(CGSize(width: 120, height: 46), at: $1) }
+        #expect(!motion.isSettled)
     }
 
     @Test func loftSnapsUnderReduceMotion() {

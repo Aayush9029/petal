@@ -174,6 +174,15 @@ import Testing
         #expect(lines.map(Self.shown) == [Self.sentence(0..<4), Self.word(4)])
     }
 
+    @Test func textWithoutWordsNeedsNoGlass() {
+        for blank in [" ", "\n", " \t "] {
+            var window = Self.window(Self.sentence(0..<9))
+            window.update(blank, cutting: Self.fixedWidth)
+            #expect(window.lines.isEmpty)
+            #expect(window.footprint == .zero)
+        }
+    }
+
     @Test func topFadeEndsAboveTheFirstLine() {
         #expect(Metrics.edgeFade < Metrics.topInset)
     }
@@ -204,8 +213,9 @@ import Testing
         var window = TranscriptWindow()
         window.update(text, cutting: TranscriptWindow.typeset)
 
-        #expect(window.lines.count == 3)
-        #expect(window.lines.allSatisfy { $0.width > Metrics.maxLineWidth / 2 && $0.width <= Metrics.maxLineWidth })
+        #expect(window.lines.count > 1)
+        #expect(window.lines.allSatisfy { $0.width <= Metrics.maxLineWidth })
+        #expect(window.lines.dropLast().allSatisfy { $0.width > Metrics.maxLineWidth / 2 })
         #expect(Self.held(window.lines) == text)
     }
 

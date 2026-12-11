@@ -64,7 +64,7 @@ struct TranscriptWindow: Equatable, Sendable {
     }
 
     mutating func update(_ text: String, cutting cut: Cutter) {
-        guard !text.isEmpty else {
+        guard text.contains(where: { !$0.isWhitespace }) else {
             self = TranscriptWindow()
             return
         }
