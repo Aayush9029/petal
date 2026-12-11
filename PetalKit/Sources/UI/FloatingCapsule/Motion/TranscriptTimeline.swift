@@ -46,7 +46,7 @@ struct TranscriptTimeline: Equatable, Sendable {
             let kept = snap ? nil : old.first { $0.line.id == line.id }?.reveal
             var reveal = kept ?? CapsuleSpring(line.width, omega: revealOmega)
             let start = reveal.start
-            reveal.retarget(line.width, at: time)
+            reveal.retarget(line.width, at: time, snap: kept == nil)
             if reveal.start != start {
                 reveal.omega = revealOmega
                 reveal.from = min(reveal.from, line.width)
@@ -60,7 +60,7 @@ struct TranscriptTimeline: Equatable, Sendable {
 
     func pose(at time: Double, in loft: CGSize, still: Bool, leaving: Bool) -> TranscriptPose {
         func now(_ spring: CapsuleSpring) -> Double { still ? spring.to : spring.value(at: time) }
-        let width = now(block)
+        let width = entries.isEmpty ? 0 : now(block)
         let block = CGRect(x: (loft.width - width) / 2, y: 0, width: width, height: loft.height)
         let room = CGRect(origin: .zero, size: loft)
             .insetBy(dx: leaving ? 0 : Metrics.sideInset - Metrics.overhang, dy: 0)

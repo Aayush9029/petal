@@ -29,7 +29,6 @@ enum CapsuleChoreography {
     static func criticallyDamped(_ t: Double, omega: Double) -> Double {
         guard t > 0 else { return 0 }
         let x = omega * t
-        guard x < .infinity else { return 1 }
         return 1 - (1 + x) * exp(-x)
     }
 
