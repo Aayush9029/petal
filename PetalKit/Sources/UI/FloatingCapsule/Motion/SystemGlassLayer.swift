@@ -13,14 +13,14 @@ struct SystemGlassLayer: View {
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            diffusionHalo(frame.body)
+            diffusionHalo(frame.outline)
             stopHalo(frame.secondary)
-            dangerHalo(frame.body)
+            dangerHalo(frame.outline)
 
             GlassEffectContainer(spacing: Self.mergeSpacing) {
                 ZStack(alignment: .topLeading) {
                     glass(
-                        frame.body,
+                        frame.outline,
                         loft: frame.loft,
                         tint: .white.opacity(0.10 * frame.diffusion + 0.14 * frame.transcribeHover)
                     )

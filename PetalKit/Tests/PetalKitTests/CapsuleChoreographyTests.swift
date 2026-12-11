@@ -368,16 +368,16 @@ import Testing
             let row = plain.frame(at: time).pill
             #expect(frame.pill.center == row.center)
             #expect(frame.pill.size.height == row.size.height)
-            #expect(abs(frame.body.rect.maxY - row.rect.maxY) < 1e-9)
+            #expect(abs(frame.outline.rect.maxY - row.rect.maxY) < 1e-9)
             #expect(abs(frame.loftBlob.rect.maxY - row.rect.minY) < 1e-9)
-            #expect(abs(frame.loftBlob.rect.minY - frame.body.rect.minY) < 1e-9)
-            #expect(frame.loftBlob.size.width == frame.body.size.width)
-            #expect(frame.body.rect.minY <= top)
-            top = frame.body.rect.minY
+            #expect(abs(frame.loftBlob.rect.minY - frame.outline.rect.minY) < 1e-9)
+            #expect(frame.loftBlob.size.width == frame.outline.size.width)
+            #expect(frame.outline.rect.minY <= top)
+            top = frame.outline.rect.minY
         }
         let settled = timeline.frame(at: 4)
-        #expect(abs(settled.body.rect.minY - (plain.frame(at: 4).pill.rect.minY - tallest.height)) < 0.01)
-        #expect(abs(settled.body.size.width - tallest.width) < 0.01)
+        #expect(abs(settled.outline.rect.minY - (plain.frame(at: 4).pill.rect.minY - tallest.height)) < 0.01)
+        #expect(abs(settled.outline.size.width - tallest.width) < 0.01)
     }
 
     @Test func noLoftIsTodaysFrame() {
@@ -402,7 +402,7 @@ import Testing
             for step in 0...780 {
                 let frame = timeline.frame(at: Double(step) / 120)
                 #expect(frame.loft == 0)
-                #expect(frame.body == frame.pill)
+                #expect(frame.outline == frame.pill)
                 #expect(frame.ripple?.loft ?? 0 == 0)
             }
         }
@@ -442,11 +442,11 @@ import Testing
         timeline.setSplit(true, at: 4)
         let frame = timeline.frame(at: 6)
         #expect(frame.isSplit)
-        #expect(abs(frame.body.size.height - (Curve.pillHeight + tallest.height)) < 0.01)
-        #expect(abs(frame.secondary.center.y - (frame.body.rect.maxY - Curve.pillHeight / 2)) < 0.01)
+        #expect(abs(frame.outline.size.height - (Curve.pillHeight + tallest.height)) < 0.01)
+        #expect(abs(frame.secondary.center.y - (frame.outline.rect.maxY - Curve.pillHeight / 2)) < 0.01)
         #expect(abs(frame.secondary.size.height - Curve.secondarySize.height) < 0.01)
-        #expect(abs(frame.secondary.rect.minX - frame.body.rect.maxX - Curve.gap) < 0.01)
-        let center = (frame.body.rect.minX + frame.secondary.rect.maxX) / 2
+        #expect(abs(frame.secondary.rect.minX - frame.outline.rect.maxX - Curve.gap) < 0.01)
+        let center = (frame.outline.rect.minX + frame.secondary.rect.maxX) / 2
         #expect(abs(center - Curve.restCenter.x) < 0.5)
     }
 
@@ -520,7 +520,7 @@ import Testing
             #expect(next <= loft)
             loft = next
         }
-        let bead = timeline.frame(at: 4.5).body
+        let bead = timeline.frame(at: 4.5).outline
         #expect(loft < 0.01)
         #expect(abs(bead.size.width - bead.size.height) < 0.05)
     }
@@ -532,7 +532,7 @@ import Testing
             timeline.setLoft(tallest, at: 1)
             timeline.dismiss(at: 4, style: style)
             for step in 0...600 {
-                #expect(room.contains(timeline.frame(at: 4 + Double(step) / 1000).body.rect))
+                #expect(room.contains(timeline.frame(at: 4 + Double(step) / 1000).outline.rect))
             }
         }
     }
@@ -541,17 +541,17 @@ import Testing
         var timeline = presented()
         timeline.setLoft(CGSize(width: tallest.width, height: 46), at: 1)
         timeline.setLoft(tallest, at: 2)
-        #expect(timeline.frame(at: 2.1).loftOpacity == 1)
+        #expect(timeline.frame(at: 2.1).loftContentOpacity == 1)
 
         timeline.setLoft(.zero, at: 3)
-        #expect(timeline.frame(at: 3).loftOpacity == 1)
+        #expect(timeline.frame(at: 3).loftContentOpacity == 1)
         let closing = timeline.frame(at: 3.2)
-        #expect(closing.loftOpacity == 0)
+        #expect(closing.loftContentOpacity == 0)
         #expect(closing.loft > 10)
         #expect(closing.contentOpacity == 1)
 
         timeline.setLoft(tallest, at: 3.2)
-        #expect(timeline.frame(at: 3.3).loftOpacity == 1)
+        #expect(timeline.frame(at: 3.3).loftContentOpacity == 1)
     }
 
     @Test func loftSnapsUnderReduceMotion() {
@@ -642,12 +642,12 @@ import Testing
         let heard = model.samples
         #expect(heard.contains { $0 > 0 })
 
-        model.reserve(60)
+        model.padHistory(to: 60)
         #expect(model.samples.count == 60)
         #expect(Array(model.samples.suffix(37)) == heard)
         #expect(model.samples.prefix(23).allSatisfy { $0 == 0 })
 
-        model.reserve(37)
+        model.padHistory(to: 37)
         #expect(model.samples.count == 60)
     }
 
@@ -676,6 +676,6 @@ import Testing
         #expect(tone(.refining) == .refining(sweep: 0))
         #expect(tone(.refining, time: Tone.sweepPeriod / 2) == .refining(sweep: 0.5))
         #expect(tone(.refining, time: Tone.sweepPeriod * 2.5) == .refining(sweep: 0.5))
-        #expect(tone(.refining, time: 2, reduceMotion: true) == .refining(sweep: nil))
+        #expect(tone(.refining, time: 2, reduceMotion: true) == .refiningStill)
     }
 }

@@ -71,8 +71,8 @@ struct CapsuleStage: View {
         .onChange(of: state.phase, initial: true) { old, new in
             phaseChanged(from: old, to: new)
         }
-        .onChange(of: transcriptText, initial: true) { _, text in
-            transcriptChanged(text)
+        .onChange(of: words, initial: true) { _, words in
+            wordsChanged(words)
         }
         .onChange(of: interaction) { _, interaction in
             if interaction.showsSecondary {
@@ -176,32 +176,38 @@ struct CapsuleStage: View {
         )
     }
 
-    /// `nil` while the session leaves. `hide()` clears the text in the same turn it hides the phase,
-    /// and the words must stay for the dismissal.
-    private var transcriptText: String? {
-        if state.phase == .hidden { return nil }
-        return state.phase.showsTranscript ? state.liveTranscript : ""
+    private enum Words: Equatable {
+        case live(String)
+        case closed
+        // `hide()` empties the text in the turn it hides the phase.
+        case leavingWithTheCapsule
     }
 
-    /// The footprint comes from the window's own cuts and a constant line width, never from a
-    /// laid-out view, so the capsule's size cannot feed back into it.
+    private var words: Words {
+        if state.phase == .hidden { return .leavingWithTheCapsule }
+        guard state.phase.showsTranscript, !state.liveTranscript.isEmpty else { return .closed }
+        return .live(state.liveTranscript)
+    }
+
     private var loftSize: CGSize {
-        state.phase.showsTranscript && !state.liveTranscript.isEmpty ? transcript.footprint : .zero
+        if case .live = words { transcript.footprint } else { .zero }
     }
 
-    private func transcriptChanged(_ text: String?) {
-        guard let text else { return }
-        // Without words the lines stay, and the closing glass covers them.
-        if !text.isEmpty {
+    private func wordsChanged(_ words: Words) {
+        switch words {
+        case .leavingWithTheCapsule:
+            return
+        case .live(let text):
             transcript.update(text, cutting: TranscriptWindow.typeset)
+        case .closed:
+            break
         }
         update { $0.setLoft(loftSize, at: $1) }
     }
 
     private func transcriptContent(at now: Double) -> some View {
         CapsuleTranscriptView(
-            lines: transcript.lines,
-            blockWidth: transcript.blockWidth,
+            window: transcript,
             tone: .init(phase: displayedPhase, time: now - (timeline.presentedAt ?? now), reduceMotion: reduceMotion)
         )
         .modifier(DarkContentOnFutureGlass(material: material))
@@ -340,8 +346,7 @@ struct CapsuleScene<Pill: View, Transcript: View, Secondary: View>: View {
             if frame.isVisible {
                 glass
 
-                // The loft spring is still a hair above zero when the stage settles.
-                if frame.loft > 0.25 {
+                if frame.loft > 0, frame.loftContentOpacity > 0 {
                     transcriptInLoft
                 }
 
@@ -391,10 +396,9 @@ extension CapsuleScene where Transcript == EmptyView {
 }
 
 extension CapsuleScene {
-    /// The words keep their place above the row. The glass outline passes over them and the mask softens its edge.
     private var transcriptInLoft: some View {
         let loft = frame.loftBlob
-        let outline = frame.body.size
+        let outline = frame.outline.size
         return transcript
             .frame(width: max(loft.size.width, 0), height: loft.size.height, alignment: .bottom)
             .mask(alignment: .top) {
@@ -409,8 +413,8 @@ extension CapsuleScene {
                     ))
                     .frame(height: outline.height)
             }
-            .blur(radius: frame.loftBlur)
-            .opacity(frame.loftOpacity)
+            .blur(radius: frame.loftContentBlur)
+            .opacity(frame.loftContentOpacity)
             .allowsHitTesting(false)
             .position(loft.center)
     }

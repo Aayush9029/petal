@@ -87,7 +87,7 @@ public struct LiveWaveform: View {
             model.updateLevel(pow(clamped, responseExponent) * gain)
         }
         .onChange(of: bars) { _, bars in
-            model.reserve(bars)
+            model.padHistory(to: bars)
         }
         .task {
             await model.run(sampleInterval: sampleInterval)

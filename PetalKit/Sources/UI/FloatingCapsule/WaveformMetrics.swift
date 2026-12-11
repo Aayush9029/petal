@@ -44,7 +44,6 @@ struct WaveformMetrics {
     static let capsuleBars = 37
     static let capsuleMargin: CGFloat = 26
 
-    /// Bars that fill a capsule row of `width` and keep the default row's margin to each glass edge.
     static func capsuleBars(forRowWidth width: CGFloat) -> Int {
         max(capsuleBars, Int((width - 2 * capsuleMargin + floating.gapX) / floating.pitchX))
     }

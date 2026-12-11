@@ -7,9 +7,9 @@ import Testing
     private typealias Line = TranscriptWindow.Line
 
     private static let charWidth: CGFloat = 6
-    private static let wordsPerLine = 4
+    private static let wordLength = 9
+    private static let wordsPerLine = (Int(Metrics.maxLineWidth / charWidth) + 1) / (wordLength + 1)
 
-    /// Charges 6 pt per character and breaks at spaces. A space at the end of a line hangs past the edge.
     private static func fixedWidth(_ text: Substring) -> [TranscriptWindow.Cut] {
         let limit = Int(Metrics.maxLineWidth / charWidth)
         var cuts: [TranscriptWindow.Cut] = []
@@ -29,10 +29,9 @@ import Testing
         return cuts
     }
 
-    /// Nine characters, so four of them fill a line of the fixed-width cutter and a fifth wraps.
     private static func word(_ index: Int) -> String {
         let digits = String(index)
-        return "w" + String(repeating: "0", count: 8 - digits.count) + digits
+        return "w" + String(repeating: "0", count: wordLength - 1 - digits.count) + digits
     }
 
     private static func sentence(_ words: Range<Int>) -> String {
@@ -173,6 +172,10 @@ import Testing
     @Test func linesDropTheSpacesAroundThem() {
         let lines = Self.window(" " + Self.sentence(0..<5) + " ").lines
         #expect(lines.map(Self.shown) == [Self.sentence(0..<4), Self.word(4)])
+    }
+
+    @Test func topFadeEndsAboveTheFirstLine() {
+        #expect(Metrics.edgeFade < Metrics.topInset)
     }
 
     @Test func footprintFollowsTheLines() {

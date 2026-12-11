@@ -371,8 +371,7 @@ struct CapsuleRenderTests {
                         .environment(\.colorScheme, scheme)
                     } transcript: {
                         CapsuleTranscriptView(
-                            lines: shot.window.lines,
-                            blockWidth: shot.window.blockWidth,
+                            window: shot.window,
                             tone: .init(phase: shot.phase, time: shot.toneTime, reduceMotion: shot.reduceMotion)
                         )
                         .environment(\.colorScheme, scheme)

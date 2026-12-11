@@ -17,9 +17,11 @@ struct CapsuleTimeline: Equatable, Sendable {
     private(set) var dismissStyle = DismissStyle.shrink
     private(set) var orbitStart: Double?
     private(set) var orbitEnd: Double?
-    private var width = CapsuleSpring(defaultSize.width, omega: 11)
-    private var height = CapsuleSpring(defaultSize.height, omega: 11)
-    private var loft = CapsuleSpring(0, omega: 11)
+    static let sizeOmega = 11.0
+
+    private var width = CapsuleSpring(defaultSize.width, omega: sizeOmega)
+    private var height = CapsuleSpring(defaultSize.height, omega: sizeOmega)
+    private var loft = CapsuleSpring(0, omega: sizeOmega)
     private var rowWidth = defaultSize.width
     private var loftWidth: CGFloat = 0
     private var split = CapsuleSpring(0, omega: 12)
@@ -33,7 +35,6 @@ struct CapsuleTimeline: Equatable, Sendable {
 
     var isPresented: Bool { presentedAt != nil && dismissedAt == nil }
 
-    /// Where the row's width is heading. The stage sizes the waveforms from this.
     var targetWidth: CGFloat { width.to }
 
     var lastEventTime: Double {
@@ -89,8 +90,6 @@ struct CapsuleTimeline: Equatable, Sendable {
         height.retarget(size.height, at: time, snap: snap)
     }
 
-    /// The glass the body needs above its row: `size.height` points of it, over a row at least
-    /// `size.width` wide. `.zero` shrinks the capsule back to the row.
     mutating func setLoft(_ size: CGSize, at time: Double) {
         guard let presentedAt, dismissedAt == nil else { return }
         let snap = time - presentedAt < 0.1
@@ -273,8 +272,8 @@ struct CapsuleTimeline: Equatable, Sendable {
                 secondary = CGSize(width: secondary.width * shrink, height: secondary.height * shrink)
                 y -= Curve.liftDistance * pow(Curve.clamp((elapsed - 0.02) / 0.48), 1.15)
 
-                contentOpacity *= 1 - Curve.smoothstep(0.03, 0.20, elapsed)
-                contentBlur = max(contentBlur, 8 * Curve.smoothstep(0.0, 0.18, elapsed))
+                contentOpacity *= Self.exitOpacity(elapsed)
+                contentBlur = max(contentBlur, Self.exitBlur(elapsed))
                 secondaryOpacity *= 1 - Curve.smoothstep(0.0, 0.10, elapsed)
                 secondaryBlur = max(secondaryBlur, 6 * Curve.smoothstep(0.0, 0.10, elapsed))
                 isVisible = pillWidth > 0.25 && elapsed < Curve.dismissDuration
@@ -284,9 +283,8 @@ struct CapsuleTimeline: Equatable, Sendable {
             }
         }
 
-        // A loft that closes under a capsule that stays narrows as it goes. Its words leave first,
-        // on the curves the pill's content leaves a dismissal with.
-        let closing = loft.to == 0 && loft.from > 0 ? time - loft.start : 0
+        // The glass narrows as a loft closes under a capsule that stays, so its words exit first.
+        let loftClosingAge = loft.to == 0 && loft.from > 0 ? time - loft.start : 0
 
         return CapsuleFrame(
             pill: .init(center: CGPoint(x: pillX, y: y), size: CGSize(width: pillWidth, height: pillHeight)),
@@ -296,8 +294,8 @@ struct CapsuleTimeline: Equatable, Sendable {
             contentBlur: contentBlur,
             secondaryOpacity: secondaryOpacity,
             secondaryBlur: secondaryBlur,
-            loftOpacity: contentOpacity * (1 - Curve.smoothstep(0.03, 0.20, closing)),
-            loftBlur: max(contentBlur, 8 * Curve.smoothstep(0.0, 0.18, closing)),
+            loftContentOpacity: contentOpacity * Self.exitOpacity(loftClosingAge),
+            loftContentBlur: max(contentBlur, Self.exitBlur(loftClosingAge)),
             ripple: reduceMotion ? nil : burstRipple ?? ripple(at: time, presentedAt: presentedAt, pillX: pillX),
             glow: glowValue(at: time),
             visibility: visibility,
@@ -311,6 +309,14 @@ struct CapsuleTimeline: Equatable, Sendable {
             isSplit: splitValue > 0.9 && dismissedAt == nil,
             isVisible: isVisible
         )
+    }
+
+    private static func exitOpacity(_ age: Double) -> Double {
+        1 - Curve.smoothstep(0.03, 0.20, age)
+    }
+
+    private static func exitBlur(_ age: Double) -> Double {
+        8 * Curve.smoothstep(0.0, 0.18, age)
     }
 
     private func ripple(at time: Double, presentedAt: Double, pillX: CGFloat) -> CapsuleFrame.Ripple? {

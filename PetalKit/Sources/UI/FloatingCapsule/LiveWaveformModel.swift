@@ -12,9 +12,7 @@ final class LiveWaveformModel {
         samples = Array(repeating: 0, count: sampleCount)
     }
 
-    /// Keeps at least `count` samples. The added ones are silence at the old end, and the buffer
-    /// never shrinks, so a row that widens again shows real history.
-    func reserve(_ count: Int) {
+    func padHistory(to count: Int) {
         guard count > samples.count else { return }
         samples.insert(contentsOf: repeatElement(0, count: count - samples.count), at: 0)
     }

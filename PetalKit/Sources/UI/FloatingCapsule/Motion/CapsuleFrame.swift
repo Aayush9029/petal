@@ -2,16 +2,14 @@ import CoreGraphics
 
 struct CapsuleFrame: Equatable, Sendable {
     var pill: Blob
-    /// Points of glass above the pill's row.
     var loft: CGFloat = 0
     var secondary: Blob
     var contentOpacity: Double
     var contentBlur: Double
     var secondaryOpacity: Double
     var secondaryBlur: Double
-    /// The words in the loft. They leave with the pill's content, and on their own when only the loft closes.
-    var loftOpacity: Double = 1
-    var loftBlur: Double = 0
+    var loftContentOpacity: Double = 1
+    var loftContentBlur: Double = 0
     var ripple: Ripple?
     var glow: SIMD3<Double>
     var visibility: Double
@@ -46,12 +44,10 @@ struct CapsuleFrame: Equatable, Sendable {
         var halfSize: CGSize
         var age: Double
         var strength: Double
-        /// Glass above the row that sent the ripple. `center` and `halfSize` stay the row's.
         var loft: CGFloat = 0
     }
 
-    /// The glass outline: the row plus the loft above it.
-    var body: Blob {
+    var outline: Blob {
         Blob(
             center: CGPoint(x: pill.center.x, y: pill.center.y - loft / 2),
             size: CGSize(width: pill.size.width, height: pill.size.height + loft)

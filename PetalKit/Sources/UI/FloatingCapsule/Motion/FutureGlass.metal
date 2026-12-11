@@ -19,8 +19,6 @@ static float squircle(float2 p, float2 h) {
     return superRadius(max(q, 0.0)) - r + min(max(q.x, q.y), 0.0);
 }
 
-// A row with `loft` points of glass above it. Folding that span onto the row's centre line
-// pulls the shape's two halves apart and keeps the row's corners.
 static float lofted(float2 p, float2 h, float loft) {
     p.y -= clamp(p.y, -loft, 0.0);
     return squircle(p, h);
