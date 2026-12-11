@@ -320,7 +320,6 @@ struct CapsuleTimeline: Equatable, Sendable {
             isSplit: splitValue > 0.9 && dismissedAt == nil,
             isVisible: isVisible
         )
-        // Words leaving with the glass keep their full width, and the outline cuts them as it narrows.
         frame.words = words.pose(
             at: time,
             in: frame.loftBlob.size,

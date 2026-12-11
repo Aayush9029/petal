@@ -5,19 +5,16 @@ import Testing
 private typealias Metrics = TranscriptWindow.Metrics
 private typealias Fixture = TranscriptFixture
 
-/// Replays a script on a real `CapsuleTimeline` and records a frame every 1/120 s. It records before it
-/// applies each event, because a timeline sampled before its last event does not replay the past.
 private struct WordsProbe {
     struct Sample {
         var time: Double
         var frame: CapsuleFrame
-        /// The window the timeline was last given.
-        var window: TranscriptWindow
+        var shown: TranscriptWindow
 
         var words: TranscriptPose { frame.words }
 
         var room: CGRect {
-            let leaving = window.lines.isEmpty || frame.isDismissing
+            let leaving = shown.lines.isEmpty || frame.isDismissing
             return CGRect(origin: .zero, size: words.size)
                 .insetBy(dx: leaving ? 0 : Metrics.sideInset - Metrics.overhang, dy: 0)
         }
@@ -27,7 +24,7 @@ private struct WordsProbe {
             let ids = lines.map(\.text.id)
             let room = room.insetBy(dx: -1e-9, dy: -1e-9)
             let checks: KeyValuePairs<String, Bool> = [
-                "one place": window.lines.isEmpty || ids == window.lines.map(\.id),
+                "one place": shown.lines.isEmpty || ids == shown.lines.map(\.id),
                 "ascending": zip(ids, ids.dropFirst()).allSatisfy { $0 < $1 },
                 "pitch": zip(lines, lines.dropFirst()).allSatisfy { upper, lower in
                     let pitch = CGFloat(lower.text.id - upper.text.id) * Metrics.lineHeight
@@ -62,7 +59,6 @@ private struct WordsProbe {
         origin = time
     }
 
-    /// The first samples that break a check, with the checks they break.
     var breaks: [String] {
         Array(samples.lazy.filter { !$0.broken.isEmpty }.prefix(3).map {
             "t=\($0.time): \($0.broken.joined(separator: ", "))"
@@ -70,17 +66,17 @@ private struct WordsProbe {
     }
 
     mutating func say(_ text: String, at time: Double) {
-        run(until: time)
         window.update(text, cutting: Fixture.fixedWidth)
-        shown = window
-        timeline.setWords(shown, at: time)
+        show(window, at: time)
     }
 
-    /// Closes the words as `CapsuleStage` does: it keeps its window and gives the timeline an empty one.
     mutating func close(at time: Double) {
-        run(until: time)
-        shown = TranscriptWindow()
-        timeline.setWords(shown, at: time)
+        show(TranscriptWindow(), at: time)
+    }
+
+    private mutating func show(_ window: TranscriptWindow, at time: Double) {
+        act(at: time) { $0.setWords(window, at: $1) }
+        shown = window
     }
 
     mutating func act(at time: Double, _ event: (inout CapsuleTimeline, Double) -> Void) {
@@ -91,7 +87,7 @@ private struct WordsProbe {
     mutating func run(until time: Double) {
         while origin + Double(recorded) * Self.step < time - 1e-9 {
             let now = origin + Double(recorded) * Self.step
-            samples.append(Sample(time: now, frame: timeline.frame(at: now), window: shown))
+            samples.append(Sample(time: now, frame: timeline.frame(at: now), shown: shown))
             recorded += 1
         }
     }
@@ -125,7 +121,6 @@ private extension TranscriptPose {
         }
     }
 
-    /// Where each line sits against the loft's bottom centre, which is fixed on screen while the loft grows.
     var anchored: [CGRect] {
         lines.map { $0.box.offsetBy(dx: -size.width / 2, dy: -size.height) }
     }
@@ -276,7 +271,7 @@ private extension TranscriptPose {
         probe.run(until: 8)
         #expect(probe.breaks == [])
         for sample in probe.samples(from: 4, to: 8) {
-            let newest = sample.window.lines[sample.window.lines.count - 1].id
+            let newest = sample.shown.lines[sample.shown.lines.count - 1].id
             for line in sample.words.lines where line.text.id > newest - Metrics.visibleLines {
                 #expect(line.box.minY >= Metrics.topInset - 1e-6)
             }
@@ -408,7 +403,7 @@ private extension TranscriptPose {
         probe.say(Self.words(28), at: 5)
         probe.run(until: 8)
         #expect(probe.breaks == [])
-        #expect(probe.sample(at: 5).window.lines.last?.id == 6)
+        #expect(probe.sample(at: 5).shown.lines.last?.id == 6)
         for sample in probe.samples(from: 5, to: 8) {
             #expect(sample.words.lines.filter { $0.opacity > 0 }.count >= Metrics.visibleLines)
         }

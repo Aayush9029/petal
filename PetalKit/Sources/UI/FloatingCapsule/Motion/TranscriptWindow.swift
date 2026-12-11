@@ -12,9 +12,9 @@ struct TranscriptWindow: Equatable, Sendable {
         static let topInset: CGFloat = 13
         static let bottomInset: CGFloat = 1
         static let edgeFade: CGFloat = 10
-        // Glyph ink may pass its typographic box, and the drawn width may differ from the typeset width, by this much.
         static let overhang: CGFloat = 1
         static let revealFeather: CGFloat = 8
+        static let writtenWithin: CGFloat = 0.25
         static let maxFootprint = CGSize(
             width: maxLineWidth + 2 * sideInset,
             height: CGFloat(visibleLines) * lineHeight + topInset + bottomInset
@@ -36,7 +36,6 @@ struct TranscriptWindow: Equatable, Sendable {
     typealias Cutter = (Substring) -> [Cut]
 
     private(set) var lines: [Line] = []
-    // Line ids are comparable only between windows of one epoch.
     private(set) var epoch = 0
 
     private var anchor = 0

@@ -45,11 +45,8 @@ struct CapsuleTranscriptView: View {
             .animation(.smooth(duration: 0.3), value: tone == .live)
     }
 
-    // A Canvas keeps no view per line, so SwiftUI has no drawing of a line to cross-fade or insert.
-    // It has a fixed size even as a mask, where it is laid out in the sweep's narrower frame.
     private var ink: some View {
         Canvas { context, size in
-            // Rounded from the loft's bottom centre, which does not move as the loft resizes, so words keep their pixels.
             let shift = CGSize(width: (size.width - pose.size.width) / 2, height: size.height - pose.size.height)
             let scale = context.environment.displayScale
             func snapped(_ value: CGFloat) -> CGFloat { (value * scale).rounded() / scale }

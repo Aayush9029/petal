@@ -25,8 +25,7 @@ struct TranscriptTimeline: Equatable, Sendable {
         var reveal: CapsuleSpring
     }
 
-    // A wrapped block already has the room for a new word. A single line gets its room from the glass.
-    static let writingOmega = CapsuleTimeline.sizeOmega * 3
+    static let wrappedRevealOmega = CapsuleTimeline.sizeOmega * 3
 
     private var entries: [Entry] = []
     private var epoch = 0
@@ -41,24 +40,22 @@ struct TranscriptTimeline: Equatable, Sendable {
         guard let newest = window.lines.last else { return }
         let snap = snap || window.epoch != epoch
         epoch = window.epoch
-        let pace = window.hasWrapped ? Self.writingOmega : CapsuleTimeline.sizeOmega
+        let revealOmega = window.hasWrapped ? Self.wrappedRevealOmega : CapsuleTimeline.sizeOmega
         let old = entries
         entries = window.lines.map { line in
             let kept = snap ? nil : old.first { $0.line.id == line.id }?.reveal
-            var reveal = kept ?? CapsuleSpring(line.width, omega: pace)
+            var reveal = kept ?? CapsuleSpring(line.width, omega: revealOmega)
             let start = reveal.start
             reveal.retarget(line.width, at: time)
             if reveal.start != start {
-                reveal.omega = pace
+                reveal.omega = revealOmega
                 reveal.from = min(reveal.from, line.width)
             }
             return Entry(line: line, reveal: reveal)
         }
         block.retarget(window.blockWidth, at: time, snap: snap)
         scroll.retarget(Double(newest.id), at: time, snap: snap)
-        // The window holds only the lines that a scroll this close to its target can show.
-        let lag = Double(Metrics.scrollLag)
-        scroll.from = min(max(scroll.from, scroll.to - lag), scroll.to + lag)
+        scroll.startWithin(Double(Metrics.scrollLag))
     }
 
     func pose(at time: Double, in loft: CGSize, still: Bool, leaving: Bool) -> TranscriptPose {
@@ -77,8 +74,7 @@ struct TranscriptTimeline: Equatable, Sendable {
                 height: Metrics.lineHeight
             )
             let written = now(entry.reveal)
-            // A written line is not cut at its typeset width, which can be a little narrower than its drawn width.
-            let isWritten = written >= entry.line.width - 0.25
+            let isWritten = written >= entry.line.width - Metrics.writtenWithin
             let left = box.minX - Metrics.overhang
             let right = isWritten ? room.maxX : box.minX + written + Metrics.overhang
             let ink = CGRect(x: left, y: room.minY, width: right - left, height: room.height)
@@ -95,5 +91,11 @@ struct TranscriptTimeline: Equatable, Sendable {
             )
         }
         return TranscriptPose(size: loft, block: block, lines: lines)
+    }
+}
+
+private extension CapsuleSpring {
+    mutating func startWithin(_ distance: Double) {
+        from = min(max(from, to - distance), to + distance)
     }
 }
