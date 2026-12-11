@@ -265,6 +265,38 @@ private extension TranscriptPose {
         #expect(plain == snapped)
     }
 
+    @Test(arguments: [0.02, 0.05, 0.1], [false, true])
+    func softEdgeFadesWhenARevealEndsBehindTheOpeningGlass(gap: Double, reopened: Bool) {
+        var probe = WordsProbe()
+        var opened = 3.0
+        if reopened {
+            probe.say(Self.words(2), at: 3)
+            probe.close(at: 5)
+            opened = 5.1
+        }
+        probe.say(Self.words(3) + " w " + String(repeating: "x", count: 20), at: opened)
+        probe.say(Self.words(4), at: opened + gap)
+        probe.run(until: opened + 1.5)
+        #expect(probe.breaks == [])
+        let feathers = probe.samples(from: opened + gap, to: opened + 1.5).map { $0.words.lines[0].feather }
+        #expect(feathers.contains { $0 > 0 })
+        let steepestDrop = zip(feathers, feathers.dropFirst()).map { $0 - $1 }.max() ?? 0
+        #expect(steepestDrop < Metrics.revealFeather / 2, "the soft edge lost \(steepestDrop) pt in one frame")
+    }
+
+    @Test func softEdgeNeverReachesBackOverInkThatWasAlreadyWritten() {
+        var probe = WordsProbe()
+        let secondLine = " " + String(repeating: "x", count: 20)
+        probe.say(Self.words(3) + " wwwww" + secondLine, at: 3)
+        let alreadyWritten = probe.window.lines[0].width
+        probe.say(Self.words(4) + secondLine, at: 3.05)
+        probe.run(until: 4)
+        #expect(probe.breaks == [])
+        let soft = probe.samples(from: 3.05, to: 4).map { $0.words.lines[0] }.filter { $0.feather > 0 }
+        #expect(!soft.isEmpty)
+        #expect(soft.allSatisfy { $0.inked.maxX - Metrics.overhang - $0.feather >= $0.box.minX + alreadyWritten - 1e-9 })
+    }
+
     @Test(arguments: [0.4, 1, 2])
     func revealEdgeIsSoftWhenTheGlassTrailsTheLine(gap: Double) {
         var probe = WordsProbe()

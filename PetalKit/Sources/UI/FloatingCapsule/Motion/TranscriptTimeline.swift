@@ -85,7 +85,7 @@ struct TranscriptTimeline: Equatable, Sendable {
             let shown = inked.maxX - Metrics.overhang - box.minX
             let feather = isWritten
                 ? 0
-                : max(0, min(Metrics.revealFeather, shown - entry.reveal.from, entry.reveal.to - shown))
+                : max(0, min(Metrics.revealFeather, shown - entry.reveal.from, entry.reveal.to - written))
             return TranscriptPose.Line(
                 text: entry.line,
                 box: box,
