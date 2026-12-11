@@ -17,7 +17,7 @@ PROJECT_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
 SCRIPTS_DIR="$PROJECT_DIR/scripts/release"
 BUILD_DIR="$PROJECT_DIR/build-release"
 SECRET_KEYS_DIR="$PROJECT_DIR/secret_keys"
-P8_BASE64_FILE="$SECRET_KEYS_DIR/api_key_p8_base64.txt"
+API_KEY_PATH="$HOME/Secure/secrets/app-store-connect/AuthKey_optimallife_${API_KEY_ID}.p8"
 SPARKLE_PRIVATE_KEY_FILE="$SECRET_KEYS_DIR/sparkle_private_key.txt"
 
 VERSION=""
@@ -26,7 +26,6 @@ SKIP_NOTARIZE=false
 
 # ─── Cleanup trap ────────────────────────────────────────────────────────────
 cleanup() {
-    rm -f "$BUILD_DIR/AuthKey_${API_KEY_ID}.p8" 2>/dev/null || true
     rm -f "$BUILD_DIR/ExportOptions.plist" 2>/dev/null || true
     rm -f "$BUILD_DIR/app-for-notarization.zip" 2>/dev/null || true
 }
@@ -48,7 +47,7 @@ Options:
 Prerequisites:
   - create-dmg (brew install create-dmg)
   - Developer ID Application: Optimal Life Technologies, Inc (6Q29HJZ4AG) in the login keychain
-  - API key at secret_keys/api_key_p8_base64.txt
+  - API key at $API_KEY_PATH
   - Sparkle private key at secret_keys/sparkle_private_key.txt
   - DMG background at dmg-assets/dmg-bg@2x.jpg
 EOF
@@ -89,8 +88,8 @@ if ! command -v create-dmg &>/dev/null; then
     exit 1
 fi
 
-if [[ ! -f "$P8_BASE64_FILE" ]]; then
-    echo "Error: API key not found at $P8_BASE64_FILE"
+if [[ ! -f "$API_KEY_PATH" ]]; then
+    echo "Error: API key not found at $API_KEY_PATH"
     exit 1
 fi
 
@@ -152,9 +151,6 @@ echo "Build number: $BUILD_NUMBER"
 echo "DMG:          $DMG_NAME"
 echo "Notarize:     $( $SKIP_NOTARIZE && echo 'SKIPPED' || echo 'YES' )"
 echo ""
-
-# Decode API key to temp location
-base64 --decode < "$P8_BASE64_FILE" > "$BUILD_DIR/AuthKey_${API_KEY_ID}.p8"
 
 # ─── Step 1/10: Archive ─────────────────────────────────────────────────────
 echo "=== Step 1/10: Archive ==="
@@ -221,7 +217,7 @@ else
     echo "=== Step 5/10: Notarize app ==="
     ditto -c -k --keepParent "$APP_PATH" "$BUILD_DIR/app-for-notarization.zip"
     xcrun notarytool submit "$BUILD_DIR/app-for-notarization.zip" \
-        --key "$BUILD_DIR/AuthKey_${API_KEY_ID}.p8" \
+        --key "$API_KEY_PATH" \
         --key-id "$API_KEY_ID" \
         --issuer "$API_ISSUER_ID" \
         --wait
@@ -253,7 +249,7 @@ if $SKIP_NOTARIZE; then
 else
     echo "=== Step 9/10: Notarize + staple DMG ==="
     xcrun notarytool submit "$DMG_PATH" \
-        --key "$BUILD_DIR/AuthKey_${API_KEY_ID}.p8" \
+        --key "$API_KEY_PATH" \
         --key-id "$API_KEY_ID" \
         --issuer "$API_ISSUER_ID" \
         --wait
