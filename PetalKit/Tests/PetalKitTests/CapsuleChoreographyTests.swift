@@ -235,6 +235,29 @@ import Testing
         #expect(abs(motion.level.value(at: start + 4)) < 0.05)
     }
 
+    @Test func trackingSpringMovesLikeACapsuleSpringAfterOneStep() {
+        for omega in [4.0, 9.0] {
+            var spring = CapsuleSpring(0, omega: omega)
+            spring.retarget(0, at: 0, snap: true)
+            spring.retarget(0.6, at: 1)
+            var tracking = CapsuleTrackingSpring(0, omega: omega)
+            tracking.retarget(0.6, at: 1)
+            for time in [0.5, 1, 1.1, 1.5, 2, 4] {
+                #expect(abs(tracking.value(at: time) - spring.value(at: time)) < 1e-12)
+            }
+        }
+    }
+
+    @Test func trackingSpringKeepsItsSpeedWhenTheTargetTurnsBack() {
+        var tracking = CapsuleTrackingSpring(0, omega: 4)
+        tracking.retarget(1, at: 0)
+        tracking.retarget(0, at: 0.25)
+        let value = 1 - 2 * exp(-1.0)
+        let velocity = 4 * exp(-1.0)
+        let expected = (value + (velocity + 4 * value) * 0.25) * exp(-1.0)
+        #expect(abs(tracking.value(at: 0.5) - expected) < 1e-12)
+    }
+
     @Test func diffusionSoftensFormingPulsingAndLeaving() {
         var timeline = presented()
         #expect(timeline.frame(at: 0.05).diffusion > 0.8)
