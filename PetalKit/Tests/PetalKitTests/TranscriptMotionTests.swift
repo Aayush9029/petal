@@ -1,4 +1,5 @@
 import CoreGraphics
+import SwiftUI
 import Testing
 @testable import UI
 
@@ -635,6 +636,16 @@ private extension TranscriptPose {
         probe.run(until: time + 1)
         #expect(probe.samples.count > 2000)
         #expect(probe.breaks == [])
+    }
+
+    @Test @MainActor func wordsViewTakesTheSizeOfItsWordsArea() {
+        var probe = WordsProbe()
+        probe.say(Self.words(1), at: 3)
+        probe.run(until: 5)
+        let pose = probe.sample(at: 4.9).words
+        let size = NSHostingView(rootView: CapsuleTranscriptView(pose: pose, tone: .live)).fittingSize
+        #expect(pose.size.width < Metrics.maxFootprint.width && pose.size.height < Metrics.maxFootprint.height)
+        #expect(abs(size.width - pose.size.width) < 0.5 && abs(size.height - pose.size.height) < 0.5)
     }
 
     @Test @MainActor func aWordWakesASettledCapsuleWhenTheGlassStaysStill() {

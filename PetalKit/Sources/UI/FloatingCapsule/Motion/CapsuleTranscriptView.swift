@@ -43,6 +43,7 @@ struct CapsuleTranscriptView: View {
             }
             .opacity(tone == .live ? 1 : 0.6)
             .animation(.smooth(duration: 0.3), value: tone == .live)
+            .frame(width: max(pose.size.width, 0), height: pose.size.height, alignment: .bottom)
     }
 
     private var ink: some View {
