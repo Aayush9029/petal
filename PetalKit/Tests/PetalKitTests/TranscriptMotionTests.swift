@@ -11,6 +11,7 @@ private struct WordsProbe {
     struct Sample {
         var time: Double
         var frame: CapsuleFrame
+        /// The window the timeline was last given.
         var window: TranscriptWindow
 
         var words: TranscriptPose { frame.words }
@@ -21,25 +22,28 @@ private struct WordsProbe {
                 .insetBy(dx: leaving ? 0 : Metrics.sideInset - Metrics.overhang, dy: 0)
         }
 
-        var holds: Bool {
+        var broken: [String] {
             let lines = words.lines
             let ids = lines.map(\.text.id)
-            let onePlace = window.lines.isEmpty || ids == window.lines.map(\.id)
-            let ascending = zip(ids, ids.dropFirst()).allSatisfy { $0 < $1 }
-            let pitch = zip(lines, lines.dropFirst()).allSatisfy { upper, lower in
-                abs(lower.box.minY - upper.box.minY - CGFloat(lower.text.id - upper.text.id) * Metrics.lineHeight) < 1e-9
-            }
-            let aligned = lines.allSatisfy { $0.box.minX == words.block.minX }
-            let centred = lines.isEmpty || abs(words.block.midX - words.size.width / 2) < 1e-9
             let room = room.insetBy(dx: -1e-9, dy: -1e-9)
-            let inside = lines.allSatisfy { $0.inked.isEmpty || room.contains($0.inked) }
-            let inkedWhenRoomy = lines.allSatisfy { !room.contains($0.box) || $0.inked.width > 0 }
-            let featheredAtTheReveal = lines.allSatisfy {
-                $0.feather == 0 || $0.inked.maxX <= $0.box.maxX + Metrics.overhang + 1e-9
-            }
-            return onePlace && ascending && pitch && aligned && centred && inside && inkedWhenRoomy
-                && featheredAtTheReveal
-                && words.size == frame.loftBlob.size && words.isFinite
+            let checks: KeyValuePairs<String, Bool> = [
+                "one place": window.lines.isEmpty || ids == window.lines.map(\.id),
+                "ascending": zip(ids, ids.dropFirst()).allSatisfy { $0 < $1 },
+                "pitch": zip(lines, lines.dropFirst()).allSatisfy { upper, lower in
+                    let pitch = CGFloat(lower.text.id - upper.text.id) * Metrics.lineHeight
+                    return abs(lower.box.minY - upper.box.minY - pitch) < 1e-9
+                },
+                "aligned": lines.allSatisfy { $0.box.minX == words.block.minX },
+                "centred": lines.isEmpty || abs(words.block.midX - words.size.width / 2) < 1e-9,
+                "inside the room": lines.allSatisfy { $0.inked.isEmpty || room.contains($0.inked) },
+                "inked when roomy": lines.allSatisfy { !room.contains($0.box) || $0.inked.width > 0 },
+                "feathered at the reveal": lines.allSatisfy {
+                    $0.feather == 0 || $0.inked.maxX <= $0.box.maxX + Metrics.overhang + 1e-9
+                },
+                "loft size": words.size == frame.loftBlob.size,
+                "finite": words.isFinite,
+            ]
+            return checks.filter { !$0.value }.map(\.key)
         }
     }
 
@@ -48,6 +52,7 @@ private struct WordsProbe {
     private(set) var timeline = CapsuleTimeline()
     private(set) var window = TranscriptWindow()
     private(set) var samples: [Sample] = []
+    private var shown = TranscriptWindow()
     private let origin: Double
     private var recorded = 0
 
@@ -57,10 +62,25 @@ private struct WordsProbe {
         origin = time
     }
 
+    /// The first samples that break a check, with the checks they break.
+    var breaks: [String] {
+        Array(samples.lazy.filter { !$0.broken.isEmpty }.prefix(3).map {
+            "t=\($0.time): \($0.broken.joined(separator: ", "))"
+        })
+    }
+
     mutating func say(_ text: String, at time: Double) {
         run(until: time)
         window.update(text, cutting: Fixture.fixedWidth)
-        timeline.setWords(window, at: time)
+        shown = window
+        timeline.setWords(shown, at: time)
+    }
+
+    /// Closes the words as `CapsuleStage` does: it keeps its window and gives the timeline an empty one.
+    mutating func close(at time: Double) {
+        run(until: time)
+        shown = TranscriptWindow()
+        timeline.setWords(shown, at: time)
     }
 
     mutating func act(at time: Double, _ event: (inout CapsuleTimeline, Double) -> Void) {
@@ -71,7 +91,7 @@ private struct WordsProbe {
     mutating func run(until time: Double) {
         while origin + Double(recorded) * Self.step < time - 1e-9 {
             let now = origin + Double(recorded) * Self.step
-            samples.append(Sample(time: now, frame: timeline.frame(at: now), window: window))
+            samples.append(Sample(time: now, frame: timeline.frame(at: now), window: shown))
             recorded += 1
         }
     }
@@ -132,7 +152,7 @@ private extension TranscriptPose {
         }
         let end = 3 + 40 * gap + 10
         probe.run(until: end + 0.01)
-        #expect(probe.samples.allSatisfy { $0.holds })
+        #expect(probe.breaks == [])
 
         var whole = WordsProbe()
         whole.say(Self.words(40), at: 3)
@@ -146,7 +166,7 @@ private extension TranscriptPose {
             probe.say(Self.words(count), at: Double(count) * 3)
         }
         probe.run(until: 15)
-        #expect(probe.samples.allSatisfy { $0.holds })
+        #expect(probe.breaks == [])
         for count in 1...4 {
             let rest = probe.sample(at: Double(count) * 3 + 2.9)
             let line = rest.words.lines[0]
@@ -163,7 +183,7 @@ private extension TranscriptPose {
         probe.say(Self.words(2), at: 3)
         probe.say(Self.words(3), at: 5)
         probe.run(until: 8)
-        #expect(probe.samples.allSatisfy { $0.holds })
+        #expect(probe.breaks == [])
 
         let before = probe.sample(at: 5 - WordsProbe.step).words.lines[0]
         let event = probe.sample(at: 5).words.lines[0]
@@ -191,7 +211,7 @@ private extension TranscriptPose {
         probe.say(Self.words(5), at: 3)
         probe.say(Self.words(6), at: 5)
         probe.run(until: 8)
-        #expect(probe.samples.allSatisfy { $0.holds })
+        #expect(probe.breaks == [])
 
         let before = probe.sample(at: 5 - WordsProbe.step).words
         for sample in probe.samples(from: 5, to: 8) {
@@ -210,7 +230,7 @@ private extension TranscriptPose {
             probe.say(Self.words(before), at: 3)
             probe.say(Self.words(after), at: 5)
             probe.run(until: 5.2)
-            #expect(probe.samples.allSatisfy { $0.holds })
+            #expect(probe.breaks == [])
             let written = { (time: Double) in
                 let line = probe.sample(at: time).words.lines[line]
                 return line.inked.maxX - line.feather - line.box.minX
@@ -226,7 +246,7 @@ private extension TranscriptPose {
         probe.say(Self.words(4), at: 3)
         probe.say(Self.words(5), at: 5)
         probe.run(until: 8)
-        #expect(probe.samples.allSatisfy { $0.holds })
+        #expect(probe.breaks == [])
 
         let before = probe.sample(at: 5 - WordsProbe.step).words
         let event = probe.sample(at: 5).words
@@ -254,7 +274,7 @@ private extension TranscriptPose {
             probe.say(Self.words(count), at: time)
         }
         probe.run(until: 8)
-        #expect(probe.samples.allSatisfy { $0.holds })
+        #expect(probe.breaks == [])
         for sample in probe.samples(from: 4, to: 8) {
             let newest = sample.window.lines[sample.window.lines.count - 1].id
             for line in sample.words.lines where line.text.id > newest - Metrics.visibleLines {
@@ -269,7 +289,7 @@ private extension TranscriptPose {
         probe.say(Self.words(13), at: 5)
         probe.say(Self.words(17), at: 5.12)
         probe.run(until: 7)
-        #expect(probe.samples.allSatisfy { $0.holds })
+        #expect(probe.breaks == [])
         for (earlier, later) in zip(probe.samples, probe.samples.dropFirst()) where earlier.time >= 4.9 {
             for line in earlier.words.lines where line.opacity > 0 {
                 let next = later.words.lines.first { $0.text.id == line.text.id }
@@ -310,9 +330,24 @@ private extension TranscriptPose {
         probe.say(Self.words(2), at: 5)
         probe.say(Self.words(3), at: 5.1)
         probe.run(until: 6)
-        #expect(probe.samples.allSatisfy { $0.holds })
+        #expect(probe.breaks == [])
         let line = probe.sample(at: 5.1).words.lines[0]
         #expect(line.inked.maxX - line.box.minX <= 114 + Metrics.overhang)
+    }
+
+    @Test func revealThatChangesRateKeepsItsPlace() {
+        var probe = WordsProbe()
+        probe.say(Self.words(2), at: 3)
+        probe.say(Self.words(3), at: 5)
+        probe.say(Self.words(6), at: 5.1)
+        probe.run(until: 6)
+        #expect(probe.breaks == [])
+        #expect(probe.window.hasWrapped)
+        let written = { (time: Double) in
+            let line = probe.sample(at: time).words.lines[0]
+            return line.inked.maxX - line.box.minX
+        }
+        #expect(abs(written(5.1) - written(5.1 - WordsProbe.step)) < 3)
     }
 
     @Test func revisionThatKeepsEveryWidthMovesNothing() {
@@ -336,7 +371,7 @@ private extension TranscriptPose {
         let longer = Fixture.sentence(0..<2) + " w00000002xxxxxx " + Fixture.sentence(3..<5)
         probe.say(longer, at: 5)
         probe.run(until: 8)
-        #expect(probe.samples.allSatisfy { $0.holds })
+        #expect(probe.breaks == [])
         let event = probe.sample(at: 5).words
         let texts = event.lines.map { $0.text.settled + $0.text.fresh }
         #expect(texts == [Fixture.sentence(0..<2) + " w00000002xxxxxx", Fixture.sentence(3..<5)])
@@ -348,10 +383,35 @@ private extension TranscriptPose {
         probe.say(Self.words(24), at: 3)
         probe.say(Self.words(16), at: 5)
         probe.run(until: 8)
-        #expect(probe.samples.allSatisfy { $0.holds })
+        #expect(probe.breaks == [])
         let newest = probe.samples(from: 5, to: 8).map { $0.words.lines[$0.words.lines.count - 1].box.minY }
         #expect(zip(newest, newest.dropFirst()).allSatisfy { $0 <= $1 + 1e-9 })
         #expect(probe.sample(at: 7.9).words.lines.map(\.opacity) == [1, 1, 1])
+    }
+
+    @Test(arguments: [16, 20])
+    func onlyTheThreeNewestLinesShowAtRest(count: Int) {
+        var probe = WordsProbe()
+        probe.say(Self.words(12), at: 3)
+        probe.say(Self.words(count), at: 5)
+        probe.run(until: 9)
+        #expect(probe.breaks == [])
+        let lines = probe.sample(at: 8.9).words.lines
+        #expect(lines.count > Metrics.visibleLines)
+        #expect(lines.dropLast(Metrics.visibleLines).allSatisfy { $0.opacity == 0 })
+        #expect(lines.suffix(Metrics.visibleLines).allSatisfy { $0.opacity == 1 })
+    }
+
+    @Test func fourNewLinesAtOnceKeepThreeLinesShowing() {
+        var probe = WordsProbe()
+        probe.say(Self.words(12), at: 3)
+        probe.say(Self.words(28), at: 5)
+        probe.run(until: 8)
+        #expect(probe.breaks == [])
+        #expect(probe.sample(at: 5).window.lines.last?.id == 6)
+        for sample in probe.samples(from: 5, to: 8) {
+            #expect(sample.words.lines.filter { $0.opacity > 0 }.count >= Metrics.visibleLines)
+        }
     }
 
     @Test func replacedLineIDsJumpToTheFinalLayout() {
@@ -361,7 +421,7 @@ private extension TranscriptPose {
         probe.say("revised " + Fixture.sentence(1..<400), at: 5)
         #expect(probe.window.epoch != epoch)
         probe.run(until: 15.1)
-        #expect(probe.samples.allSatisfy { $0.holds })
+        #expect(probe.breaks == [])
         #expect(probe.sample(at: 5).words.isClose(to: probe.sample(at: 15).words))
     }
 
@@ -372,7 +432,7 @@ private extension TranscriptPose {
             probe.say(text, at: time)
         }
         probe.run(until: 11)
-        #expect(probe.samples.allSatisfy { $0.holds })
+        #expect(probe.breaks == [])
         for (time, _) in script {
             #expect(probe.sample(at: time).words == probe.sample(at: time + 1.9).words)
         }
@@ -383,7 +443,7 @@ private extension TranscriptPose {
         var probe = WordsProbe()
         probe.say(Self.words(count), at: 3)
         probe.run(until: 6)
-        #expect(probe.samples.allSatisfy { $0.holds })
+        #expect(probe.breaks == [])
         let rest = probe.sample(at: 5.9).words.anchored
         for sample in probe.samples(from: 3, to: 6) {
             #expect(zip(sample.words.anchored, rest).allSatisfy { $0.isClose(to: $1) })
@@ -394,9 +454,9 @@ private extension TranscriptPose {
     @Test func closingLoftKeepsItsWordsUntilTheyHaveFaded() {
         var probe = WordsProbe()
         probe.say(Self.words(12), at: 3)
-        probe.say(" ", at: 5)
+        probe.close(at: 5)
         probe.run(until: 6)
-        #expect(probe.samples.allSatisfy { $0.holds })
+        #expect(probe.breaks == [])
         let open = probe.sample(at: 5 - WordsProbe.step).words
         let fading = probe.samples(from: 5, to: 6).filter { $0.frame.loftContentOpacity > 0 }
         #expect(fading.count > 10)
@@ -413,13 +473,16 @@ private extension TranscriptPose {
     @Test func reopenedLoftStartsFromTheNewWords() {
         var probe = WordsProbe()
         probe.say(Self.words(12), at: 3)
-        probe.say(" ", at: 5)
-        probe.say(Self.words(2), at: 5.1)
+        probe.close(at: 5)
+        probe.say(Fixture.sentence(20..<36), at: 5.1)
         probe.run(until: 8)
-        #expect(probe.samples.allSatisfy { $0.holds })
-        let rest = probe.sample(at: 7.9).words.anchored
-        #expect(zip(probe.sample(at: 5.1).words.anchored, rest).allSatisfy { $0.isClose(to: $1) })
-        #expect(probe.sample(at: 5.1).words.lines.map(\.text.id) == [0])
+        #expect(probe.breaks == [])
+        let rest = probe.sample(at: 7.9).words
+        for sample in probe.samples(from: 5.1, to: 8) {
+            #expect(sample.words.lines.map(\.text) == probe.window.lines)
+            #expect(zip(sample.words.anchored, rest.anchored).allSatisfy { $0.isClose(to: $1) })
+            #expect(sample.words.lines.map(\.opacity) == rest.lines.map(\.opacity))
+        }
     }
 
     @Test func sameWindowTwiceChangesNothing() {
@@ -451,7 +514,7 @@ private extension TranscriptPose {
         probe.say(" ", at: 6)
         probe.say(Self.words(3), at: 6.5)
         probe.run(until: 8)
-        #expect(probe.samples.allSatisfy { $0.holds })
+        #expect(probe.breaks == [])
 
         var presented = CapsuleTimeline()
         presented.present(size: CapsuleTimeline.defaultSize, words: Fixture.tallest, glow: .zero, at: 0)
@@ -465,7 +528,7 @@ private extension TranscriptPose {
         probe.say(Self.words(4), at: 5)
         probe.act(at: 5.05) { $0.resize(to: CGSize(width: 280, height: CapsuleChoreography.pillHeight), at: $1) }
         probe.run(until: 7)
-        #expect(probe.samples.allSatisfy { $0.holds })
+        #expect(probe.breaks == [])
         #expect(probe.samples.contains { $0.words.block.width + 2 * Metrics.sideInset > $0.words.size.width + 1 })
     }
 
@@ -479,7 +542,7 @@ private extension TranscriptPose {
             probe.say(Self.words(14), at: 5.1)
             probe.act(at: 5.2) { $0.dismiss(at: $1, style: style) }
             probe.run(until: 6)
-            #expect(probe.samples.allSatisfy { $0.holds })
+            #expect(probe.breaks == [])
         }
     }
 
@@ -521,7 +584,7 @@ private extension TranscriptPose {
         }
         probe.run(until: time + 1)
         #expect(probe.samples.count > 2000)
-        #expect(probe.samples.allSatisfy { $0.holds })
+        #expect(probe.breaks == [])
     }
 
     @Test @MainActor func aWordWakesASettledCapsuleWhenTheGlassStaysStill() {

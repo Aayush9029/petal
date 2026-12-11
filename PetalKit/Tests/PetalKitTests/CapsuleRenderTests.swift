@@ -324,9 +324,11 @@ struct CapsuleRenderTests {
             phase: .transcribing,
             orbitTurns: 0.1
         ))
-        var joined = oneLine
-        joined.update("Testing one two three", cutting: TranscriptWindow.typeset)
-        let joining = timeline(oneLine) { $0.setWords(joined, at: 4) }
+        var hugged = TranscriptWindow()
+        hugged.update("Testing one two three four five", cutting: TranscriptWindow.typeset)
+        var joined = hugged
+        joined.update("Testing one two three four five six", cutting: TranscriptWindow.typeset)
+        let joining = timeline(hugged) { $0.setWords(joined, at: 4) }
         let wrapping = timeline(threeLines) { $0.setWords(fourLines, at: 4) }
         for time in [4.0, 4.05, 4.12, 4.25] {
             shots.append(.init(name: "t-13-word-joins-\(time)", timeline: joining, time: time))
