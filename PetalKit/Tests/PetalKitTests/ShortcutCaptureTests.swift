@@ -628,13 +628,14 @@ private func settle(until condition: () -> Bool) async {
     while !condition(), ContinuousClock.now < giveUp { await Task.megaYield() }
 }
 
-/// Waits until a task sleeps on the clock, so that a step of the clock wakes it.
+/// Waits until a task sleeps on the clock, so that a step of the clock wakes it. Only the suite's time limit ends the wait.
 private func untilAsleep(_ clock: TestClock<Duration>, sourceLocation: SourceLocation = #_sourceLocation) async {
-    let giveUp = ContinuousClock.now + .seconds(5)
-    while ContinuousClock.now < giveUp {
-        if (try? await clock.checkSuspension()) == nil { return }
+    while (try? await clock.checkSuspension()) != nil {
+        if Task.isCancelled {
+            Issue.record("nothing sleeps on the test clock", sourceLocation: sourceLocation)
+            return
+        }
     }
-    Issue.record("nothing sleeps on the test clock", sourceLocation: sourceLocation)
 }
 
 private final class KeyboardState: Sendable {
