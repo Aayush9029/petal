@@ -3,8 +3,6 @@ import CoreText
 import SwiftUI
 
 struct CapsuleTranscriptView: View {
-    private typealias Metrics = TranscriptWindow.Metrics
-
     enum Tone: Equatable, Sendable {
         case live
         case dimmed
@@ -26,48 +24,62 @@ struct CapsuleTranscriptView: View {
         }
     }
 
-    let window: TranscriptWindow
+    let pose: TranscriptPose
     let tone: Tone
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    private static let scroll = Animation.criticallyDamped(omega: CapsuleTimeline.sizeOmega)
     private static let bandWidth: CGFloat = 120
 
     var body: some View {
-        lineStack
+        ink
             .overlay {
                 switch tone {
                 case .refining(let sweep):
-                    sweepingBand(sweep).mask { lineStack }
+                    sweepingBand(sweep).mask { ink }
                 case .refiningStill:
-                    IntelligenceGradient().opacity(0.45).mask { lineStack }
+                    IntelligenceGradient().frame(width: pose.block.width).opacity(0.45).mask { ink }
                 case .live, .dimmed:
                     EmptyView()
                 }
             }
             .opacity(tone == .live ? 1 : 0.6)
-            .padding(.bottom, Metrics.bottomInset)
-            .animation(reduceMotion ? nil : Self.scroll, value: window.lines.last?.id)
-            .animation(reduceMotion ? nil : Self.scroll, value: window.blockWidth)
             .animation(.smooth(duration: 0.3), value: tone == .live)
     }
 
-    private var lineStack: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ForEach(window.lines) { line in
-                let settled = Text(line.settled).foregroundStyle(.primary.opacity(0.6))
-                let fresh = Text(line.fresh).foregroundStyle(.primary.opacity(0.96))
-                Text("\(settled)\(fresh)")
-                    .lineLimit(1)
-                    .fixedSize()
-                    .frame(height: Metrics.lineHeight)
-                    .opacity(window.shows(line) ? 1 : 0)
-                    .transition(.opacity)
+    // A Canvas keeps no view per line, so SwiftUI has no drawing of a line to cross-fade or insert.
+    // It takes the loft's size even as a mask, where it is laid out in the sweep's narrower frame.
+    private var ink: some View {
+        Canvas { context, _ in
+            // SwiftUI places a Text view on the pixel grid, so the words at rest look as they did as views.
+            let scale = context.environment.displayScale
+            func snapped(_ value: CGFloat) -> CGFloat { (value * scale).rounded() / scale }
+            for line in pose.lines where line.opacity > 0 && !line.inked.isEmpty {
+                var layer = context
+                layer.opacity = line.opacity
+                if line.feather > 0 {
+                    layer.clipToLayer { mask in
+                        let edge = line.inked.maxX
+                        mask.fill(Path(line.inked), with: .linearGradient(
+                            Gradient(colors: [.black, .clear]),
+                            startPoint: CGPoint(x: edge - line.feather, y: 0),
+                            endPoint: CGPoint(x: edge, y: 0)
+                        ))
+                    }
+                } else {
+                    layer.clip(to: Path(line.inked))
+                }
+                let text = layer.resolve(Self.text(line.text))
+                let height = text.measure(in: CGSize(width: CGFloat.infinity, height: .infinity)).height
+                let origin = CGPoint(x: snapped(line.box.minX), y: snapped(line.box.midY - height / 2))
+                layer.draw(text, at: origin, anchor: .topLeading)
             }
         }
-        .font(Font(TranscriptWindow.font))
-        .frame(width: window.blockWidth, alignment: .leading)
+        .frame(width: pose.size.width, height: pose.size.height)
+    }
+
+    private static func text(_ line: TranscriptWindow.Line) -> Text {
+        let settled = Text(line.settled).foregroundStyle(.primary.opacity(0.6))
+        let fresh = Text(line.fresh).foregroundStyle(.primary.opacity(0.96))
+        return Text("\(settled)\(fresh)").font(Font(TranscriptWindow.font))
     }
 
     private func sweepingBand(_ sweep: Double) -> some View {
@@ -76,13 +88,7 @@ struct CapsuleTranscriptView: View {
             .mask {
                 LinearGradient(colors: [.clear, .black, .clear], startPoint: .leading, endPoint: .trailing)
             }
-            .offset(x: (sweep - 0.5) * (window.blockWidth + Self.bandWidth))
-    }
-}
-
-private extension Animation {
-    static func criticallyDamped(omega: Double) -> Animation {
-        .interpolatingSpring(stiffness: omega * omega, damping: 2 * omega)
+            .offset(x: (sweep - 0.5) * (pose.block.width + Self.bandWidth))
     }
 }
 

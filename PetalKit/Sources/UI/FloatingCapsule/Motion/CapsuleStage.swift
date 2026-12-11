@@ -49,8 +49,8 @@ struct CapsuleStage: View {
                 light: light(at: now)
             ) {
                 pillContent
-            } transcript: {
-                transcriptContent(at: now)
+            } transcript: { pose in
+                transcriptContent(pose, at: now)
             } secondary: {
                 secondaryButton
             }
@@ -213,9 +213,9 @@ struct CapsuleStage: View {
         update { $0.setWords(shownWords, at: $1) }
     }
 
-    private func transcriptContent(at now: Double) -> some View {
+    private func transcriptContent(_ pose: TranscriptPose, at now: Double) -> some View {
         CapsuleTranscriptView(
-            window: transcript,
+            pose: pose,
             tone: .init(phase: displayedPhase, time: now - (timeline.presentedAt ?? now), reduceMotion: reduceMotion)
         )
         .modifier(DarkContentOnFutureGlass(material: material))
@@ -342,7 +342,7 @@ struct CapsuleScene<Pill: View, Transcript: View, Secondary: View>: View {
     var showsRipple = true
     var light = CapsuleLight()
     @ViewBuilder let pill: Pill
-    @ViewBuilder let transcript: Transcript
+    @ViewBuilder let transcript: (TranscriptPose) -> Transcript
     @ViewBuilder let secondary: Secondary
 
     var body: some View {
@@ -393,7 +393,7 @@ extension CapsuleScene where Transcript == EmptyView {
             showsRipple: showsRipple,
             light: light,
             pill: pill,
-            transcript: { EmptyView() },
+            transcript: { _ in EmptyView() },
             secondary: secondary
         )
     }
@@ -403,8 +403,8 @@ extension CapsuleScene {
     private var transcriptInLoft: some View {
         let loft = frame.loftBlob
         let outline = frame.outline.size
-        return transcript
-            .frame(width: max(loft.size.width, 0), height: loft.size.height, alignment: .bottom)
+        return transcript(frame.words)
+            .frame(width: max(loft.size.width, 0), height: loft.size.height)
             .mask(alignment: .top) {
                 Squircle(loft: frame.loft)
                     .fill(LinearGradient(

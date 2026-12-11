@@ -199,7 +199,6 @@ struct CapsuleRenderTests {
         var name: String
         var timeline: CapsuleTimeline
         var time: Double
-        var window: TranscriptWindow
         var phase = FloatingCapsuleState.Phase.recording
         var interaction = CapsuleRecordingInteraction.idle
         var toneTime = 0.0
@@ -261,23 +260,22 @@ struct CapsuleRenderTests {
         var burst = confirm
         burst.dismiss(at: 6, style: .burst)
 
-        var shots = [TranscriptShot(name: "t-01-one-line", timeline: timeline(oneLine), time: 4, window: oneLine)]
+        var shots = [TranscriptShot(name: "t-01-one-line", timeline: timeline(oneLine), time: 4)]
         for time in [2.04, 2.10, 2.20] {
-            shots.append(.init(name: "t-02-first-line-opening-\(time)", timeline: timeline(oneLine), time: time, window: oneLine))
+            shots.append(.init(name: "t-02-first-line-opening-\(time)", timeline: timeline(oneLine), time: time))
         }
         shots += [
-            .init(name: "t-03-three-lines", timeline: tall, time: 4, window: threeLines),
-            .init(name: "t-04-line-scroll-before", timeline: tall, time: 4, window: threeLines),
-            .init(name: "t-04-line-scroll-after", timeline: tall, time: 4, window: fourLines),
-            .init(name: "t-05-split", timeline: split, time: 5.5, window: threeLines, interaction: .hovered),
-            .init(name: "t-06-confirm", timeline: confirm, time: 6, window: threeLines, interaction: .confirmingCancel),
+            .init(name: "t-03-three-lines", timeline: tall, time: 4),
+            .init(name: "t-04-line-scroll-before", timeline: tall, time: 4),
+            .init(name: "t-04-line-scroll-after", timeline: timeline(fourLines), time: 4),
+            .init(name: "t-05-split", timeline: split, time: 5.5, interaction: .hovered),
+            .init(name: "t-06-confirm", timeline: confirm, time: 6, interaction: .confirmingCancel),
         ]
         for (place, turns) in [("right-wall", 0.959), ("top", 0.709), ("left-wall", 0.459), ("bottom", 0.209)] {
             shots.append(.init(
                 name: "t-07-transcribing-\(place)",
                 timeline: transcribing,
                 time: 6,
-                window: threeLines,
                 phase: .transcribing,
                 orbitTurns: turns
             ))
@@ -287,7 +285,6 @@ struct CapsuleRenderTests {
                 name: "t-08-refining-\(sweep)",
                 timeline: refining,
                 time: 6,
-                window: threeLines,
                 phase: .refining,
                 toneTime: sweep * CapsuleTranscriptView.Tone.sweepPeriod,
                 orbitTurns: 0.3
@@ -297,7 +294,6 @@ struct CapsuleRenderTests {
             name: "t-08-refining-still",
             timeline: refining,
             time: 6,
-            window: threeLines,
             phase: .refining,
             orbitTurns: 0,
             reduceMotion: true
@@ -307,19 +303,17 @@ struct CapsuleRenderTests {
                 name: "t-09-shrink-back-\(time)",
                 timeline: copied,
                 time: time,
-                window: threeLines,
                 phase: .copiedToClipboard
             ))
         }
         for time in [4.0, 4.08, 4.18, 4.32] {
-            shots.append(.init(name: "t-10-dismiss-\(time)", timeline: dismiss, time: time, window: threeLines))
+            shots.append(.init(name: "t-10-dismiss-\(time)", timeline: dismiss, time: time))
         }
         for time in [6.04, 6.08, 6.14, 6.22] {
             shots.append(.init(
                 name: "t-11-burst-\(time)",
                 timeline: burst,
                 time: time,
-                window: threeLines,
                 interaction: .confirmingCancel
             ))
         }
@@ -327,7 +321,6 @@ struct CapsuleRenderTests {
             name: "t-12-pulse-ripple",
             timeline: transcribing,
             time: 4.35,
-            window: threeLines,
             phase: .transcribing,
             orbitTurns: 0.1
         ))
@@ -369,9 +362,9 @@ struct CapsuleRenderTests {
                         .fixedSize()
                         .environment(\.capsuleStageDrawsGlass, true)
                         .environment(\.colorScheme, scheme)
-                    } transcript: {
+                    } transcript: { pose in
                         CapsuleTranscriptView(
-                            window: shot.window,
+                            pose: pose,
                             tone: .init(phase: shot.phase, time: shot.toneTime, reduceMotion: shot.reduceMotion)
                         )
                         .environment(\.colorScheme, scheme)

@@ -65,11 +65,6 @@ struct TranscriptWindow: Equatable, Sendable {
         lines.last.map { $0.id > 0 } ?? false
     }
 
-    func shows(_ line: Line) -> Bool {
-        guard let newest = lines.last else { return false }
-        return newest.id - line.id < Metrics.visibleLines
-    }
-
     static func hasWords(_ text: String) -> Bool {
         text.contains { !$0.isWhitespace }
     }
