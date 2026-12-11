@@ -63,8 +63,12 @@ struct TranscriptWindow: Equatable, Sendable {
         return newest.id - line.id < Metrics.visibleLines
     }
 
+    static func hasWords(_ text: String) -> Bool {
+        text.contains { !$0.isWhitespace }
+    }
+
     mutating func update(_ text: String, cutting cut: Cutter) {
-        guard text.contains(where: { !$0.isWhitespace }) else {
+        guard Self.hasWords(text) else {
             self = TranscriptWindow()
             return
         }

@@ -667,6 +667,17 @@ import Testing
         #expect(model.samples.count == 60)
     }
 
+    @Test func wordsShowOnlyForTextInATranscriptPhase() {
+        typealias Words = CapsuleStage.Words
+        #expect(Words(phase: .recording, text: "hello") == .live("hello"))
+        #expect(Words(phase: .refining, text: "hello") == .live("hello"))
+        #expect(Words(phase: .recording, text: "") == .closed)
+        #expect(Words(phase: .recording, text: " \n") == .closed)
+        #expect(Words(phase: .copiedToClipboard, text: "hello") == .closed)
+        #expect(Words(phase: .hidden, text: "hello") == .leavingWithTheCapsule)
+        #expect(Words(phase: .hidden, text: "") == .leavingWithTheCapsule)
+    }
+
     @Test func transcriptShowsInTheSixPhases() {
         let shown: [FloatingCapsuleState.Phase] = [
             .recording, .confirmCancel, .trimming, .speeding, .transcribing, .refining,

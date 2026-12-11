@@ -176,17 +176,25 @@ struct CapsuleStage: View {
         )
     }
 
-    private enum Words: Equatable {
+    enum Words: Equatable {
         case live(String)
         case closed
         // `hide()` empties the text in the turn it hides the phase.
         case leavingWithTheCapsule
+
+        init(phase: FloatingCapsuleState.Phase, text: String) {
+            if phase == .hidden {
+                self = .leavingWithTheCapsule
+            } else if phase.showsTranscript, TranscriptWindow.hasWords(text) {
+                self = .live(text)
+            } else {
+                self = .closed
+            }
+        }
     }
 
     private var words: Words {
-        if state.phase == .hidden { return .leavingWithTheCapsule }
-        guard state.phase.showsTranscript, !state.liveTranscript.isEmpty else { return .closed }
-        return .live(state.liveTranscript)
+        Words(phase: state.phase, text: state.liveTranscript)
     }
 
     private var loftSize: CGSize {
