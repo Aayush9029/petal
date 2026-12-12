@@ -69,3 +69,36 @@ struct CapsuleSpring: Equatable, Sendable {
         start = time
     }
 }
+
+struct CapsuleTrackingSpring: Equatable, Sendable {
+    private var value: Double
+    private var velocity = 0.0
+    private var target: Double
+    private var time = 0.0
+    private let omega: Double
+
+    init(_ value: Double, omega: Double) {
+        self.value = value
+        target = value
+        self.omega = omega
+    }
+
+    func value(at now: Double) -> Double {
+        state(at: now).value
+    }
+
+    mutating func retarget(_ target: Double, at now: Double) {
+        (value, velocity) = state(at: now)
+        self.target = target
+        time = now
+    }
+
+    private func state(at now: Double) -> (value: Double, velocity: Double) {
+        let elapsed = max(now - time, 0)
+        let offset = value - target
+        let slope = velocity + omega * offset
+        let travel = offset + slope * elapsed
+        let decay = exp(-omega * elapsed)
+        return (target + travel * decay, (slope - omega * travel) * decay)
+    }
+}

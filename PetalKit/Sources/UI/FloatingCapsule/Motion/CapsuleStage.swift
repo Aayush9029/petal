@@ -65,7 +65,7 @@ struct CapsuleStage: View {
         .onChange(of: reduceMotion, initial: true) { _, reduceMotion in
             motion.timeline.reduceMotion = reduceMotion
         }
-        .onChange(of: state.level) { _, level in
+        .onChange(of: voiceLevel) { _, level in
             motion.level.retarget(level, at: Date.now.timeIntervalSinceReferenceDate)
         }
         .onChange(of: state.phase, initial: true) { old, new in
@@ -163,12 +163,15 @@ struct CapsuleStage: View {
         }
     }
 
+    private var voiceLevel: Double {
+        displayedPhase == .recording ? state.level : 0
+    }
+
     private func light(at now: Double) -> CapsuleLight {
         let orbit = timeline.orbit(at: now)
-        let level = displayedPhase == .recording && timeline.isPresented ? motion.level.value(at: now) : 0
         return CapsuleLight(
             time: reduceMotion ? 0 : now - (timeline.presentedAt ?? now),
-            level: reduceMotion ? 0 : level,
+            level: reduceMotion ? 0 : motion.level.value(at: now),
             strength: highlightStrength,
             orbitTurns: reduceMotion ? 0 : orbit.turns,
             orbitStrength: orbit.strength,

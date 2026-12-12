@@ -6,7 +6,7 @@ import Observation
 final class CapsuleMotion {
     var timeline = CapsuleTimeline()
     var isSettled = true
-    var level = CapsuleSpring(0, omega: 4)
+    var level = CapsuleTrackingSpring(0, omega: 4)
 
     func update(at now: Double, _ change: (inout CapsuleTimeline, Double) -> Void) {
         let before = timeline
