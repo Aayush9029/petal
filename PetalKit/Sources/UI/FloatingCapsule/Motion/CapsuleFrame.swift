@@ -2,11 +2,14 @@ import CoreGraphics
 
 struct CapsuleFrame: Equatable, Sendable {
     var pill: Blob
+    var loft: CGFloat = 0
     var secondary: Blob
     var contentOpacity: Double
     var contentBlur: Double
     var secondaryOpacity: Double
     var secondaryBlur: Double
+    var loftContentOpacity: Double = 1
+    var loftContentBlur: Double = 0
     var ripple: Ripple?
     var glow: SIMD3<Double>
     var visibility: Double
@@ -19,6 +22,7 @@ struct CapsuleFrame: Equatable, Sendable {
     var burstAge: Double?
     var isSplit: Bool
     var isVisible: Bool
+    var words = TranscriptPose.empty
 
     struct Blob: Equatable, Sendable {
         var center: CGPoint
@@ -41,6 +45,21 @@ struct CapsuleFrame: Equatable, Sendable {
         var halfSize: CGSize
         var age: Double
         var strength: Double
+        var loft: CGFloat = 0
+    }
+
+    var outline: Blob {
+        Blob(
+            center: CGPoint(x: pill.center.x, y: pill.center.y - loft / 2),
+            size: CGSize(width: pill.size.width, height: pill.size.height + loft)
+        )
+    }
+
+    var loftBlob: Blob {
+        Blob(
+            center: CGPoint(x: pill.center.x, y: pill.center.y - pill.size.height / 2 - loft / 2),
+            size: CGSize(width: pill.size.width, height: loft)
+        )
     }
 
     var rippleOnly: CapsuleFrame {

@@ -34,37 +34,31 @@ struct CapsuleStage: View {
     @State private var isSecondaryHovered = false
     @State private var discardsRecording = false
     @State private var stageOrigin = CGPoint.zero
+    @State private var transcript = TranscriptWindow()
 
     var body: some View {
-        ZStack(alignment: .bottom) {
-            if state.showsLiveTranscript {
-                LiveTranscriptCard(text: state.liveTranscript)
-                    .padding(.bottom, Curve.bottomInset + Curve.pillHeight + 12)
-                    .transition(.opacity)
+        TimelineView(.animation(
+            minimumInterval: isSettled && !timeline.isOrbiting ? 1.0 / 30.0 : nil,
+            paused: isSettled && (reduceMotion || !timeline.isPresented)
+        )) { context in
+            let now = context.date.timeIntervalSinceReferenceDate
+            CapsuleScene(
+                frame: timeline.frame(at: isSettled ? timeline.settledTime : now),
+                material: material,
+                showsRipple: !reduceTransparency,
+                light: light(at: now)
+            ) {
+                pillContent
+            } transcript: { pose in
+                transcriptContent(pose, at: now)
+            } secondary: {
+                secondaryButton
             }
-
-            TimelineView(.animation(
-                minimumInterval: isSettled && !timeline.isOrbiting ? 1.0 / 30.0 : nil,
-                paused: isSettled && (reduceMotion || !timeline.isPresented)
-            )) { context in
-                let now = context.date.timeIntervalSinceReferenceDate
-                CapsuleScene(
-                    frame: timeline.frame(at: isSettled ? timeline.settledTime : now),
-                    material: material,
-                    showsRipple: !reduceTransparency,
-                    light: light(at: now)
-                ) {
-                    pillContent
-                } secondary: {
-                    secondaryButton
-                }
-                .allowsHitTesting(timeline.isPresented)
-            }
-            .frame(width: Curve.stageSize.width, height: Curve.stageSize.height)
-            .onGeometryChange(for: CGPoint.self, of: { $0.frame(in: .global).origin }) { stageOrigin = $0 }
+            .allowsHitTesting(timeline.isPresented)
         }
+        .frame(width: Curve.stageSize.width, height: Curve.stageSize.height)
+        .onGeometryChange(for: CGPoint.self, of: { $0.frame(in: .global).origin }) { stageOrigin = $0 }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-        .animation(.smooth(duration: 0.3), value: state.showsLiveTranscript)
         .onChange(of: hitRegion, initial: true) { _, region in
             state.hitRegion = region
         }
@@ -76,6 +70,9 @@ struct CapsuleStage: View {
         }
         .onChange(of: state.phase, initial: true) { old, new in
             phaseChanged(from: old, to: new)
+        }
+        .onChange(of: words, initial: true) { _, words in
+            wordsChanged(words)
         }
         .onChange(of: interaction) { _, interaction in
             if interaction.showsSecondary {
@@ -121,6 +118,7 @@ struct CapsuleStage: View {
             // The dismissal keeps the last phase mounted after the panel hides.
             if !timeline.isPresented {
                 displayedPhase = .hidden
+                transcript = TranscriptWindow()
             }
         }
     }
@@ -178,6 +176,54 @@ struct CapsuleStage: View {
         )
     }
 
+    enum Words: Equatable {
+        case live(String)
+        case closed
+        // `hide()` empties the text in the turn it hides the phase.
+        case leavingWithTheCapsule
+
+        init(phase: FloatingCapsuleState.Phase, text: String) {
+            if phase == .hidden {
+                self = .leavingWithTheCapsule
+            } else if phase.showsTranscript, TranscriptWindow.hasWords(text) {
+                self = .live(text)
+            } else {
+                self = .closed
+            }
+        }
+    }
+
+    private var words: Words {
+        Words(phase: state.phase, text: state.liveTranscript)
+    }
+
+    private var shownWords: TranscriptWindow {
+        if case .live = words { transcript } else { TranscriptWindow() }
+    }
+
+    private func wordsChanged(_ words: Words) {
+        switch words {
+        case .leavingWithTheCapsule:
+            return
+        case .live(let text):
+            transcript.update(text, cutting: TranscriptWindow.typeset)
+        case .closed:
+            break
+        }
+        update { $0.setWords(shownWords, at: $1) }
+    }
+
+    private func transcriptContent(_ pose: TranscriptPose, at now: Double) -> some View {
+        CapsuleTranscriptView(
+            pose: pose,
+            tone: .init(phase: displayedPhase, time: now - (timeline.presentedAt ?? now), reduceMotion: reduceMotion)
+        )
+        .modifier(DarkContentOnFutureGlass(material: material))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Live transcription")
+        .accessibilityValue(state.liveTranscript)
+    }
+
     private var pillContent: some View {
         ZStack {
             phaseView(displayedPhase)
@@ -190,6 +236,7 @@ struct CapsuleStage: View {
                 .id(displayedPhase.contentID)
                 .transition(.blurReplace)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .environment(\.capsuleStageDrawsGlass, true)
         .modifier(DarkContentOnFutureGlass(material: material))
         .onHover { isPillHovered = $0 }
@@ -243,9 +290,12 @@ struct CapsuleStage: View {
         case .present:
             discardsRecording = false
             displayedPhase = new
+            if state.liveTranscript.isEmpty {
+                transcript = TranscriptWindow()
+            }
             let size = contentSizes[new.contentID] ?? CapsuleTimeline.defaultSize
             update { timeline, now in
-                timeline.present(size: size, glow: new.capsuleGlow, at: now)
+                timeline.present(size: size, words: shownWords, glow: new.capsuleGlow, at: now)
                 timeline.setOrbit(new.isProcessing, at: now)
             }
         case .resize, .pulse:
@@ -270,10 +320,7 @@ struct CapsuleStage: View {
     }
 
     private func update(_ change: (inout CapsuleTimeline, Double) -> Void) {
-        let before = motion.timeline
-        change(&motion.timeline, Date.now.timeIntervalSinceReferenceDate)
-        guard motion.timeline != before else { return }
-        motion.isSettled = false
+        motion.update(at: Date.now.timeIntervalSinceReferenceDate, change)
     }
 }
 
@@ -289,18 +336,23 @@ private struct DarkContentOnFutureGlass: ViewModifier {
     }
 }
 
-struct CapsuleScene<Pill: View, Secondary: View>: View {
+struct CapsuleScene<Pill: View, Transcript: View, Secondary: View>: View {
     let frame: CapsuleFrame
     var material = CapsuleStage.Material.future
     var showsRipple = true
     var light = CapsuleLight()
     @ViewBuilder let pill: Pill
+    @ViewBuilder let transcript: (TranscriptPose) -> Transcript
     @ViewBuilder let secondary: Secondary
 
     var body: some View {
         ZStack(alignment: .topLeading) {
             if frame.isVisible {
                 glass
+
+                if frame.loft > 0, frame.loftContentOpacity > 0 {
+                    transcriptInLoft
+                }
 
                 pill
                     .modifier(CapsuleBlobContent(blob: frame.pill, opacity: frame.contentOpacity, blur: frame.contentBlur))
@@ -326,7 +378,50 @@ struct CapsuleScene<Pill: View, Secondary: View>: View {
     }
 }
 
+extension CapsuleScene where Transcript == EmptyView {
+    init(
+        frame: CapsuleFrame,
+        material: CapsuleStage.Material = .future,
+        showsRipple: Bool = true,
+        light: CapsuleLight = CapsuleLight(),
+        @ViewBuilder pill: () -> Pill,
+        @ViewBuilder secondary: () -> Secondary
+    ) {
+        self.init(
+            frame: frame,
+            material: material,
+            showsRipple: showsRipple,
+            light: light,
+            pill: pill,
+            transcript: { _ in EmptyView() },
+            secondary: secondary
+        )
+    }
+}
+
 extension CapsuleScene {
+    private var transcriptInLoft: some View {
+        let loft = frame.loftBlob
+        let outline = frame.outline.size
+        return transcript(frame.words)
+            .mask(alignment: .top) {
+                Squircle(loft: frame.loft)
+                    .fill(LinearGradient(
+                        stops: [
+                            .init(color: .clear, location: 0),
+                            .init(color: .black, location: min(TranscriptWindow.Metrics.edgeFade / outline.height, 1)),
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ))
+                    .frame(height: outline.height)
+            }
+            .blur(radius: frame.loftContentBlur)
+            .opacity(frame.loftContentOpacity)
+            .allowsHitTesting(false)
+            .position(loft.center)
+    }
+
     @ViewBuilder
     private var glass: some View {
         let size = CapsuleChoreography.stageSize

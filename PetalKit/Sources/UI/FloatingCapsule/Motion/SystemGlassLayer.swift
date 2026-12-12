@@ -13,13 +13,17 @@ struct SystemGlassLayer: View {
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            diffusionHalo(frame.pill)
+            diffusionHalo(frame.outline)
             stopHalo(frame.secondary)
-            dangerHalo(frame.pill)
+            dangerHalo(frame.outline)
 
             GlassEffectContainer(spacing: Self.mergeSpacing) {
                 ZStack(alignment: .topLeading) {
-                    glass(frame.pill, tint: .white.opacity(0.10 * frame.diffusion + 0.14 * frame.transcribeHover))
+                    glass(
+                        frame.outline,
+                        loft: frame.loft,
+                        tint: .white.opacity(0.10 * frame.diffusion + 0.14 * frame.transcribeHover)
+                    )
                         .glassEffectID("pill", in: namespace)
 
                     if frame.secondary.size.width > 0 {
@@ -43,17 +47,17 @@ struct SystemGlassLayer: View {
         .accessibilityHidden(true)
     }
 
-    private func glass(_ blob: CapsuleFrame.Blob, tint: Color) -> some View {
+    private func glass(_ blob: CapsuleFrame.Blob, loft: CGFloat = 0, tint: Color) -> some View {
         Color.clear
             .frame(width: max(blob.size.width, 0), height: max(blob.size.height, 0))
-            .glassEffect(.regular.tint(tint), in: Squircle())
+            .glassEffect(.regular.tint(tint), in: Squircle(loft: loft))
             .position(blob.center)
     }
 
     @ViewBuilder
     private func diffusionHalo(_ blob: CapsuleFrame.Blob) -> some View {
         if frame.diffusion > 0.01 {
-            Squircle()
+            Squircle(loft: frame.loft)
                 .fill(.white.opacity(0.22 * frame.diffusion))
                 .frame(
                     width: blob.size.width + 10 * frame.diffusion,
@@ -67,7 +71,7 @@ struct SystemGlassLayer: View {
     @ViewBuilder
     private func dangerHalo(_ blob: CapsuleFrame.Blob) -> some View {
         if frame.danger > 0.01 {
-            Squircle()
+            Squircle(loft: frame.loft)
                 .stroke(.red.opacity(0.75 * frame.danger), lineWidth: 2)
                 .frame(width: blob.size.width + 2, height: blob.size.height + 2)
                 .blur(radius: 1.5)
@@ -92,7 +96,8 @@ struct SystemGlassLayer: View {
             Self.shape(frame.pill),
             Self.shape(frame.secondary),
             .float4(scale, 20 * scale, Float(1 - 0.6 * frame.diffusion), 0),
-            .float4(Float(light.time), Float(light.level), Float(frame.danger), Float(light.strength))
+            .float4(Float(light.time), Float(light.level), Float(frame.danger), Float(light.strength)),
+            .float(Float(frame.loft))
         )
     }
 

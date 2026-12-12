@@ -195,6 +195,203 @@ struct CapsuleRenderTests {
         }
     }
 
+    private struct TranscriptShot {
+        var name: String
+        var timeline: CapsuleTimeline
+        var time: Double
+        var phase = FloatingCapsuleState.Phase.recording
+        var interaction = CapsuleRecordingInteraction.idle
+        var toneTime = 0.0
+        var orbitTurns: Double?
+        var reduceMotion = false
+    }
+
+    private static let script = [
+        "The quick brown fox jumps over the lazy dog",
+        "and keeps running through the long grass until the sun goes down",
+        "behind the hills while the evening turns cold and quiet",
+    ]
+
+    private static func window(_ sentences: Int) -> TranscriptWindow {
+        var window = TranscriptWindow()
+        window.update(script.prefix(sentences).joined(separator: " "), cutting: TranscriptWindow.typeset)
+        return window
+    }
+
+    private static func transcriptShots() -> [TranscriptShot] {
+        typealias Phase = FloatingCapsuleState.Phase
+        func timeline(
+            _ window: TranscriptWindow,
+            _ events: (inout CapsuleTimeline) -> Void = { _ in }
+        ) -> CapsuleTimeline {
+            var timeline = CapsuleTimeline()
+            timeline.present(size: CapsuleTimeline.defaultSize, glow: Phase.recording.capsuleGlow, at: 0)
+            timeline.setWords(window, at: 2)
+            events(&timeline)
+            return timeline
+        }
+        func processing(_ phase: Phase) -> (inout CapsuleTimeline) -> Void {
+            { timeline in
+                timeline.pulse(at: 4)
+                timeline.setGlow(phase.capsuleGlow, at: 4)
+                timeline.setOrbit(true, at: 4)
+            }
+        }
+
+        var oneLine = TranscriptWindow()
+        oneLine.update("Testing one two", cutting: TranscriptWindow.typeset)
+        let threeLines = window(2)
+        let fourLines = window(3)
+        let tall = timeline(threeLines)
+        let split = timeline(threeLines) { $0.setSplit(true, at: 4) }
+        let confirm = timeline(threeLines) {
+            $0.setSplit(true, at: 4)
+            $0.setDanger(true, at: 5)
+            $0.setGlow([0.36, 0.06, 0.08], at: 5)
+        }
+        let transcribing = timeline(threeLines, processing(.transcribing))
+        let refining = timeline(threeLines, processing(.refining))
+        let copied = timeline(threeLines) {
+            $0.setWords(TranscriptWindow(), at: 4)
+            $0.pulse(at: 4)
+            $0.setGlow(Phase.copiedToClipboard.capsuleGlow, at: 4)
+        }
+        let dismiss = timeline(threeLines) { $0.dismiss(at: 4) }
+        var burst = confirm
+        burst.dismiss(at: 6, style: .burst)
+
+        var shots = [TranscriptShot(name: "t-01-one-line", timeline: timeline(oneLine), time: 4)]
+        for time in [2.04, 2.10, 2.20] {
+            shots.append(.init(name: "t-02-first-line-opening-\(time)", timeline: timeline(oneLine), time: time))
+        }
+        shots += [
+            .init(name: "t-03-three-lines", timeline: tall, time: 4),
+            .init(name: "t-04-line-scroll-before", timeline: tall, time: 4),
+            .init(name: "t-04-line-scroll-after", timeline: timeline(fourLines), time: 4),
+            .init(name: "t-05-split", timeline: split, time: 5.5, interaction: .hovered),
+            .init(name: "t-06-confirm", timeline: confirm, time: 6, interaction: .confirmingCancel),
+        ]
+        for (place, turns) in [("right-wall", 0.959), ("top", 0.709), ("left-wall", 0.459), ("bottom", 0.209)] {
+            shots.append(.init(
+                name: "t-07-transcribing-\(place)",
+                timeline: transcribing,
+                time: 6,
+                phase: .transcribing,
+                orbitTurns: turns
+            ))
+        }
+        for sweep in [0.1, 0.5, 0.9] {
+            shots.append(.init(
+                name: "t-08-refining-\(sweep)",
+                timeline: refining,
+                time: 6,
+                phase: .refining,
+                toneTime: sweep * CapsuleTranscriptView.Tone.sweepPeriod,
+                orbitTurns: 0.3
+            ))
+        }
+        shots.append(.init(
+            name: "t-08-refining-still",
+            timeline: refining,
+            time: 6,
+            phase: .refining,
+            orbitTurns: 0,
+            reduceMotion: true
+        ))
+        for time in [4.05, 4.12, 4.25] {
+            shots.append(.init(
+                name: "t-09-shrink-back-\(time)",
+                timeline: copied,
+                time: time,
+                phase: .copiedToClipboard
+            ))
+        }
+        for time in [4.0, 4.08, 4.18, 4.32] {
+            shots.append(.init(name: "t-10-dismiss-\(time)", timeline: dismiss, time: time))
+        }
+        for time in [6.04, 6.08, 6.14, 6.22] {
+            shots.append(.init(
+                name: "t-11-burst-\(time)",
+                timeline: burst,
+                time: time,
+                interaction: .confirmingCancel
+            ))
+        }
+        shots.append(.init(
+            name: "t-12-pulse-ripple",
+            timeline: transcribing,
+            time: 4.35,
+            phase: .transcribing,
+            orbitTurns: 0.1
+        ))
+        var hugged = TranscriptWindow()
+        hugged.update("Testing one two three four five", cutting: TranscriptWindow.typeset)
+        var joined = hugged
+        joined.update("Testing one two three four five six", cutting: TranscriptWindow.typeset)
+        let joining = timeline(hugged) { $0.setWords(joined, at: 4) }
+        let wrapping = timeline(threeLines) { $0.setWords(fourLines, at: 4) }
+        for time in [4.0, 4.05, 4.12, 4.25] {
+            shots.append(.init(name: "t-13-word-joins-\(time)", timeline: joining, time: time))
+            shots.append(.init(name: "t-14-wrap-\(time)", timeline: wrapping, time: time))
+        }
+        return shots
+    }
+
+    @Test func renderTranscript() throws {
+        let directory = URL(fileURLWithPath: try #require(ProcessInfo.processInfo.environment["PETAL_CAPSULE_CAPTURE_DIR"]))
+            .appendingPathComponent("transcript")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let state = FloatingCapsuleState()
+
+        var materials: [(String, CapsuleStage.Material)] = [("future", .future)]
+        if #available(macOS 26.0, *) {
+            materials.append(("glass", .systemGlass))
+        }
+        for (materialName, material) in materials {
+            for backdrop in [Backdrop.light, .dark] {
+                let strength = material == .systemGlass ? 0.2 : (backdrop == .dark ? 0.5 : 0.7)
+                let scheme: ColorScheme = material == .future || backdrop == .dark ? .dark : .light
+                for shot in Self.transcriptShots() {
+                    state.phase = shot.phase
+                    let light = CapsuleLight(
+                        time: shot.reduceMotion ? 0 : shot.time,
+                        strength: strength,
+                        orbitTurns: shot.orbitTurns ?? 0,
+                        orbitStrength: shot.orbitTurns == nil ? 0 : 1,
+                        orbitIsStill: shot.reduceMotion
+                    )
+                    let scene = CapsuleScene(frame: shot.timeline.frame(at: shot.time), material: material, light: light) {
+                        Group {
+                            if shot.phase == .recording {
+                                CapsuleRecordingPill(level: 0.6, interaction: shot.interaction) {}
+                            } else {
+                                FloatingCapsulePhaseContent(state: state, phase: shot.phase, blur: 0)
+                            }
+                        }
+                        .fixedSize()
+                        .environment(\.capsuleStageDrawsGlass, true)
+                        .environment(\.colorScheme, scheme)
+                    } transcript: { pose in
+                        CapsuleTranscriptView(
+                            pose: pose,
+                            tone: .init(phase: shot.phase, time: shot.toneTime, reduceMotion: shot.reduceMotion)
+                        )
+                        .environment(\.colorScheme, scheme)
+                    } secondary: {
+                        Image(systemName: shot.interaction == .confirmingCancel ? "trash.fill" : "stop.fill")
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundStyle(.red)
+                            .frame(width: Curve.secondarySize.width, height: Curve.secondarySize.height)
+                    }
+                    try write(
+                        scene.background { background(backdrop) }.environment(\.colorScheme, scheme),
+                        to: directory.appendingPathComponent("\(materialName)-\(backdrop.rawValue)-\(shot.name).png")
+                    )
+                }
+            }
+        }
+    }
+
     @ViewBuilder
     private func background(_ backdrop: Backdrop) -> some View {
         switch backdrop {

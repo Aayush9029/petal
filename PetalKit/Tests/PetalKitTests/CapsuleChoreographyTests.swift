@@ -1,11 +1,14 @@
 import CoreGraphics
 import Shared
+import SwiftUI
 import Testing
 @testable import UI
 
 @Suite struct CapsuleChoreographyTests {
     private typealias Curve = CapsuleChoreography
     private let size = CGSize(width: 198, height: 50)
+    private let tallest = TranscriptWindow.Metrics.maxFootprint
+    private let threeLines = TranscriptFixture.tallest
 
     private func presented(at time: Double = 0) -> CapsuleTimeline {
         var timeline = CapsuleTimeline()
@@ -351,7 +354,322 @@ import Testing
         if #available(macOS 26.0, *) {
             #expect(FloatingCapsuleLayout.usesStage(style: .liquidGlass))
         }
-        let transcript = FloatingCapsuleLayout.panelSize(style: .future, showsLiveTranscript: true)
-        #expect(transcript.height > Curve.stageSize.height)
+        #expect(FloatingCapsuleLayout.panelSize(style: .future, showsLiveTranscript: true) == Curve.stageSize)
+        #expect(Curve.restCenter.y - Curve.pillHeight / 2 - tallest.height == 56)
+    }
+
+    @Test func loftGrowsAboveARowThatDoesNotMove() {
+        let plain = presented()
+        var timeline = presented()
+        timeline.setWords(threeLines, at: 2)
+        var top = plain.frame(at: 2).pill.rect.minY
+        for step in 0...240 {
+            let time = 2 + Double(step) / 120
+            let frame = timeline.frame(at: time)
+            let row = plain.frame(at: time).pill
+            #expect(frame.pill.center == row.center)
+            #expect(frame.pill.size.height == row.size.height)
+            #expect(abs(frame.outline.rect.maxY - row.rect.maxY) < 1e-9)
+            #expect(abs(frame.loftBlob.rect.maxY - row.rect.minY) < 1e-9)
+            #expect(abs(frame.loftBlob.rect.minY - frame.outline.rect.minY) < 1e-9)
+            #expect(frame.loftBlob.size.width == frame.outline.size.width)
+            #expect(frame.outline.rect.minY <= top)
+            top = frame.outline.rect.minY
+        }
+        let settled = timeline.frame(at: 4)
+        #expect(abs(settled.outline.rect.minY - (plain.frame(at: 4).pill.rect.minY - tallest.height)) < 0.01)
+        #expect(abs(settled.outline.size.width - tallest.width) < 0.01)
+    }
+
+    @Test func zeroLoftChangesNothing() {
+        let events: [(Double, (inout CapsuleTimeline, Double) -> Void)] = [
+            (2, { $0.setSplit(true, at: $1) }),
+            (2.5, { $0.setHover(stop: true, transcribe: false, at: $1) }),
+            (3, { $0.setSplit(false, at: $1) }),
+            (4, { $0.pulse(at: $1) }),
+            (5, { $0.resize(to: CGSize(width: 240, height: 50), at: $1) }),
+        ]
+        for style in [CapsuleTimeline.DismissStyle.shrink, .burst] {
+            var plain = presented()
+            var timeline = presented()
+            for (time, apply) in events {
+                apply(&plain, time)
+                apply(&timeline, time)
+                timeline.setWords(TranscriptWindow(), at: time)
+            }
+            plain.dismiss(at: 6, style: style)
+            timeline.dismiss(at: 6, style: style)
+            #expect(timeline == plain)
+            for step in 0...780 {
+                let frame = timeline.frame(at: Double(step) / 120)
+                #expect(frame.loft == 0)
+                #expect(frame.outline == frame.pill)
+                #expect(frame.ripple?.loft ?? 0 == 0)
+            }
+        }
+    }
+
+    @Test func rowWidensToTheLoftAndNarrowsBack() {
+        func width(_ timeline: CapsuleTimeline, at time: Double) -> CGFloat {
+            timeline.frame(at: time).pill.size.width
+        }
+
+        var loftFirst = presented()
+        loftFirst.setWords(threeLines, at: 2)
+        let mid = width(loftFirst, at: 2.1)
+        #expect(mid > size.width && mid < tallest.width)
+        #expect(abs(width(loftFirst, at: 4) - tallest.width) < 0.01)
+        loftFirst.resize(to: CGSize(width: 240, height: 50), at: 4)
+        #expect(abs(width(loftFirst, at: 6) - tallest.width) < 0.01)
+        loftFirst.setWords(TranscriptWindow(), at: 6)
+        #expect(abs(width(loftFirst, at: 8) - 240) < 0.01)
+
+        var rowFirst = presented()
+        rowFirst.resize(to: CGSize(width: 320, height: 50), at: 2)
+        rowFirst.setWords(threeLines, at: 3)
+        #expect(abs(width(rowFirst, at: 5) - 320) < 0.01)
+        rowFirst.resize(to: size, at: 5)
+        #expect(abs(width(rowFirst, at: 7) - tallest.width) < 0.01)
+
+        var oneWord = presented()
+        oneWord.setWords(TranscriptFixture.window("abcdef"), at: 2)
+        #expect(abs(width(oneWord, at: 4) - size.width) < 0.01)
+        #expect(abs(oneWord.frame(at: 4).loft - 30) < 0.01)
+    }
+
+    @Test func stopDropSplitsAtTheRowCentreUnderATallBody() {
+        var timeline = presented()
+        timeline.setWords(threeLines, at: 2)
+        timeline.setSplit(true, at: 4)
+        let frame = timeline.frame(at: 6)
+        #expect(frame.isSplit)
+        #expect(abs(frame.outline.size.height - (Curve.pillHeight + tallest.height)) < 0.01)
+        #expect(abs(frame.secondary.center.y - (frame.outline.rect.maxY - Curve.pillHeight / 2)) < 0.01)
+        #expect(abs(frame.secondary.size.height - Curve.secondarySize.height) < 0.01)
+        #expect(abs(frame.secondary.rect.minX - frame.outline.rect.maxX - Curve.gap) < 0.01)
+        let center = (frame.outline.rect.minX + frame.secondary.rect.maxX) / 2
+        #expect(abs(center - Curve.restCenter.x) < 0.5)
+    }
+
+    @Test func ripplesStartFromTheBodyTheCapsuleIsHeadingTo() throws {
+        var appear = CapsuleTimeline()
+        appear.present(size: size, words: threeLines, glow: .zero, at: 0)
+        let first = try #require(appear.frame(at: 0.3).ripple)
+        #expect(first.loft == tallest.height)
+        #expect(first.halfSize == CGSize(width: tallest.width / 2, height: size.height / 2))
+
+        var pulse = presented()
+        pulse.setWords(threeLines, at: 2)
+        pulse.setWords(TranscriptWindow(), at: 5)
+        pulse.pulse(at: 5)
+        let leaving = pulse.frame(at: 5.05)
+        #expect(leaving.loft > tallest.height / 2)
+        #expect(try #require(leaving.ripple).loft == 0)
+        #expect(try #require(leaving.ripple).halfSize.width == size.width / 2)
+
+        var burst = presented()
+        burst.setWords(threeLines, at: 2)
+        burst.dismiss(at: 5, style: .burst)
+        #expect(abs(try #require(burst.frame(at: 5.1).ripple).loft - tallest.height) < 0.01)
+    }
+
+    @Test func pulseSquashesTheWholeBody() {
+        var timeline = presented()
+        timeline.setWords(threeLines, at: 2)
+        timeline.pulse(at: 5)
+        let frame = timeline.frame(at: 5.1)
+        #expect(frame.pill.size.height < size.height)
+        #expect(abs(frame.loft / tallest.height - frame.pill.size.height / size.height) < 1e-6)
+    }
+
+    @Test func dismissalKeepsTheRowOnTodaysPath() {
+        func dismissed(words: TranscriptWindow?, style: CapsuleTimeline.DismissStyle) -> CapsuleTimeline {
+            var timeline = presented()
+            if let words {
+                timeline.setWords(words, at: 1)
+            }
+            timeline.setSplit(true, at: 2)
+            timeline.dismiss(at: 4, style: style)
+            return timeline
+        }
+        for style in [CapsuleTimeline.DismissStyle.shrink, .burst] {
+            let plain = dismissed(words: nil, style: style)
+            let narrow = dismissed(words: TranscriptFixture.window(TranscriptFixture.sentence(0..<2)), style: style)
+            let wide = dismissed(words: threeLines, style: style)
+            for step in 0...600 {
+                let time = 4 + Double(step) / 1000
+                let today = plain.frame(at: time)
+                #expect(narrow.frame(at: time).loft > 0)
+                #expect(narrow.frame(at: time).pill == today.pill)
+                #expect(narrow.frame(at: time).secondary == today.secondary)
+                let tall = wide.frame(at: time)
+                #expect(tall.pill.center == today.pill.center)
+                #expect(tall.pill.size.height == today.pill.size.height)
+                #expect(tall.secondary.center.y == today.secondary.center.y)
+                #expect(tall.secondary.size == today.secondary.size)
+            }
+        }
+    }
+
+    @Test func tallBodyLeavesAsTheSameBead() {
+        var timeline = presented()
+        timeline.setWords(threeLines, at: 1)
+        timeline.dismiss(at: 4)
+        var loft = timeline.frame(at: 4).loft
+        for step in 1...500 {
+            let next = timeline.frame(at: 4 + Double(step) / 1000).loft
+            #expect(next <= loft)
+            loft = next
+        }
+        let bead = timeline.frame(at: 4.5).outline
+        #expect(loft < 0.01)
+        #expect(abs(bead.size.width - bead.size.height) < 0.05)
+    }
+
+    @Test func tallBodyStaysInsideTheStageWhileLeaving() {
+        let room = CGRect(origin: .zero, size: Curve.stageSize).insetBy(dx: 18, dy: 18)
+        for style in [CapsuleTimeline.DismissStyle.shrink, .burst] {
+            var timeline = presented()
+            timeline.setWords(threeLines, at: 1)
+            timeline.dismiss(at: 4, style: style)
+            for step in 0...600 {
+                #expect(room.contains(timeline.frame(at: 4 + Double(step) / 1000).outline.rect))
+            }
+        }
+    }
+
+    @Test func wordsLeaveAClosingLoftBeforeItsGlassDoes() {
+        var timeline = presented()
+        timeline.setWords(TranscriptFixture.window(TranscriptFixture.sentence(0..<5)), at: 1)
+        timeline.setWords(threeLines, at: 2)
+        #expect(timeline.frame(at: 2.1).loftContentOpacity == 1)
+
+        timeline.setWords(TranscriptWindow(), at: 3)
+        #expect(timeline.frame(at: 3).loftContentOpacity == 1)
+        let closing = timeline.frame(at: 3.2)
+        #expect(closing.loftContentOpacity == 0)
+        #expect(closing.loft > 10)
+        #expect(closing.contentOpacity == 1)
+
+        timeline.setWords(threeLines, at: 3.2)
+        #expect(timeline.frame(at: 3.3).loftContentOpacity == 1)
+    }
+
+    @Test @MainActor func settledCapsuleStaysSettledWhenAnEventMovesNothing() {
+        let motion = CapsuleMotion()
+        motion.update(at: 0) { $0.present(size: size, glow: [0.3, 0.12, 0.19], at: $1) }
+        motion.update(at: 1) { $0.setWords(TranscriptFixture.window("alpha beta"), at: $1) }
+        #expect(!motion.isSettled)
+
+        let settled = motion.timeline.settledTime
+        motion.isSettled = true
+        motion.update(at: settled + 1) { $0.setWords(TranscriptFixture.window("gamma beta"), at: $1) }
+        #expect(motion.isSettled)
+        #expect(motion.timeline.settledTime == settled)
+
+        motion.update(at: settled + 2) { $0.setWords(TranscriptFixture.tallest, at: $1) }
+        #expect(!motion.isSettled)
+    }
+
+    @Test func loftSnapsUnderReduceMotion() {
+        var timeline = presented()
+        timeline.reduceMotion = true
+        timeline.setWords(threeLines, at: 2)
+        let frame = timeline.frame(at: 2)
+        #expect(frame.loft == tallest.height)
+        #expect(frame.pill.size == CGSize(width: tallest.width, height: size.height))
+        #expect(frame.pill.center == Curve.restCenter)
+        timeline.dismiss(at: 3)
+        #expect(timeline.frame(at: 3.05).loft == tallest.height)
+    }
+
+    @Test func loftEventsOutsideAPresentationAreIgnored() {
+        var early = CapsuleTimeline()
+        early.setWords(threeLines, at: 1)
+        #expect(early == CapsuleTimeline())
+
+        var timeline = presented()
+        timeline.dismiss(at: 2)
+        let dismissed = timeline
+        timeline.setWords(threeLines, at: 2.1)
+        #expect(timeline == dismissed)
+    }
+
+    @Test func presentCanStartWithALoft() {
+        var together = CapsuleTimeline()
+        together.present(size: size, words: threeLines, glow: [0.3, 0.12, 0.19], at: 0)
+        var apart = presented()
+        apart.setWords(threeLines, at: 0.05)
+        for step in 0...240 {
+            let time = Double(step) / 120
+            #expect(apart.frame(at: time) == together.frame(at: time))
+        }
+        let settled = together.frame(at: 2)
+        #expect(abs(settled.loft - tallest.height) < 0.01)
+        #expect(abs(settled.pill.size.width - tallest.width) < 0.01)
+
+        together.dismiss(at: 3)
+        together.present(size: size, glow: .zero, at: 4)
+        let next = together.frame(at: 6)
+        #expect(next.loft == 0)
+        #expect(abs(next.pill.size.width - size.width) < 0.01)
+    }
+
+    @Test func squircleWithALoftKeepsTheRowRadius() {
+        let loft = tallest.height
+        let row = Squircle().path(in: CGRect(x: 0, y: 0, width: 290, height: 50))
+        let tall = Squircle(loft: loft).path(in: CGRect(x: 0, y: 0, width: 290, height: 50 + loft))
+        #expect(tall.contains(CGPoint(x: 2, y: 30)))
+        #expect(!tall.contains(CGPoint(x: 2, y: 2)))
+
+        let upperHalf = stride(from: 0.5, to: 290, by: 1).flatMap { x in
+            stride(from: 0.5, to: 25, by: 1).map { CGPoint(x: x, y: $0) }
+        }
+        #expect(upperHalf.allSatisfy { tall.contains($0) == row.contains($0) })
+        #expect(upperHalf.allSatisfy {
+            tall.contains(CGPoint(x: $0.x, y: $0.y + 25 + loft)) == row.contains(CGPoint(x: $0.x, y: $0.y + 25))
+        })
+        #expect(stride(from: 25.5, to: 25 + loft, by: 1).allSatisfy { y in
+            tall.contains(CGPoint(x: 0.5, y: y)) && tall.contains(CGPoint(x: 289.5, y: y))
+        })
+    }
+
+    @Test func wordsShowOnlyForTextInATranscriptPhase() {
+        typealias Words = CapsuleStage.Words
+        #expect(Words(phase: .recording, text: "hello") == .live("hello"))
+        #expect(Words(phase: .refining, text: "hello") == .live("hello"))
+        #expect(Words(phase: .recording, text: "") == .closed)
+        #expect(Words(phase: .recording, text: " \n") == .closed)
+        #expect(Words(phase: .copiedToClipboard, text: "hello") == .closed)
+        #expect(Words(phase: .hidden, text: "hello") == .leavingWithTheCapsule)
+        #expect(Words(phase: .hidden, text: "") == .leavingWithTheCapsule)
+    }
+
+    @Test func transcriptShowsInTheSixPhases() {
+        let shown: [FloatingCapsuleState.Phase] = [
+            .recording, .confirmCancel, .trimming, .speeding, .transcribing, .refining,
+        ]
+        let others: [FloatingCapsuleState.Phase] = [
+            .hidden, .copiedToClipboard, .accessibilityPrompt, .accessibilityEnabled, .error("x"),
+        ]
+        #expect(shown.allSatisfy { $0.showsTranscript })
+        #expect(!others.contains { $0.showsTranscript })
+    }
+
+    @Test func transcriptToneFollowsThePhase() {
+        typealias Tone = CapsuleTranscriptView.Tone
+        func tone(_ phase: FloatingCapsuleState.Phase, time: Double = 0, reduceMotion: Bool = false) -> Tone {
+            Tone(phase: phase, time: time, reduceMotion: reduceMotion)
+        }
+        #expect(tone(.recording) == .live)
+        #expect(tone(.confirmCancel, reduceMotion: true) == .live)
+        #expect(tone(.trimming) == .dimmed)
+        #expect(tone(.speeding) == .dimmed)
+        #expect(tone(.transcribing, time: 3) == .dimmed)
+        #expect(tone(.copiedToClipboard) == .dimmed)
+        #expect(tone(.refining) == .refining(sweep: 0))
+        #expect(tone(.refining, time: Tone.sweepPeriod / 2) == .refining(sweep: 0.5))
+        #expect(tone(.refining, time: Tone.sweepPeriod * 2.5) == .refining(sweep: 0.5))
+        #expect(tone(.refining, time: 2, reduceMotion: true) == .refiningStill)
     }
 }
