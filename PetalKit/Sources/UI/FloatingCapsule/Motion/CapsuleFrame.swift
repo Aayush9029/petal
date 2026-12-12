@@ -23,6 +23,8 @@ struct CapsuleFrame: Equatable, Sendable {
     var isSplit: Bool
     var isVisible: Bool
     var words = TranscriptPose.empty
+    var targetRowBars = WaveformMetrics.capsuleBars
+    var fittedRowBars = WaveformMetrics.capsuleBars
 
     struct Blob: Equatable, Sendable {
         var center: CGPoint

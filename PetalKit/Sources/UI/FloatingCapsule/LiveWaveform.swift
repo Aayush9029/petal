@@ -73,7 +73,7 @@ public struct LiveWaveform: View {
     public var body: some View {
         Canvas { context, size in
             WaveformCanvasRenderer.draw(
-                values: model.samples,
+                values: Array(model.samples.suffix(bars)),
                 rows: rows,
                 tint: tint,
                 metrics: metrics,
@@ -85,6 +85,9 @@ public struct LiveWaveform: View {
         .onChange(of: level, initial: true) { _, newLevel in
             let clamped = min(max(newLevel, 0), 1)
             model.updateLevel(pow(clamped, responseExponent) * gain)
+        }
+        .onChange(of: bars) { _, bars in
+            model.padHistory(to: bars)
         }
         .task {
             await model.run(sampleInterval: sampleInterval)
