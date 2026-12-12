@@ -671,6 +671,98 @@ import Testing
         })
     }
 
+    @Test func rowBarsKeepTheDefaultMargin() {
+        #expect(WaveformMetrics.capsuleBars(forRowWidth: size.width) == 37)
+        #expect(WaveformMetrics.capsuleBars(forRowWidth: tallest.width) == 60)
+        #expect(WaveformMetrics.capsuleBars(forRowWidth: 120) == 37)
+        for width in stride(from: size.width, through: 400, by: 0.5) {
+            let bars = WaveformMetrics.capsuleBars(forRowWidth: width)
+            let drawn = WaveformMetrics.floating.width(bars: bars)
+            #expect(drawn <= width - 52 && drawn > width - 56)
+            #expect(WaveformMetrics.floatingRecording.width(bars: bars) == drawn)
+        }
+    }
+
+    @Test func rowDrawsTheBarsThatFitInPairs() {
+        for bars in 37 ... 60 {
+            let full = WaveformMetrics.floatingRecording.width(bars: bars) + 52
+            #expect(WaveformMetrics.capsuleBars(forRowWidth: full) == bars)
+            #expect(WaveformMetrics.fittedCapsuleBars(of: bars, inRowWidth: full - 0.001) == bars)
+            var last = 0
+            for width in stride(from: 0, through: full + 40, by: 0.5) {
+                let shown = WaveformMetrics.fittedCapsuleBars(of: bars, inRowWidth: width)
+                let drawn = WaveformMetrics.floatingRecording.width(bars: shown)
+                #expect((bars - shown).isMultiple(of: 2))
+                if width < size.width {
+                    #expect(shown == (bars.isMultiple(of: 2) ? 38 : 37))
+                } else if width < full {
+                    #expect(drawn <= width - 48 && drawn > width - 56)
+                } else {
+                    #expect(shown == bars)
+                }
+                #expect(shown >= last)
+                last = shown
+            }
+            #expect(last == bars)
+        }
+    }
+
+    @Test func recordingRowGrowsAndShrinksWithThePill() {
+        func fits(_ frame: CapsuleFrame) -> Bool {
+            let room = max(frame.pill.size.width, size.width)
+            return WaveformMetrics.floatingRecording.width(bars: frame.fittedRowBars) < room - 47.99
+        }
+        var timeline = presented()
+        #expect(timeline.frame(at: 2).targetRowBars == 37)
+        #expect(timeline.frame(at: 2).fittedRowBars == 37)
+        timeline.setWords(threeLines, at: 2)
+        var last = 37
+        for step in 0 ... 240 {
+            let frame = timeline.frame(at: 2 + Double(step) / 120)
+            #expect(frame.targetRowBars == 60)
+            #expect(fits(frame))
+            #expect(frame.fittedRowBars >= last)
+            last = frame.fittedRowBars
+        }
+        #expect(timeline.frame(at: 2.05).fittedRowBars < 60)
+        #expect(timeline.frame(at: timeline.settledTime).fittedRowBars == 60)
+
+        var still = timeline
+        still.reduceMotion = true
+        #expect(still.frame(at: 2).fittedRowBars == 60)
+
+        timeline.dismiss(at: 5)
+        for step in 0 ... 60 {
+            let frame = timeline.frame(at: 5 + Double(step) / 120)
+            #expect(frame.targetRowBars == 60)
+            #expect(fits(frame))
+            #expect(frame.fittedRowBars.isMultiple(of: 2))
+        }
+        #expect(timeline.frame(at: 5.2).fittedRowBars == 38)
+    }
+
+    @MainActor
+    @Test func waveformKeepsItsNewestSamplesWhenBarsGrow() async {
+        let model = LiveWaveformModel(sampleCount: 37)
+        model.updateLevel(0.8)
+        let sampling = Task { await model.run(sampleInterval: .milliseconds(1)) }
+        for _ in 0..<2000 where model.samples.allSatisfy({ $0 == 0 }) {
+            try? await Task.sleep(for: .milliseconds(1))
+        }
+        sampling.cancel()
+        await sampling.value
+        let heard = model.samples
+        #expect(heard.contains { $0 > 0 })
+
+        model.padHistory(to: 60)
+        #expect(model.samples.count == 60)
+        #expect(Array(model.samples.suffix(37)) == heard)
+        #expect(model.samples.prefix(23).allSatisfy { $0 == 0 })
+
+        model.padHistory(to: 37)
+        #expect(model.samples.count == 60)
+    }
+
     @Test func wordsShowOnlyForTextInATranscriptPhase() {
         typealias Words = CapsuleStage.Words
         #expect(Words(phase: .recording, text: "hello") == .live("hello"))
