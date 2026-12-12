@@ -1,3 +1,6 @@
+import Foundation
+
+
 public enum SpokenLanguage: String, CaseIterable, Identifiable, Sendable {
     case arabic = "ar"
     case cantonese = "yue"
@@ -69,5 +72,30 @@ public enum SpokenLanguage: String, CaseIterable, Identifiable, Sendable {
         case .turkish: "Turkish"
         case .vietnamese: "Vietnamese"
         }
+    }
+}
+
+extension SpokenLanguage {
+    /// Languages that both Cohere Transcribe backends accept.
+    public static let cohereLanguages: Set<Self> = [
+        .arabic, .chinese, .dutch, .english, .french, .german, .greek, .italian,
+        .japanese, .korean, .polish, .portuguese, .spanish, .vietnamese,
+    ]
+
+    /// Cohere Transcribe cannot detect the language and falls back to English, which translates other speech.
+    /// On Automatic, use the first Mac language that Cohere knows.
+    public static func cohereLanguage(
+        chosen: Self?,
+        preferredLanguages: [String] = Locale.preferredLanguages
+    ) -> Self {
+        if let chosen, cohereLanguages.contains(chosen) { return chosen }
+        for identifier in preferredLanguages {
+            guard let code = Locale(identifier: identifier).language.languageCode?.identifier,
+                  let language = Self(rawValue: code),
+                  cohereLanguages.contains(language)
+            else { continue }
+            return language
+        }
+        return .english
     }
 }

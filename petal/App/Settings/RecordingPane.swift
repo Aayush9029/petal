@@ -31,7 +31,7 @@ struct RecordingPane: View {
 
                     SettingsControlRow(
                         title: "Spoken Language",
-                        description: "Cohere Transcribe, Qwen3 ASR, and Whisper use this language. Other models detect it.",
+                        description: "Cohere Transcribe, Qwen3 ASR, and Whisper use this language. On Automatic, Cohere uses your Mac language.",
                         symbol: "character.bubble",
                         tint: .blue
                     ) {

@@ -139,30 +139,22 @@ actor SpeechEngine {
         return SpokenLanguage(rawValue: code)
     }
 
-    private static let cohereNanoLanguages: Set<String> = [
-        "ar", "de", "el", "en", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt", "vi", "zh",
-    ]
-
-    private var cohereLanguage: CohereAsrConfig.Language {
-        if let code = language?.code, let mapped = CohereAsrConfig.Language(rawValue: code) {
-            return mapped
-        }
-        return .english
+    private var cohereLanguage: SpokenLanguage {
+        SpokenLanguage.cohereLanguage(chosen: language)
     }
 
     func transcribe(_ url: URL) async throws -> String {
         switch backend {
         case let .cohereNano(engine):
             let samples = try AudioConverter().resampleAudioFile(url)
-            let langCode = language.flatMap { Self.cohereNanoLanguages.contains($0.code) ? $0.code : nil }
-            let (text, _) = try engine.transcribe(samples, mode: .verbatim, language: langCode)
+            let (text, _) = try engine.transcribe(samples, mode: .verbatim, language: cohereLanguage.code)
             return text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         case let .cohere(pipeline, models):
             let samples = try AudioConverter().resampleAudioFile(url)
             let result = try await pipeline.transcribeLong(
                 audio: samples,
                 models: models,
-                language: cohereLanguage
+                language: CohereAsrConfig.Language(rawValue: cohereLanguage.code) ?? .english
             )
             return result.text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         case let .voxtral(model):
