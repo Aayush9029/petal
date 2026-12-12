@@ -4,6 +4,7 @@ struct FloatingCapsulePhaseContent: View {
     @Bindable var state: FloatingCapsuleState
     let phase: FloatingCapsuleState.Phase
     let blur: CGFloat
+    var bars = WaveformMetrics.capsuleBars
 
     @ViewBuilder
     var body: some View {
@@ -43,12 +44,12 @@ struct FloatingCapsulePhaseContent: View {
     }
 
     private var processing: some View {
-        ProcessingWaveform(bars: 37, rows: 7, tint: .primary, metrics: .floating)
+        ProcessingWaveform(bars: bars, rows: 7, tint: .primary, metrics: .floating)
             .floatingCapsuleChrome(blur: blur)
     }
 
     private var intelligenceProcessing: some View {
-        IntelligenceProcessingWaveform(bars: 37, rows: 7, metrics: .floating)
+        IntelligenceProcessingWaveform(bars: bars, rows: 7, metrics: .floating)
             .shadow(color: .purple.opacity(0.35), radius: 5)
             .floatingCapsuleChrome(blur: blur)
     }

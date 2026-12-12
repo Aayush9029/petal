@@ -13,6 +13,7 @@ enum CapsuleRecordingInteraction: Hashable {
 
 struct CapsuleRecordingPill: View {
     let level: Double
+    let bars: Int
     let interaction: CapsuleRecordingInteraction
     let transcribe: () -> Void
 
@@ -22,7 +23,7 @@ struct CapsuleRecordingPill: View {
         ZStack {
             LiveWaveform(
                 level: level,
-                bars: 37,
+                bars: bars,
                 rows: 7,
                 tint: .red,
                 metrics: .floatingRecording,
