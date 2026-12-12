@@ -129,14 +129,25 @@ extension AppModel {
         defer {
             if let ownedRecording { try? FileManager.default.removeItem(at: ownedRecording) }
         }
+        let captureWasBrief = session.captureStarted.map { now.timeIntervalSince($0) < Self.shortestRecordingSeconds } ?? false
         do {
-            let audioURL = try await audioClient.stopRecording()
+            let audioURL: URL
+            do {
+                audioURL = try await audioClient.stopRecording()
+            } catch where captureWasBrief {
+                await discardRecording(because: "Recording stopped before any audio arrived")
+                return
+            }
             ownedRecording = audioURL
+            let duration = transcriptionClient.audioDurationSeconds(audioURL)
+            if duration > 0, duration < Self.shortestRecordingSeconds {
+                await discardRecording(because: "Recording too short to transcribe")
+                return
+            }
             let readFocusedApp = systemContextClient.focusedApp
             async let focusedApp = readFocusedApp()
             await playbackDuckingClient.stopDucking()
 
-            let duration = transcriptionClient.audioDurationSeconds(audioURL)
             let mode = normalizedTranscriptionMode(transcriptionMode, model: model)
             if transcriptionMode != mode { $transcriptionMode.withLock { $0 = mode } }
             let stream = streamingTask

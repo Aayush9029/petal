@@ -11,7 +11,7 @@ struct ShortcutPage: View {
             OnboardingHeader(
                 symbol: "keyboard",
                 title: "Record a Shortcut",
-                description: "Click Record, then press your shortcut once. It can be a single key such as fn, a key combo such as ⌥Space, or a key pressed twice. To dictate, hold the shortcut and release it, or tap it to start and tap again to stop.",
+                description: "Click Record, then press your shortcut once. It can be a single key such as fn, a key combo such as ⌥Space, or a key pressed twice. By default, hold the shortcut and release it, or tap it to start and tap again to stop. You can change this in Settings.",
                 layout: .vertical
             )
             .fixedSize(horizontal: false, vertical: true)

@@ -83,6 +83,12 @@ public extension SharedKey where Self == AppStorageKey<PushToTalkThreshold>.Defa
     }
 }
 
+public extension SharedKey where Self == AppStorageKey<ShortcutActivation>.Default {
+    static var shortcutActivation: Self {
+        Self[.appStorage("shortcut_activation"), default: .holdOrToggle]
+    }
+}
+
 public extension SharedKey where Self == AppStorageKey<HistoryRetentionMode>.Default {
     static var historyRetentionMode: Self {
         Self[.appStorage("history_retention_mode"), default: .both]
