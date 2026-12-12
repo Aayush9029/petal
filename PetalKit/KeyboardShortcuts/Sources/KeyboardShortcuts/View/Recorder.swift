@@ -159,7 +159,7 @@ extension KeyboardShortcuts {
 }
 
 extension View {
-	func commandStyle() -> some View {
+	public func commandStyle() -> some View {
 		self
 			.font(.system(size: 11))
 			.fontWeight(.medium)

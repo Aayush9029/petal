@@ -1,6 +1,10 @@
 import Foundation
 import Shared
 
+extension ShortcutTrigger {
+    static let doubleTapInterval: TimeInterval = 0.4
+}
+
 struct ShortcutMatcher {
     enum Event: Equatable, Sendable {
         case pressed(ShortcutAction, at: TimeInterval)
@@ -21,7 +25,7 @@ struct ShortcutMatcher {
     private var held = HeldModifiers()
     private var swallowedKeys: Set<KeyCode> = []
 
-    init(settleWindow: TimeInterval = 0.15, chordWindow: TimeInterval = 1.0, doubleTapInterval: TimeInterval = 0.4) {
+    init(settleWindow: TimeInterval = 0.15, chordWindow: TimeInterval = 1.0, doubleTapInterval: TimeInterval = ShortcutTrigger.doubleTapInterval) {
         self.settleWindow = settleWindow
         self.chordWindow = chordWindow
         self.doubleTapInterval = doubleTapInterval

@@ -55,11 +55,8 @@ extension InputEvent {
             guard event.getIntegerValueField(.scrollWheelEventMomentumPhase) == 0, event.scrolls else { return nil }
             self.init(kind: .mouseDown, flags: flags, time: time)
         case .systemDefined:
-            guard let systemEvent = NSEvent(cgEvent: event), systemEvent.subtype.rawValue == NX_SUBTYPE_AUX_CONTROL_BUTTONS else { return nil }
-            // The data of such an event holds NX_KEYDOWN or NX_KEYUP in bits 8 to 15, and bit 0 is set for a repeat.
-            let data = systemEvent.data1
-            guard (data >> 8) & 0xFF == NX_KEYDOWN else { return nil }
-            self.init(kind: .mediaKeyDown(isRepeat: data & 1 != 0), flags: flags, time: time)
+            guard let systemEvent = NSEvent(cgEvent: event), let kind = Kind(mediaKey: systemEvent) else { return nil }
+            self.init(kind: kind, flags: flags, time: time)
         default:
             return nil
         }
@@ -70,6 +67,16 @@ private extension CGEvent {
     // A trackpad also sends scroll events that move nothing, when fingers touch it and when they lift.
     var scrolls: Bool {
         getIntegerValueField(.scrollWheelEventPointDeltaAxis1) != 0 || getIntegerValueField(.scrollWheelEventPointDeltaAxis2) != 0
+    }
+}
+
+extension InputEvent.Kind {
+    init?(mediaKey event: NSEvent) {
+        guard event.type == .systemDefined, event.subtype.rawValue == NX_SUBTYPE_AUX_CONTROL_BUTTONS else { return nil }
+        // The data of such an event holds NX_KEYDOWN or NX_KEYUP in bits 8 to 15, and bit 0 is set for a repeat.
+        let data = event.data1
+        guard (data >> 8) & 0xFF == NX_KEYDOWN else { return nil }
+        self = .mediaKeyDown(isRepeat: data & 1 != 0)
     }
 }
 

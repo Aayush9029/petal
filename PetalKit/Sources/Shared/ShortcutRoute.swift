@@ -8,15 +8,17 @@ public enum ShortcutRoute: Hashable, Sendable {
 
 public extension ShortcutTrigger {
     var route: ShortcutRoute {
-        guard case let .chord(chord) = self, let key = chord.key, !chord.modifiers.function else { return .eventTap }
-        var carbonModifiers = 0
-        for (group, flag) in [(SidedModifier.control, controlKey), (.option, optionKey), (.shift, shiftKey), (.command, cmdKey)] {
-            switch chord.modifiers[group] {
-            case nil: continue
-            case .either: carbonModifiers |= flag
-            case .left, .right: return .eventTap
-            }
-        }
-        return .hotKey(carbonKeyCode: Int(key.rawValue), carbonModifiers: carbonModifiers)
+        guard case let .chord(chord) = self, let key = chord.key, !chord.modifiers.function,
+              SidedModifier.allCases.allSatisfy({ chord.modifiers[$0] ?? .either == .either })
+        else { return .eventTap }
+        return .hotKey(carbonKeyCode: Int(key.rawValue), carbonModifiers: chord.modifiers.carbonModifiers)
+    }
+}
+
+extension ModifierSet {
+    /// The four groups as Carbon flags. Carbon has no sides and no Fn.
+    var carbonModifiers: Int {
+        [(SidedModifier.control, controlKey), (.option, optionKey), (.shift, shiftKey), (.command, cmdKey)]
+            .reduce(0) { flags, group in self[group.0] == nil ? flags : flags | group.1 }
     }
 }

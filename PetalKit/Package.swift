@@ -179,7 +179,7 @@ let package = Package(
                 .modelDownloadFeature,
                 .permissionsClient,
                 .foundationModelClient,
-                .keyboardShortcuts,
+                .shortcutClient,
                 .soundClient,
             ]
         ),

@@ -423,6 +423,74 @@ struct AppFeatureRecordingTests {
     }
 
     @Test
+    func `a stored trigger that dictation refuses, such as a bare letter written by hand, is not served`() {
+        let served = Mutex<[[ShortcutAction: ShortcutTrigger]]>([])
+        let model = makeModel {
+            $0.shortcutClient.serve = { triggers, _ in served.withLock { $0.append(triggers) } }
+        }
+        model.$pushToTalkShortcut.withLock { $0 = ShortcutSetting(rawValue: #"{"kind":"chord","key":0}"#)! }
+
+        model.serveShortcuts()
+
+        expectNoDifference(served.withLock { $0 }, [[:]])
+    }
+
+    @Test
+    func `nothing is served and the paste hot key is off while a recorder captures`() {
+        let log = ServeLog()
+        let model = makeModel(log.record)
+        model.$pushToTalkShortcut.withLock { $0 = .on(fnAlone) }
+
+        let suspension = model.suspendShortcuts()
+        model.serveShortcuts()
+        suspension.end()
+        suspension.end()
+
+        expectNoDifference(log.entries, [.pasteHotKey(false), .served([:]), .served([:]), .served([.dictate: fnAlone]), .pasteHotKey(true)])
+    }
+
+    @Test
+    func `at the end of a pause dictation takes back its hot key before a paste shortcut stored on the same keys can`() {
+        let log = ServeLog()
+        let model = makeModel {
+            log.record(&$0)
+            $0.pasteShortcut.current = { KeyboardShortcuts.Shortcut(.space, modifiers: .option) }
+        }
+        model.$pushToTalkShortcut.withLock { $0 = .on(optionSpace) }
+
+        model.suspendShortcuts().end()
+
+        expectNoDifference(log.entries.suffix(2), [.served([.dictate: optionSpace]), .pasteHotKey(true)])
+    }
+
+    @Test
+    func `a capture that goes away without ending still lets shortcuts be served again`() {
+        let log = ServeLog()
+        let model = makeModel(log.record)
+        model.$pushToTalkShortcut.withLock { $0 = .on(fnAlone) }
+
+        do { _ = model.suspendShortcuts() }
+
+        expectNoDifference(log.entries, [.pasteHotKey(false), .served([:]), .served([.dictate: fnAlone]), .pasteHotKey(true)])
+    }
+
+    @Test
+    func `shortcuts stay paused until every recorder has stopped capturing`() {
+        let log = ServeLog()
+        let model = makeModel(log.record)
+        model.$pushToTalkShortcut.withLock { $0 = .on(fnAlone) }
+
+        let settings = model.suspendShortcuts()
+        let onboarding = model.suspendShortcuts()
+        settings.end()
+        onboarding.end()
+
+        expectNoDifference(log.entries, [
+            .pasteHotKey(false), .served([:]), .served([:]), .served([:]), .served([.dictate: fnAlone]), .pasteHotKey(true),
+        ])
+    }
+
+    @Test
     func `the stored shortcut is served again on every permission poll`() async {
         let clock = TestClock()
         let served = Mutex(0)
@@ -441,29 +509,130 @@ struct AppFeatureRecordingTests {
     }
 
     @Test
-    func `a shortcut recorded in Settings is served only after the paste shortcut that holds its keys is cleared`() {
-        let steps = ShortcutSteps()
-        let model = makeShortcutModel(steps: steps)
-        let settings = withDependencies(from: model) { SettingsViewModel(appModel: model) }
+    func `a permission poll while a recorder captures serves no shortcut`() async {
+        let clock = TestClock()
+        let log = ServeLog()
+        let model = makeModel {
+            log.record(&$0)
+            $0.continuousClock = clock
+        }
+        model.$pushToTalkShortcut.withLock { $0 = .on(fnAlone) }
+        let suspension = model.suspendShortcuts()
 
-        settings.shortcut = optionCommandV
-        settings.pasteLastTranscriptionShortcutRecorded()
+        model.startPermissionMonitoring()
+        await waitUntil { log.entries.count >= 3 }
+        let afterFirstPoll = log.entries.count
+        await clock.advance(by: .seconds(10))
+        await waitUntil { log.entries.count > afterFirstPoll }
 
-        expectNoDifference(steps.entries, [
-            .clearPasteConflict, .serve([.dictate: optionCommandVTrigger]),
-            .clearPasteConflict, .serve([.dictate: optionCommandVTrigger]),
-        ])
+        #expect(log.entries.dropFirst().allSatisfy { $0 == .served([:]) })
+        suspension.end()
+        #expect(log.entries.suffix(2) == [.served([.dictate: fnAlone]), .pasteHotKey(true)])
     }
 
     @Test
-    func `a shortcut recorded in onboarding is served only after the paste shortcut that holds its keys is cleared`() {
-        let steps = ShortcutSteps()
-        let model = makeShortcutModel(steps: steps)
-
+    func `a shortcut recorded in Settings or Onboarding is stored and served at once`() {
+        let log = ServeLog()
+        let model = makeModel(log.record)
+        let settings = withDependencies(from: model) { SettingsViewModel(appModel: model) }
         model.beginOnboardingFlow()
-        model.onboardingModel?.shortcut = optionCommandV
+        let onboarding = model.onboardingModel!
 
-        expectNoDifference(steps.entries, [.clearPasteConflict, .serve([.dictate: optionCommandVTrigger])])
+        settings.shortcut = .on(fnAlone)
+        #expect(onboarding.shortcut == .on(fnAlone))
+        #expect(model.pushToTalkShortcut == .on(fnAlone))
+
+        onboarding.shortcut = .on(.doubleTap(.function))
+        #expect(settings.shortcut == .on(.doubleTap(.function)))
+
+        settings.shortcut = .off
+
+        expectNoDifference(log.entries, [.served([.dictate: fnAlone]), .served([.dictate: .doubleTap(.function)]), .served([:])])
+    }
+
+    @Test
+    func `the recorders of Settings and Onboarding pause the shortcuts while they capture`() {
+        let log = ServeLog()
+        let model = makeModel(log.record)
+        model.$pushToTalkShortcut.withLock { $0 = .on(fnAlone) }
+        let settings = withDependencies(from: model) { SettingsViewModel(appModel: model) }
+        model.beginOnboardingFlow()
+
+        settings.suspendShortcuts().end()
+        model.onboardingModel?.suspendShortcuts?()?.end()
+
+        let pause: [ShortcutStep] = [.pasteHotKey(false), .served([:]), .served([.dictate: fnAlone]), .pasteHotKey(true)]
+        expectNoDifference(log.entries, pause + pause)
+    }
+
+    @Test
+    func `a dictation shortcut recorded in Settings or Onboarding is served only after the paste shortcut on its keys is cleared`() {
+        let log = ServeLog()
+        let model = makeModel {
+            log.record(&$0)
+            $0.pasteShortcut.current = { KeyboardShortcuts.Shortcut(.space, modifiers: .option) }
+        }
+        let settings = withDependencies(from: model) { SettingsViewModel(appModel: model) }
+        model.beginOnboardingFlow()
+        let rightOptionSpace = ShortcutTrigger.chord(KeyChord(modifiers: ModifierSet(option: .right), key: space))
+
+        settings.shortcut = .on(fnAlone)
+        #expect(!log.entries.contains(.pasteRevoked))
+
+        settings.shortcut = .on(rightOptionSpace)
+        model.onboardingModel?.shortcut = .on(optionSpace)
+
+        #expect(log.entries.suffix(4) == [.pasteRevoked, .served([.dictate: rightOptionSpace]), .pasteRevoked, .served([.dictate: optionSpace])])
+    }
+
+    @Test
+    func `a paste shortcut recorded on the keys of the dictation hot key is cleared, and then dictation is served`() {
+        let log = ServeLog()
+        let paste = Mutex<KeyboardShortcuts.Shortcut?>(nil)
+        let model = makeModel {
+            log.record(&$0)
+            $0.pasteShortcut.current = { paste.withLock { $0 } }
+        }
+        model.$pushToTalkShortcut.withLock { $0 = .on(optionSpace) }
+        let settings = withDependencies(from: model) { SettingsViewModel(appModel: model) }
+
+        paste.withLock { $0 = KeyboardShortcuts.Shortcut(.space, modifiers: .command) }
+        settings.pasteLastTranscriptionShortcutRecorded()
+        paste.withLock { $0 = KeyboardShortcuts.Shortcut(.space, modifiers: .option) }
+        settings.pasteLastTranscriptionShortcutRecorded()
+
+        expectNoDifference(log.entries, [.served([.dictate: optionSpace]), .pasteRevoked, .served([.dictate: optionSpace])])
+    }
+
+    @Test
+    func `Settings says that a shortcut needs Accessibility only when the event tap must serve it and cannot`() {
+        let model = makeModel { _ in }
+        let settings = withDependencies(from: model) { SettingsViewModel(appModel: model) }
+
+        settings.shortcut = .off
+        #expect(!settings.shortcutNeedsAccessibility)
+        settings.shortcut = .on(optionSpace)
+        #expect(!settings.shortcutNeedsAccessibility)
+        settings.shortcut = .on(fnAlone)
+        #expect(settings.shortcutNeedsAccessibility)
+
+        model.accessibilityAuthorized = true
+        #expect(!settings.shortcutNeedsAccessibility)
+    }
+
+    @Test
+    func `Onboarding goes on only with a shortcut that dictation accepts`() {
+        let model = makeModel { _ in }
+        model.beginOnboardingFlow()
+        let onboarding = model.onboardingModel!
+        onboarding.currentPage = .shortcut
+
+        onboarding.shortcut = .off
+        #expect(onboarding.primaryDisabled)
+        onboarding.shortcut = ShortcutSetting(rawValue: #"{"kind":"chord","key":0}"#)!
+        #expect(onboarding.primaryDisabled)
+        onboarding.shortcut = .on(fnAlone)
+        #expect(!onboarding.primaryDisabled)
     }
 
     private func waitUntil(_ condition: () -> Bool) async {
@@ -501,14 +670,6 @@ struct AppFeatureRecordingTests {
                 log.append("paste \(text)")
                 return .pasted
             }
-        }
-    }
-
-    private func makeShortcutModel(steps: ShortcutSteps) -> AppModel {
-        makeModel {
-            $0.recordingShortcut = .liveValue
-            $0.recordingShortcut.resolvePasteConflict = { steps.append(.clearPasteConflict) }
-            $0.shortcutClient.serve = { triggers, _ in steps.append(.serve(triggers)) }
         }
     }
 
@@ -556,18 +717,14 @@ struct AppFeatureRecordingTests {
 }
 
 private let pressTime = Date(timeIntervalSince1970: 0)
-
-private let optionCommandV = RecordedShortcut.combo(
-    keyCode: kVK_ANSI_V, carbonModifiers: optionKey | cmdKey, displayNames: ["⌥", "⌘", "V"]
-)
-
-private let optionCommandVTrigger = ShortcutTrigger.chord(
-    KeyChord(modifiers: ModifierSet(option: .either, command: .either), key: KeyCode(rawValue: UInt16(kVK_ANSI_V))!)
-)
+private let fnAlone = ShortcutTrigger.chord(SingleKey.function.chord)
+private let space = KeyCode(rawValue: UInt16(kVK_Space))!
+private let optionSpace = ShortcutTrigger.chord(KeyChord(modifiers: ModifierSet(option: .either), key: space))
 
 private enum ShortcutStep: Equatable, Sendable {
-    case clearPasteConflict
-    case serve([ShortcutAction: ShortcutTrigger])
+    case served([ShortcutAction: ShortcutTrigger])
+    case pasteHotKey(Bool)
+    case pasteRevoked
 }
 
 private struct Served: Equatable, Sendable {
@@ -581,7 +738,15 @@ private struct Served: Equatable, Sendable {
 }
 
 private typealias RecordingLog = Log<String>
-private typealias ShortcutSteps = Log<ShortcutStep>
+private typealias ServeLog = Log<ShortcutStep>
+
+private extension Log<ShortcutStep> {
+    func record(_ dependencies: inout DependencyValues) {
+        dependencies.shortcutClient.serve = { triggers, _ in self.append(.served(triggers)) }
+        dependencies.pasteShortcut.setEnabled = { self.append(.pasteHotKey($0)) }
+        dependencies.pasteShortcut.revokeAndBeep = { self.append(.pasteRevoked) }
+    }
+}
 
 private final class Log<Entry: Sendable>: Sendable {
     private let storage = Mutex<[Entry]>([])
