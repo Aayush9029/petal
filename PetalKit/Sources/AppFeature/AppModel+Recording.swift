@@ -9,6 +9,7 @@ extension AppModel {
     struct RecordingSession {
         let id: UUID
         let model: ModelOption
+        var captureStarted: Date?
     }
 
     enum RecordingShortcut {
@@ -69,7 +70,10 @@ extension AppModel {
             break
         case _ where cancelConfirmationTimerTask != nil:
             recordingShortcut = .latched
-        case let .pressed(start) where time.timeIntervalSince(start) < pushToTalkThreshold.seconds:
+        case let .pressed(start) where shortcutActivation.keepsRecordingRunning(
+            afterHolding: time.timeIntervalSince(start),
+            holdDuration: pushToTalkThreshold
+        ):
             recordingShortcut = .latched
             menuTransientMessage = nil
         case .pressed, .stopArmed:
@@ -166,6 +170,7 @@ extension AppModel {
             } else {
                 try await startAudioCapture(session)
             }
+            recordingSession?.captureStarted = now
             sessionState = .recording
             startGPUKeepWarmIfNeeded(for: session.model)
             prepareCleanupModelIfNeeded()
@@ -311,14 +316,18 @@ extension AppModel {
         case .transcribe, .send:
             await stopRecordingAndTranscribe(session, sendsAfterPaste: action == .send)
         case .cancel:
-            await audioClient.cancelRecording()
-            await cancelStreamingTranscription()
-            sessionState = .idle
-            menuTransientMessage = nil
-            await playbackDuckingClient.stopDucking()
-            await floatingCapsuleClient.hide()
-            logClient.debug("AppModel", "Recording canceled")
+            await discardRecording(because: "Recording canceled")
         }
+    }
+
+    func discardRecording(because reason: String) async {
+        await audioClient.cancelRecording()
+        await cancelStreamingTranscription()
+        sessionState = .idle
+        menuTransientMessage = nil
+        await playbackDuckingClient.stopDucking()
+        await floatingCapsuleClient.hide()
+        logClient.debug("AppModel", reason)
     }
 
     func serveShortcuts() {

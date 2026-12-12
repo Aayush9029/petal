@@ -40,6 +40,7 @@ public final class SettingsViewModel {
     @ObservationIgnored @Shared(.showLiveTranscript) public var showLiveTranscript
     @ObservationIgnored @Shared(.duckSystemAudioDuringRecording) public var duckSystemAudioDuringRecording
     @ObservationIgnored @Shared(.pushToTalkThreshold) public var pushToTalkThreshold: PushToTalkThreshold
+    @ObservationIgnored @Shared(.shortcutActivation) public var shortcutActivation: ShortcutActivation
     @ObservationIgnored @Shared(.pushToTalkShortcut) private var pushToTalkShortcut: ShortcutSetting
     @ObservationIgnored @Shared(.selectedAudioInputDeviceID) private var selectedAudioInputDeviceID
     public var microphoneAuthorized: Bool { appModel.microphoneAuthorized }
@@ -90,11 +91,13 @@ public final class SettingsViewModel {
 
     public var shortcutDescription: String {
         if case .on(.doubleTap) = pushToTalkShortcut {
-            "Press the same key twice quickly to activate. Hold the second press for push-to-talk."
+            "Press the same key twice quickly to activate."
         } else {
-            "Tap to toggle recording, or hold and release to stop."
+            "Press this shortcut to start dictating."
         }
     }
+
+    public var showsHoldDuration: Bool { shortcutActivation == .holdOrToggle }
 
     public var appleIntelligenceAvailable: Bool {
         foundationModelClient.isAvailable()

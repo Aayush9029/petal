@@ -47,6 +47,7 @@ public final class AppModel {
     @ObservationIgnored @Shared(.compressHistoryAudio) var compressHistoryAudio
     @ObservationIgnored @Shared(.historyRetentionMode) var historyRetentionMode: HistoryRetentionMode
     @ObservationIgnored @Shared(.pushToTalkThreshold) var pushToTalkThreshold: PushToTalkThreshold
+    @ObservationIgnored @Shared(.shortcutActivation) var shortcutActivation: ShortcutActivation
     @ObservationIgnored @Shared(.restoreClipboardAfterPaste) var restoreClipboardAfterPaste
     @ObservationIgnored @Shared(.showLiveTranscript) var showLiveTranscript
     @ObservationIgnored @Shared(.duckSystemAudioDuringRecording) var duckSystemAudioDuringRecording
@@ -128,6 +129,8 @@ public final class AppModel {
     @ObservationIgnored var lastTranscript: String?
     @ObservationIgnored var estimatedTranscriptionRTF = 2.2
     nonisolated static let deepLinkStartTimeoutSeconds = 12.0
+    // FluidAudio's Parakeet TDT models, the default among them, throw on audio shorter than 0.3 s.
+    static let shortestRecordingSeconds = 0.3
 
     nonisolated static var isRunningUnattendedE2E: Bool {
         if ProcessInfo.processInfo.environment["PETAL_UNATTENDED_E2E"] == "1" {
