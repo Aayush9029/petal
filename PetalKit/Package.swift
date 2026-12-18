@@ -390,6 +390,7 @@ let package = Package(
                 "ShortcutClient",
                 "PetalCLI",
                 "AppFeature",
+                "Onboarding",
             ]
         ),
     ]

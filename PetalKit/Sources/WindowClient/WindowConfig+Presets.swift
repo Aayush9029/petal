@@ -17,7 +17,7 @@ extension WindowConfig {
 
     public static let onboarding = WindowConfig(
         id: "PetalOnboardingWindow",
-        title: "Petal Onboarding",
+        title: "Set Up Petal",
         style: .chromeless(showsCloseButton: false, floating: false, usesHUD: true),
         size: CGSize(width: 820, height: 512),
         animationBehavior: .utilityWindow

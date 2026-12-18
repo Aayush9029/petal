@@ -1,4 +1,3 @@
-import Assets
 import Shared
 import SwiftUI
 import UI
@@ -6,59 +5,109 @@ import UI
 struct ModelOptionCard: View {
     let option: ModelOption
     let isSelected: Bool
+    var downloadState: ModelDownloadState?
     let onSelect: () -> Void
+    let onDownload: () -> Void
+    let onPause: () -> Void
+    let onResume: () -> Void
+    let onCancel: () -> Void
 
+    @Environment(\.isEnabled) private var isEnabled
     @State private var isHovering = false
 
-    private var checkmarkIcon: String {
-        isSelected ? "checkmark.circle.fill" : "circle"
-    }
-
-    private var borderColor: Color {
-        isSelected ? Color.white.opacity(0.6) : Color.white.opacity(0.15)
-    }
-
-    private var borderWidth: CGFloat {
-        isSelected ? 2 : 1
-    }
-
     var body: some View {
-        Button(action: onSelect) {
-            HStack(spacing: 14) {
-                ModelInfoRow(option: option)
+        HStack(spacing: 10) {
+            Button(action: onSelect) {
+                HStack(spacing: 12) {
+                    option.provider.icon
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: 36, height: 36)
+                        .clipShape(.rect(cornerRadius: 9))
 
-                Spacer(minLength: 8)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(option.displayName)
+                            .font(.headline)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
 
-                Image(systemName: checkmarkIcon)
-                    .font(.title3)
-                    .foregroundStyle(isSelected ? .primary : .tertiary)
+                        detail
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .contentShape(.rect)
             }
-            .padding(14)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .foregroundStyle(.white)
-            .background(.black, in: .rect(cornerRadius: 16))
-            .overlay {
-                RoundedRectangle(cornerRadius: 16)
-                    .strokeBorder(borderColor, lineWidth: borderWidth)
-            }
+            .buttonStyle(PressScaleButtonStyle())
+
+            trailing
         }
-        .buttonStyle(.plain)
-        .scaleEffect(isHovering ? 1.02 : 1.0)
+        .padding(12)
+        .frame(minHeight: 64)
+        .onboardingCard(cornerRadius: 18, isSelected: isSelected)
+        .opacity(isEnabled ? 1 : 0.4)
+        .scaleEffect(isHovering && isEnabled ? 1.01 : 1.0)
         .animation(.easeOut(duration: 0.2), value: isHovering)
-        .onHover { hovering in
-            isHovering = hovering
+        .onHover { isHovering = $0 }
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    @ViewBuilder
+    private var detail: some View {
+        if let downloadState, let progress = downloadState.progress {
+            HStack(spacing: 8) {
+                DownloadProgressBar(fraction: progress.fraction, isPaused: downloadState.isPaused)
+                control(downloadState, isCompact: true)
+            }
+            .frame(height: 22)
+        } else {
+            OnboardingBadge(text: languages)
+                .frame(height: 22)
+        }
+    }
+
+    @ViewBuilder
+    private var trailing: some View {
+        if let downloadState {
+            if downloadState.progress == nil {
+                control(downloadState, isCompact: false)
+            }
+        } else {
+            Text(sizeLabel)
+                .font(.subheadline.monospacedDigit())
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private func control(_ state: ModelDownloadState, isCompact: Bool) -> some View {
+        InlineDownloadControl(
+            state: state,
+            isCompact: isCompact,
+            onDownload: onDownload,
+            onPause: onPause,
+            onResume: onResume,
+            onCancel: onCancel
+        )
+    }
+
+    private var sizeLabel: String {
+        option.sizeLabel?.replacing("~", with: "") ?? "Built In"
+    }
+
+    private var languages: String {
+        switch option.languageCount {
+        case nil: "macOS languages"
+        case 1?: "EN"
+        case let count?: "\(count) languages"
         }
     }
 }
 
-#Preview("Selected") {
-    ModelOptionCard(option: .mini3b8bit, isSelected: true) {}
-        .padding()
-        .preferredColorScheme(.dark)
-}
-
-#Preview("Unselected") {
-    ModelOptionCard(option: .mini3b8bit, isSelected: false) {}
-        .padding()
-        .preferredColorScheme(.dark)
+#Preview {
+    VStack(spacing: 10) {
+        ModelOptionCard(option: .cohereTranscribe, isSelected: true, downloadState: .notDownloaded, onSelect: {}, onDownload: {}, onPause: {}, onResume: {}, onCancel: {})
+        ModelOptionCard(option: .cohereTranscribe, isSelected: true, downloadState: .downloading(.init(fraction: 0.42, statusText: "")), onSelect: {}, onDownload: {}, onPause: {}, onResume: {}, onCancel: {})
+        ModelOptionCard(option: .whisperLargeV3Turbo, isSelected: false, onSelect: {}, onDownload: {}, onPause: {}, onResume: {}, onCancel: {})
+    }
+    .frame(width: 365)
+    .padding()
 }

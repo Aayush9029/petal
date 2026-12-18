@@ -2,94 +2,78 @@ import Assets
 import ModelDownloadFeature
 import Shared
 import SwiftUI
-import UI
 
 struct CleanupPage: View {
     @Bindable var model: OnboardingModel
-    @State private var isAnimating = false
+
+    private let columns = [GridItem(.flexible(), spacing: 10), GridItem(.flexible())]
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
+        VStack(spacing: 28) {
             OnboardingHeader(
-                symbol: "wand.and.sparkles",
                 title: "Clean Up Transcripts",
-                description: "Remove fillers and false starts, and fix punctuation, on your Mac. Change this later in Settings.",
-                layout: .vertical
+                description: "Petal can remove filler words and fix punctuation."
             )
-            .slideIn(active: isAnimating, delay: 0.25)
+            .onboardingEntrance()
 
-            VStack(alignment: .leading, spacing: 16) {
-                cards
-                localModelDetails
+            LazyVGrid(columns: columns, spacing: 10) {
+                ForEach(model.cleanupModels) { cleanup in
+                    card(for: cleanup)
+                        .disabled(!model.isAvailable(cleanup))
+                }
             }
-            .slideIn(active: isAnimating, delay: 0.4)
+            .onboardingEntrance(beat: 1)
         }
         .animation(.smooth(duration: 0.25), value: model.cleanupModel)
-        .onAppear { isAnimating = true }
         .task { model.cleanupDownload.task() }
     }
 
-    private var cards: some View {
-        HStack(alignment: .top, spacing: 12) {
-            ForEach(model.cleanupModels) { cleanup in
-                OnboardingChoiceCard(
-                    symbol: symbol(for: cleanup),
-                    image: image(for: cleanup),
-                    title: cleanup.displayName,
-                    description: description(for: cleanup),
-                    recommended: cleanup == .petalW1,
-                    isSelected: model.cleanupModel == cleanup
-                ) { model.cleanupModelTapped(cleanup) }
-            }
-        }
-        .frame(height: 190)
-    }
-
     @ViewBuilder
-    private var localModelDetails: some View {
-        if model.cleanupModel.isLocal {
-            HStack(spacing: 16) {
-                Text(status(model.cleanupDownload))
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
+    private func card(for cleanup: CleanupModel) -> some View {
+        if cleanup == .petalW1, model.cleanupModel == .petalW1 {
+            OnboardingChoiceCard(
+                illustration: illustration(for: cleanup),
+                axis: .horizontal,
+                title: cleanup.displayName,
+                recommended: true,
+                isSelected: true,
+                onSelect: {}
+            ) {
+                InlineDownloadControl(
+                    state: model.cleanupDownload.state,
+                    sizeLabel: model.cleanupDownload.sizeLabel,
+                    onDownload: { Task { await model.cleanupDownload.downloadButtonTapped() } },
+                    onCancel: { model.cleanupDownload.cancelButtonTapped() }
+                )
             }
-            .transition(.opacity)
+        } else {
+            OnboardingChoiceCard(
+                illustration: illustration(for: cleanup),
+                axis: .horizontal,
+                title: cleanup.displayName,
+                description: description(for: cleanup),
+                recommended: cleanup == .petalW1,
+                isSelected: model.cleanupModel == cleanup
+            ) { model.cleanupModelTapped(cleanup) }
         }
     }
 
-    private func status(_ download: LocalCleanupDownloadModel) -> String {
-        switch download.state {
-        case .notDownloaded: "\(download.sizeLabel) download"
-        case .preparing: "Preparing download…"
-        case let .downloading(progress), let .paused(progress): "Downloading · \(progress.summaryText)"
-        case .downloaded: "Ready"
-        case let .failed(message): message
+    private func description(for cleanup: CleanupModel) -> String? {
+        guard model.isAvailable(cleanup) else { return "Not on this Mac." }
+        return switch cleanup {
+        case .off: "Pastes what you said."
+        case .appleIntelligence: "Rewrites with your instructions."
+        case .cloud: nil
+        case .petalW1: "Condenses rambling."
         }
     }
 
-    private func symbol(for cleanup: CleanupModel) -> String {
+    private func illustration(for cleanup: CleanupModel) -> Image {
         switch cleanup {
-        case .off: "text.alignleft"
-        case .appleIntelligence: "apple.intelligence"
-        case .cloud: "cloud"
-        case .petalW1: "wand.and.sparkles"
-        }
-    }
-
-    private func image(for cleanup: CleanupModel) -> Image? {
-        switch cleanup {
-        case .petalW1: .appIcon
-        case .off, .appleIntelligence, .cloud: nil
-        }
-    }
-
-    private func description(for cleanup: CleanupModel) -> String {
-        switch cleanup {
-        case .off: "Paste what you said as is."
-        case .appleIntelligence: "Rewrites with your own instructions."
-        case .cloud: "Uses a cloud model with your own API key."
-        case .petalW1: "Condenses rambles and repeats, keeps your voice."
+        case .off: .onboardingCleanupOff
+        case .appleIntelligence: .onboardingCleanupAppleIntelligence
+        case .cloud: .onboardingCleanupCloud
+        case .petalW1: .onboardingCleanupPetalW1
         }
     }
 }
@@ -100,3 +84,14 @@ struct CleanupPage: View {
     })
 }
 
+#Preview("Cleanup - Petal W1") {
+    OnboardingView(model: .makePreview(page: .cleanup) { model in
+        model.$cleanupModel.withLock { $0 = .petalW1 }
+    })
+}
+
+#Preview("Cleanup - Cloud") {
+    OnboardingView(model: .makePreview(page: .cleanup) { model in
+        model.$cleanupModel.withLock { $0 = .cloud }
+    })
+}

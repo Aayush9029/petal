@@ -13,13 +13,12 @@ import SoundClient
 public final class OnboardingModel {
     public enum Page: Int, CaseIterable, Sendable {
         case welcome
-        case model
         case shortcut
-        case microphone
-        case accessibility
-        case cleanup
+        case permissions
         case historyRetention
-        case download
+        case model
+        case cleanup
+        case ready
     }
 
     public var currentPage: Page {
@@ -33,17 +32,14 @@ public final class OnboardingModel {
         var pages: [Page] = [
             .welcome,
             .shortcut,
-            .microphone,
-            .accessibility,
+            .permissions,
             .historyRetention,
             .model,
         ]
         if shouldShowCleanupPage {
             pages.append(.cleanup)
         }
-        if selectedModelOption?.requiresDownload ?? true {
-            pages.append(.download)
-        }
+        pages.append(.ready)
         return pages
     }
 
@@ -68,49 +64,30 @@ public final class OnboardingModel {
 
     public var showBack: Bool {
         guard previousPage != nil else { return false }
-        if currentPage == .download {
-            let downloadState = modelDownloadViewModel.state
-            if downloadState.isActive || downloadState.isPaused { return false }
+        switch currentPage {
+        case .model: return !(modelDownloadViewModel.state.isActive || modelDownloadViewModel.state.isPaused)
+        case .cleanup: return !cleanupDownload.state.isActive
+        default: return true
         }
-        if currentPage == .cleanup, cleanupDownload.state.isActive { return false }
-        return true
     }
 
     public var currentPrimaryTitle: String {
-        switch currentPage {
-        case .model:
-            if selectedModelOption != nil && nextPage == nil {
-                return "Finish Setup"
-            }
-            return currentPage.primaryTitle
-        case .accessibility:
-            return accessibilityAuthorized ? "Continue" : "Enable Accessibility"
-        case .microphone:
-            return microphoneAuthorized ? "Continue" : "Enable Microphone"
-        case .cleanup:
-            if pendingCleanupDownload {
-                return cleanupDownload.state.isActive ? "Downloading..." : "Download \(cleanupModel.displayName)"
-            }
-            return nextPage == nil ? "Finish Setup" : "Continue"
-        case .download:
-            if modelDownloadViewModel.state.isActive { return "Downloading..." }
-            if modelDownloadViewModel.state.isDownloaded { return "Finish Setup" }
-            return currentPage.primaryTitle
-        default:
-            return currentPage.primaryTitle
-        }
+        currentPage == .ready ? "Start Using Petal" : "Continue"
     }
 
     public var primaryDisabled: Bool {
         switch currentPage {
-        case .welcome, .historyRetention: false
-        case .cleanup: cleanupDownload.state.isActive
-        case .model: selectedModelOption == nil
-        case .shortcut: ShortcutAction.dictate.acceptedTrigger(in: shortcut) == nil
-        case .microphone: false
-        case .accessibility: false
-        case .download: modelDownloadViewModel.state.isActive
+        case .welcome, .historyRetention, .ready: false
+        case .shortcut: shortcutTrigger == nil
+        case .permissions: !permissionsGranted
+        case .model: !isSelectedModelReady
+        case .cleanup: pendingCleanupDownload
         }
+    }
+
+    public var isSelectedModelReady: Bool {
+        guard let selectedModelOption else { return false }
+        return !selectedModelOption.requiresDownload || modelDownloadViewModel.state.isDownloaded
     }
 
     public func primaryActionTapped() async {
@@ -119,21 +96,10 @@ public final class OnboardingModel {
         }
 
         guard !primaryDisabled else { return }
-        switch currentPage {
-        case .download where !modelDownloadViewModel.state.isDownloaded:
-            await modelDownloadViewModel.downloadButtonTapped()
-        case .microphone where !microphoneAuthorized:
-            await microphonePermissionButtonTapped()
-        case .accessibility where !accessibilityAuthorized:
-            await ensureAccessibilityPermission()
-        case .cleanup where pendingCleanupDownload:
-            await cleanupDownload.downloadButtonTapped()
-        default:
-            if let nextPage {
-                currentPage = nextPage
-            } else {
-                completeSetup()
-            }
+        if let nextPage {
+            currentPage = nextPage
+        } else {
+            completeSetup()
         }
     }
 
@@ -148,6 +114,7 @@ public final class OnboardingModel {
     public var microphonePermissionState: MicrophonePermissionState = .notDetermined
     public var microphoneAuthorized: Bool { microphonePermissionState == .authorized }
     public var accessibilityAuthorized = false
+    public var permissionsGranted: Bool { microphoneAuthorized && accessibilityAuthorized }
     @ObservationIgnored @Shared(.historyRetentionMode) public var historyRetentionMode: HistoryRetentionMode
     @ObservationIgnored @Shared(.cleanupModel) public var cleanupModel: CleanupModel
     public var lastError: String?
@@ -167,6 +134,7 @@ public final class OnboardingModel {
     @ObservationIgnored @Shared(.pushToTalkShortcut) private var pushToTalkShortcut: ShortcutSetting
     @ObservationIgnored @Dependency(\.date.now) private var now
     @ObservationIgnored private var lastPageTransitionDate: Date?
+    @ObservationIgnored private var didSuggestModel = false
     @ObservationIgnored private let isPreviewMode: Bool
 
     public init(
@@ -191,17 +159,42 @@ public final class OnboardingModel {
         modelDownloadViewModel.selectedModelOption
     }
 
+    public var suggestedModels: [ModelOption] {
+        let suggested = ModelOption.suggested
+        guard let selectedModelOption, !suggested.contains(selectedModelOption) else { return suggested }
+        return suggested + [selectedModelOption]
+    }
+
+    private func selectSuggestedModelOnFirstRun() {
+        guard !didSuggestModel else { return }
+        didSuggestModel = true
+        guard !hasCompletedSetup, selectedModelOption == .defaultOption,
+              let suggestion = suggestedModels.first
+        else { return }
+        selectedModelID = suggestion.rawValue
+    }
+
     private var shouldShowCleanupPage: Bool {
         guard let selectedModelOption else { return false }
         return selectedModelOption.provider != .voxtralCore
     }
 
-    public var cleanupModels: [CleanupModel] {
-        CleanupModel.allCases.filter { $0 != .cloud && ($0 != .appleIntelligence || foundationModelClient.isAvailable()) }
+    public let cleanupModels: [CleanupModel] = [.petalW1, .appleIntelligence, .cloud, .off]
+
+    public func isAvailable(_ cleanup: CleanupModel) -> Bool {
+        cleanup != .appleIntelligence || foundationModelClient.isAvailable()
     }
 
     private var pendingCleanupDownload: Bool {
         cleanupModel.isLocal && !cleanupDownload.state.isDownloaded
+    }
+
+    public var shortcutTrigger: ShortcutTrigger? {
+        ShortcutAction.dictate.acceptedTrigger(in: shortcut)
+    }
+
+    public var shortcutLabel: String {
+        shortcutTrigger?.keyCaps.joined(separator: " ") ?? "your shortcut"
     }
 
     public var shortcut: ShortcutSetting {
@@ -216,7 +209,12 @@ public final class OnboardingModel {
         await soundClient.play(.welcome)
     }
 
-    public func monitorPermissions() async {
+    public func task() async {
+        selectSuggestedModelOnFirstRun()
+        await monitorPermissions()
+    }
+
+    private func monitorPermissions() async {
         guard !isPreviewMode else { return }
         while !Task.isCancelled {
             await refreshPermissionStatus()
@@ -258,7 +256,7 @@ public final class OnboardingModel {
             return
         }
 
-        lastError = "Microphone access is required to record audio."
+        lastError = "Petal needs microphone access to hear you."
     }
 
     public func minimizeToMiniWindow() {
@@ -270,7 +268,7 @@ public final class OnboardingModel {
         onCompleted?()
     }
 
-    private func ensureAccessibilityPermission() async {
+    public func accessibilityPermissionButtonTapped() async {
         if isPreviewMode {
             accessibilityAuthorized = true
             lastError = nil
@@ -286,28 +284,14 @@ public final class OnboardingModel {
         }
 
         await permissionsClient.openGuidedAccessibilityPrivacySettings()
-        lastError = "Accessibility access is required to continue."
+        lastError = "Turn on Petal in System Settings, then return to Petal."
     }
 
     private func refreshPermissionStatus() async {
+        let granted = (microphoneAuthorized, accessibilityAuthorized)
         microphonePermissionState = await permissionsClient.microphonePermissionState()
         accessibilityAuthorized = await permissionsClient.hasAccessibilityPermission()
-    }
-}
-
-extension OnboardingModel.Page {
-    public var primaryTitle: String {
-        switch self {
-        case .welcome, .model, .shortcut, .microphone, .accessibility, .cleanup, .historyRetention: "Continue"
-        case .download: "Download Model"
-        }
-    }
-
-    public var primaryActionDelay: CGFloat {
-        switch self {
-        case .welcome: 1.5
-        default: 0.1
-        }
+        if (microphoneAuthorized, accessibilityAuthorized) != granted { lastError = nil }
     }
 }
 
