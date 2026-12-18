@@ -12,7 +12,6 @@ final class CapsuleMotion {
         let before = timeline
         change(&timeline, now)
         guard timeline != before else { return }
-        // An event can change what the timeline stores and start no motion.
         isSettled = timeline.isSettled(at: now)
     }
 }

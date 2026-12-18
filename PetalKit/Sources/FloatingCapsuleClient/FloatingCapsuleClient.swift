@@ -150,7 +150,6 @@ private final class LiveFloatingCapsuleRuntime: NSObject {
         onTranscribe: @escaping @Sendable () -> Void,
         onCancel: @escaping @Sendable () -> Void
     ) {
-        // Only a dismissed cancel confirmation returns to the same session; any other phase starts a new one.
         if state.phase != .confirmCancel { state.liveTranscript = "" }
         state.cancelCountdownActive = false
         state.onAccessibilityTapped = nil
@@ -239,7 +238,6 @@ private final class LiveFloatingCapsuleRuntime: NSObject {
             panel.orderOut(nil)
             return
         }
-        // The capsule plays its dismissal after the session ends; it no longer takes clicks.
         updateMousePassThrough()
         orderOutTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(dismissDuration))
@@ -292,8 +290,6 @@ private final class LiveFloatingCapsuleRuntime: NSObject {
         updateMousePassThrough()
     }
 
-    /// The panel is much larger than the capsule, so it takes clicks only over the capsule.
-    /// Everywhere else, clicks go to the windows behind it.
     private func updateMousePassThrough() {
         guard panel.isVisible, state.phase != .hidden, let region = state.hitRegion,
               let contentView = panel.contentView

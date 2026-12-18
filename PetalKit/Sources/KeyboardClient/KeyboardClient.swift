@@ -10,7 +10,6 @@ public enum KeyPress: Equatable, Sendable {
     case escape
     case `return`
     case character(Character)
-    /// A letter pressed with Control and no Command or Option, such as Control-X.
     case control(Character)
     case other
 }

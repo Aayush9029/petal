@@ -135,8 +135,6 @@ enum TranscriptionAudio {
         return buffer
     }
 
-    /// Fast direct scan for non-zero samples in standard PCM/IEEE-Float RIFF WAV files.
-    /// Returns `nil` to fall back to `AVAudioFile` for any non-standard or non-WAV file.
     private static func fastWavHasSignal(_ url: URL) -> Bool? {
         guard url.isFileURL, url.pathExtension.lowercased() == "wav" else { return nil }
         guard let data = try? Data(contentsOf: url, options: .mappedIfSafe), data.count >= 44 else { return nil }

@@ -79,7 +79,6 @@ final class SelectedInputAudioRecording: NSObject, AVCaptureAudioDataOutputSampl
         for observer in observers { NotificationCenter.default.removeObserver(observer) }
     }
 
-    /// Ends the live stream so recognition retries the saved audio, and tells the app to stop the recording.
     private func interrupt(_ error: any Error) {
         captureQueue.async { [self] in
             guard didStartWriting, !isStopping, !isInterrupted else { return }

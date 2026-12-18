@@ -138,7 +138,6 @@ struct CapsuleTimeline: Equatable, Sendable {
         guard let orbitStart, time > orbitStart else { return (0, 0) }
         let ramp = Curve.orbitRamp
         let speed = Curve.orbitTurnsPerSecond
-        // Integral of the eased speed over the acceleration ramp.
         func easedDistance(_ elapsed: Double) -> Double {
             let u = Curve.clamp(elapsed / ramp)
             return ramp * (u * u * u - u * u * u * u / 2) + max(elapsed - ramp, 0)
@@ -292,7 +291,6 @@ struct CapsuleTimeline: Equatable, Sendable {
             }
         }
 
-        // The glass narrows as a loft closes under a capsule that stays, so its words exit first.
         let loftClosingAge = loft.to == 0 && loft.from > 0 ? time - loft.start : 0
 
         var frame = CapsuleFrame(

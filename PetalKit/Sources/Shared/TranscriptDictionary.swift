@@ -3,13 +3,11 @@ import IdentifiedCollections
 import Sharing
 import Tagged
 
-/// A word that Petal must spell correctly, for example a name or a product.
 public struct DictionaryEntry: Codable, Equatable, Hashable, Identifiable, Sendable {
     public typealias ID = Tagged<Self, UUID>
 
     public var id: ID
     public var word: String
-    /// Comma-separated spellings that the speech model writes in place of `word`.
     public var soundsLike: String
 
     public init(id: ID, word: String = "", soundsLike: String = "") {
@@ -46,8 +44,6 @@ public struct DictionaryEntry: Codable, Equatable, Hashable, Identifiable, Senda
 }
 
 public enum TranscriptDictionary {
-    /// Writes each word with the user's spelling: it replaces the aliases and fixes the case of the word.
-    /// Only whole words and phrases match, with no attention to case. A longer phrase goes first.
     public static func apply(_ entries: some Sequence<DictionaryEntry>, to text: String) -> String {
         let rules = entries
             .filter(\.isValid)

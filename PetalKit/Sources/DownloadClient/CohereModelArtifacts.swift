@@ -2,7 +2,6 @@ import FluidAudio
 import Foundation
 import VoxtralCore
 
-/// Downloads only the INT8 encoder, FP16 v3 static-shape decoder, and vocabulary from FluidInference's CoreML repo.
 package struct CohereModelArtifacts: Sendable {
     package static let q8 = CohereModelArtifacts()
 

@@ -56,7 +56,6 @@ public final class RouterModel {
     }
     @ObservationIgnored @DebugSnapshotIgnored private var testRunRevision = 0
     public private(set) var runningApps: [MacApp] = []
-    /// The preset each prompt started from, so Reset returns there after the user edits it.
     public private(set) var basePresets: [Selection: CloudPromptPreset] = [:]
 
     @ObservationIgnored @DebugSnapshotIgnored let cloud: CloudCleanupModel

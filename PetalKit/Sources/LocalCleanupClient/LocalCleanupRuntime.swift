@@ -9,7 +9,6 @@ actor LocalCleanupRuntime {
     private var container: ModelContainer?
     private var loadedDirectory: URL?
     private var loadTask: Task<ModelContainer, any Error>?
-    /// Increments on unload so a load that finishes afterward does not keep the weights resident.
     private var generation = 0
 
     func prepare(directory: URL?) async throws -> ModelContainer {

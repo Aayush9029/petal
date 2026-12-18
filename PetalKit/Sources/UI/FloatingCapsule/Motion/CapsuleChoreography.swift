@@ -39,7 +39,6 @@ enum CapsuleChoreography {
 
     static func clamp(_ x: Double) -> Double { min(max(x, 0), 1) }
 
-    // Smooth the knee to avoid a velocity jump at zero.
     static func smoothMax(_ x: Double, knee: Double = 0.05) -> Double {
         0.5 * (x + (x * x + knee * knee).squareRoot()) - 0.5 * knee
     }

@@ -51,8 +51,6 @@ public final class DictionaryModel {
         }
     }
 
-    /// The draft button and ⌘↩ both come here. From a saved row, ⌘↩ goes back to the draft.
-    /// Until the draft is complete, it moves focus to the empty field.
     public func addButtonTapped() {
         if focusedEntryID != nil {
             focus = .draftHeard
@@ -97,7 +95,6 @@ public final class DictionaryModel {
         deleteButtonTapped(id)
     }
 
-    /// Focus moves to the next visible row, so ⌘⌫ can delete one row after another.
     public func deleteButtonTapped(_ id: DictionaryEntry.ID) {
         let wasFocused = focusedEntryID == id
         let visible = visibleEntries
@@ -108,7 +105,6 @@ public final class DictionaryModel {
         if wasFocused { focus = next.map { .heard($0.id) } ?? .draftHeard }
     }
 
-    /// An entry whose word the user erased does nothing, so it goes when the user leaves the pane.
     public func onDisappear() {
         focus = .draftHeard
         $entries.withLock { $0.removeAll { !$0.isValid } }

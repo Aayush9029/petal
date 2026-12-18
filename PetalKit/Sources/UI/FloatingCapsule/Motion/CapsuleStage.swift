@@ -116,7 +116,6 @@ struct CapsuleStage: View {
                 guard !Task.isCancelled else { return }
             }
             motion.isSettled = true
-            // The dismissal keeps the last phase mounted after the panel hides.
             if !timeline.isPresented {
                 displayedPhase = .hidden
                 transcript = TranscriptWindow()

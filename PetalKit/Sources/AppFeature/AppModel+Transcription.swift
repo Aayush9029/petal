@@ -187,7 +187,6 @@ extension AppModel {
                 }
                 logClient.debug("AppModel", "Transcription completed. characters=\(text.count), pasteResult=\(result.rawValue)")
                 ownedRecording = nil
-                // The encoder owns the capture file after the capsule closes.
                 Task {
                     let saved = await saveHistory(
                         history, mode: mode.rawValue, text: text,

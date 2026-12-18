@@ -54,7 +54,6 @@ final class LiveAudioCaptureRuntime: @unchecked Sendable {
         }
     }
 
-    /// One stream for the life of the app. It reports a microphone that stops during a recording.
     func interruptions() -> AsyncStream<Void> {
         let (stream, continuation) = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
         interruption.withLock {

@@ -10,7 +10,6 @@ public struct GameOfLifeView: View {
 
     private static let opacitySteps = 8
 
-    // The popup owns the simulation so hiding it preserves the board.
     public init(simulation: GameOfLifeSimulation, tint: Color = .accentColor, isPaused: Bool = false) {
         self.simulation = simulation
         self.tint = tint

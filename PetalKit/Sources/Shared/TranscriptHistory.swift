@@ -49,7 +49,6 @@ public struct TranscriptHistoryEntry: Codable, Identifiable, Equatable, Sendable
     public var app: FocusedApp?
     public var variants: IdentifiedArrayOf<TranscriptHistoryVariant>
 
-    /// The text Petal pasted: the cleanup when one ran, otherwise the transcript.
     public var preferredVariant: TranscriptHistoryVariant? {
         variants[id: "smart"] ?? variants[id: "verbatim"] ?? variants[id: TranscriptHistoryVariant.originalMode] ?? variants.first
     }

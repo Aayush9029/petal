@@ -104,7 +104,6 @@ public struct KeyChord: Hashable, Sendable {
     public let modifiers: ModifierSet
     public let key: KeyCode?
 
-    /// Returns nil when both are empty. Drops `function` when the key is one macOS flags with Fn, so Fn-F13 and F13 are one chord.
     public init?(modifiers: ModifierSet, key: KeyCode?) {
         guard key != nil || !modifiers.isEmpty else { return nil }
         self.init(unchecked: modifiers, key: key)

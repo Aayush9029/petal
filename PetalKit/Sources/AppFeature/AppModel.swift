@@ -357,7 +357,6 @@ public final class AppModel {
     func bootstrapHistory() async {
         let days = transcriptHistoryDays
         let healed = await Self.bootstrapHistory(days, retentionMode: historyRetentionMode, historyClient: historyClient)
-        // A recording that finished meanwhile is newer than this copy, so healing waits for the next launch.
         guard healed != days, transcriptHistoryDays == days else { return }
         $transcriptHistoryDays.withLock { $0 = healed }
     }

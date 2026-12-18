@@ -18,7 +18,6 @@ public struct CleanupRoute: Codable, Equatable, Identifiable, Sendable {
     public var id: ID
     public var trigger: Trigger
     public var action: Action
-    /// Kept while the action is `pasteAsSaid`, so turning cleanup back on restores it.
     public var prompt: String
     public var cleanupModel: CleanupModel?
 

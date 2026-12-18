@@ -214,7 +214,6 @@ private struct TakenKeys: Equatable, Sendable {
         var unshown = 0
     }
 
-    /// A key that is up per its events and owes no change has no entry.
     private var keys: [KeyCode: Key]
     private var shown: Set<KeyCode>
 
@@ -243,7 +242,6 @@ private struct TakenKeys: Equatable, Sendable {
         }
     }
 
-    /// Returns whether a taken key came up.
     mutating func read(_ keysDown: Set<KeyCode>) -> Bool {
         var takenKeyCameUp = false
         for key in shown.symmetricDifference(keysDown) {

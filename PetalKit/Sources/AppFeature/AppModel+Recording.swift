@@ -373,7 +373,6 @@ extension AppModel {
         }
     }
 
-    /// Keeps the speech captured before the microphone stopped.
     func audioInputInterrupted() async {
         guard recordingSession != nil, sessionState == .recording, recordingTransition != .ending else { return }
         logClient.error("AppModel", "The microphone stopped during a recording")
