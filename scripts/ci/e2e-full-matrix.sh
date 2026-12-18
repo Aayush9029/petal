@@ -846,7 +846,6 @@ generate_reports() {
   echo "Report MD:   $SUMMARY_MD"
 }
 
-# Prevent orphaned app instances if the runner is interrupted.
 cleanup_global() {
   disable_unattended_e2e_env
   clear_unattended_e2e_default

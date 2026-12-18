@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Transcribes a reference clip with each downloaded model through the `petal` CLI.
-# Usage: cli-transcribe-matrix.sh [--app <path>] [model-id ...]
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"

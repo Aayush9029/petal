@@ -1,7 +1,6 @@
 #!/bin/bash
 set -euo pipefail
 
-# ─── Configuration ───────────────────────────────────────────────────────────
 SCHEME="petal"
 PRODUCT_NAME="petal"
 SIGNING_IDENTITY="Developer ID Application: Optimal Life Technologies, Inc (6Q29HJZ4AG)"
@@ -24,14 +23,12 @@ VERSION=""
 BUILD_NUMBER=""
 SKIP_NOTARIZE=false
 
-# ─── Cleanup trap ────────────────────────────────────────────────────────────
 cleanup() {
     rm -f "$BUILD_DIR/ExportOptions.plist" 2>/dev/null || true
     rm -f "$BUILD_DIR/app-for-notarization.zip" 2>/dev/null || true
 }
 trap cleanup EXIT
 
-# ─── Usage ───────────────────────────────────────────────────────────────────
 usage() {
     cat <<EOF
 Usage: $(basename "$0") [OPTIONS]
@@ -54,7 +51,6 @@ EOF
     exit 0
 }
 
-# ─── Parse arguments ─────────────────────────────────────────────────────────
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --version)
@@ -80,7 +76,6 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
-# ─── Preflight checks ───────────────────────────────────────────────────────
 echo "=== Preflight checks ==="
 
 if ! command -v create-dmg &>/dev/null; then
@@ -109,7 +104,6 @@ if [[ ! -f "$DMG_BG" ]]; then
     exit 1
 fi
 
-# ─── Resolve Sparkle tools ──────────────────────────────────────────────────
 SPARKLE_TOOLS_DIR="$PROJECT_DIR/.derived/sparkle-download/Sparkle-${SPARKLE_VERSION}"
 SIGN_UPDATE="$SPARKLE_TOOLS_DIR/bin/sign_update"
 if [[ ! -x "$SIGN_UPDATE" ]]; then
@@ -126,7 +120,6 @@ fi
 rm -rf "$BUILD_DIR"
 mkdir -p "$BUILD_DIR"
 
-# Read version from project.pbxproj if not overridden
 if [[ -z "$VERSION" ]]; then
     VERSION=$(grep -m1 'MARKETING_VERSION' "$PROJECT_DIR/petal.xcodeproj/project.pbxproj" \
         | sed 's/.*= *\(.*\);/\1/' | tr -d ' ')
@@ -152,7 +145,6 @@ echo "DMG:          $DMG_NAME"
 echo "Notarize:     $( $SKIP_NOTARIZE && echo 'SKIPPED' || echo 'YES' )"
 echo ""
 
-# ─── Step 1/10: Archive ─────────────────────────────────────────────────────
 echo "=== Step 1/10: Archive ==="
 $XCODEBUILD archive \
     -scheme "$SCHEME" \
@@ -168,7 +160,6 @@ $XCODEBUILD archive \
     -quiet
 echo "Archive complete."
 
-# ─── Step 2/10: Export ───────────────────────────────────────────────────────
 echo "=== Step 2/10: Export archive ==="
 cat > "$BUILD_DIR/ExportOptions.plist" << PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -194,14 +185,12 @@ $XCODEBUILD -exportArchive \
     -quiet
 echo "Export complete."
 
-# ─── Step 3/10: Sign aria2c ─────────────────────────────────────────────────
 echo "=== Step 3/10: Sign embedded aria2c ==="
 "$SCRIPTS_DIR/sign-aria2c.sh" \
     --app "$APP_PATH" \
     --identity "$SIGNING_IDENTITY" \
     --skip-gatekeeper
 
-# ─── Step 4/10: Re-sign app bundle ──────────────────────────────────────────
 echo "=== Step 4/10: Re-sign app bundle ==="
 codesign --force --deep --sign "$SIGNING_IDENTITY" \
     --entitlements "$PROJECT_DIR/petal/petal.entitlements" \
@@ -210,7 +199,6 @@ codesign --force --deep --sign "$SIGNING_IDENTITY" \
     "$APP_PATH"
 echo "App bundle re-signed."
 
-# ─── Step 5/10: Notarize app ────────────────────────────────────────────────
 if $SKIP_NOTARIZE; then
     echo "=== Step 5/10: Notarize app (SKIPPED) ==="
 else
@@ -224,7 +212,6 @@ else
     echo "App notarization complete."
 fi
 
-# ─── Step 6/10: Staple app ──────────────────────────────────────────────────
 if $SKIP_NOTARIZE; then
     echo "=== Step 6/10: Staple app (SKIPPED) ==="
 else
@@ -233,13 +220,11 @@ else
     echo "App stapled."
 fi
 
-# ─── Step 7/10: Create DMG ──────────────────────────────────────────────────
 echo "=== Step 7/10: Create DMG ==="
 "$SCRIPTS_DIR/create-dmg.sh" \
     --app "$APP_PATH" \
     --output "$DMG_PATH"
 
-# ─── Step 8/10: Sign + notarize + staple DMG ────────────────────────────────
 echo "=== Step 8/10: Sign DMG ==="
 codesign --force --sign "$SIGNING_IDENTITY" --timestamp "$DMG_PATH"
 echo "DMG signed."
@@ -257,7 +242,6 @@ else
     echo "DMG notarized and stapled."
 fi
 
-# ─── Step 10/10: Sparkle EdDSA sign + generate appcast ──────────────────────
 echo "=== Step 10/10: Generate appcast.xml ==="
 
 SPARKLE_PRIVATE_KEY=$(cat "$SPARKLE_PRIVATE_KEY_FILE")
@@ -282,7 +266,6 @@ python3 "$SCRIPTS_DIR/generate-appcast.py" \
 
 echo "appcast.xml generated at $PROJECT_DIR/appcast.xml"
 
-# ─── Verification ────────────────────────────────────────────────────────────
 echo ""
 echo "=== Verification ==="
 
@@ -308,7 +291,6 @@ echo -n "EdDSA signature: "
 echo -n "Appcast version: "
 grep -q "<sparkle:shortVersionString>${VERSION}</sparkle:shortVersionString>" "$PROJECT_DIR/appcast.xml" && echo "OK" || echo "FAILED"
 
-# ─── Done ────────────────────────────────────────────────────────────────────
 echo ""
 echo "=== Done ==="
 DMG_SIZE=$(du -h "$DMG_PATH" | cut -f1)
