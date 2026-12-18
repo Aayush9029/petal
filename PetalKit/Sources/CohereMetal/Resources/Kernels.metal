@@ -163,8 +163,6 @@ template [[host_name("gemm_128x64_8")]] kernel void gemm<128, 64, 8>(device cons
 template [[host_name("gemm_128x128_8")]] kernel void gemm<128, 128, 8>(device const half *, device const half *,
     device const float *, device void *, constant GemmParams &, uint2);
 
-// (testing RLXD=true as default)
-
 // Split-K partial GEMM: grid.z = SK, writes float[SK, M, N] (or float[2, SK, M, N] when paired)
 template <int TM, int TN, int NSG, int SK>
 kernel void gemm_splitk(device const half *X [[buffer(0)]],
