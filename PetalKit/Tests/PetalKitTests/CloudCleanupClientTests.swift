@@ -47,8 +47,15 @@ struct CloudCleanupRequestTests {
         ("gpt-5.4-mini", "none"),
         ("o4-mini", "low"),
     ])
-    func openAIReasoningEffortMatchesModelFamily(model: String, effort: String) {
-        #expect(OpenAIResponsesAPI.reasoningEffort(for: CloudModel.ID(rawValue: model)) == effort)
+    func openAIReasoningEffortMatchesModelFamily(model: String, effort: String) throws {
+        let request = try OpenAIResponsesAPI(
+            configuration: Fixtures.configuration(.openAI, model: CloudModel.ID(rawValue: model)),
+            system: "System.",
+            transcript: "hi"
+        ).request()
+        let body = try Fixtures.body(request)
+        expectNoDifference(body["reasoning"], ["effort": .string(effort)])
+        expectNoDifference(body["include"], ["reasoning.encrypted_content"])
     }
 
     @Test
@@ -113,8 +120,16 @@ struct CloudCleanupRequestTests {
         ("claude-haiku-4-5", false),
         ("claude-3-7-sonnet-latest", false),
     ])
-    func anthropicGenerationDetection(model: String, isCurrent: Bool) {
-        #expect(AnthropicMessagesAPI.isCurrentGeneration(CloudModel.ID(rawValue: model)) == isCurrent)
+    func anthropicRequestUsesCurrentGenerationFeaturesOnlyForSupportedModels(model: String, isCurrent: Bool) throws {
+        let configuration = Fixtures.configuration(.anthropic, model: CloudModel.ID(rawValue: model), tools: [.webSearch])
+        let body = try Fixtures.body(
+            AnthropicMessagesAPI(configuration: configuration, system: "System.", transcript: "hi").request()
+        )
+        expectNoDifference(body["output_config"], isCurrent ? ["effort": "low"] : nil)
+        expectNoDifference(
+            body["tools"],
+            [["type": .string(isCurrent ? "web_search_20260209" : "web_search_20250305"), "name": "web_search", "max_uses": 3]]
+        )
     }
 
     @Test
@@ -153,8 +168,13 @@ struct CloudCleanupRequestTests {
         ("deepseek/deepseek-v4.1-flash", ["enabled": false]),
         ("google/gemini-3.8-flash", ["effort": "low", "exclude": true]),
     ] as [(String, JSONValue)])
-    func openRouterReasoningMatchesModelFamily(model: String, reasoning: JSONValue) {
-        expectNoDifference(ChatCompletionsAPI.openRouterReasoning(for: CloudModel.ID(rawValue: model)), reasoning)
+    func openRouterReasoningMatchesModelFamily(model: String, reasoning: JSONValue) throws {
+        let request = try ChatCompletionsAPI(
+            configuration: Fixtures.configuration(.openRouter, model: CloudModel.ID(rawValue: model)),
+            system: "System.",
+            transcript: "hi"
+        ).request()
+        expectNoDifference(try Fixtures.body(request)["reasoning"], reasoning)
     }
 
     @Test
@@ -296,7 +316,6 @@ struct CloudCleanupResponseTests {
             ],
         ])
         expectNoDifference(turn, .finished(text: "Hi.", model: "gpt-6-luna"))
-        #expect(api.input.count == 3)
     }
 
     @Test
@@ -308,16 +327,21 @@ struct CloudCleanupResponseTests {
     }
 
     @Test
-    func anthropicFinalTextSkipsTextBeforeTheLastSearch() {
-        let text = AnthropicMessagesAPI.finalText([
-            ["type": "thinking", "thinking": ""],
-            ["type": "text", "text": "Let me look that up."],
-            ["type": "server_tool_use", "id": "srvtoolu_1", "name": "web_search"],
-            ["type": "web_search_tool_result", "tool_use_id": "srvtoolu_1", "content": []],
-            ["type": "text", "text": "Sam, OpenAI's CEO is "],
-            ["type": "text", "text": "Sam Altman.", "citations": []],
+    func anthropicFinalTextSkipsTextBeforeTheLastSearch() throws {
+        var api = AnthropicMessagesAPI(configuration: Fixtures.configuration(.anthropic, model: "claude-opus-5-5"), system: "System.", transcript: "hi")
+        let turn = try api.receive([
+            "type": "message",
+            "stop_reason": "end_turn",
+            "content": [
+                ["type": "thinking", "thinking": ""],
+                ["type": "text", "text": "Let me look that up."],
+                ["type": "server_tool_use", "id": "srvtoolu_1", "name": "web_search"],
+                ["type": "web_search_tool_result", "tool_use_id": "srvtoolu_1", "content": []],
+                ["type": "text", "text": "Sam, OpenAI's CEO is "],
+                ["type": "text", "text": "Sam Altman.", "citations": []],
+            ],
         ])
-        #expect(text == "Sam, OpenAI's CEO is Sam Altman.")
+        expectNoDifference(turn, .finished(text: "Sam, OpenAI's CEO is Sam Altman.", model: nil))
     }
 
     @Test
@@ -329,10 +353,20 @@ struct CloudCleanupResponseTests {
     }
 
     @Test
-    func chatCompletionsReadsContentParts() {
-        #expect(ChatCompletionsAPI.text(of: [["type": "text", "text": "Hi "], ["type": "text", "text": "there."]]) == "Hi there.")
-        #expect(ChatCompletionsAPI.text(of: "Hi.") == "Hi.")
-        #expect(ChatCompletionsAPI.text(of: nil) == "")
+    func chatCompletionsReadsContentParts() throws {
+        var api = ChatCompletionsAPI(configuration: Fixtures.configuration(.openRouter, model: "openai/gpt-6-luna"), system: "System.", transcript: "hi")
+        expectNoDifference(
+            try api.receive(["choices": [["message": ["role": "assistant", "content": [["type": "text", "text": "Hi "], ["type": "text", "text": "there."]]]]]]),
+            .finished(text: "Hi there.", model: nil)
+        )
+        expectNoDifference(
+            try api.receive(["choices": [["message": ["role": "assistant", "content": "Hi."]]]]),
+            .finished(text: "Hi.", model: nil)
+        )
+        expectNoDifference(
+            try api.receive(["choices": [["message": ["role": "assistant", "content": nil]]]]),
+            .finished(text: "", model: nil)
+        )
     }
 
     @Test

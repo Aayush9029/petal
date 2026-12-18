@@ -19,6 +19,8 @@ func petalW1PromptMatchesQwen3NonThinkingLayout() {
     ("send it to sam", .three, true),
     ("OK", .any, true),
     ("um", .five, true),
+    ("send the report to sam today please", .ten, false),
+    ("please send the quarterly report to sam before the meeting today", .ten, true),
     ("明天下午三点开会", .three, true),
 ])
 func shortDictationsSkipCleanup(transcript: String, minimum: CleanupMinimumWords, allowsCleanup: Bool) {

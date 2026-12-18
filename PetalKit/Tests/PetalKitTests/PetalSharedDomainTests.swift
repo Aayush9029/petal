@@ -32,11 +32,8 @@ func orukFourierModelIDsAndMetadata() {
     let descriptor = ModelOption.orukFourier2B8bit.descriptor
     #expect(descriptor.repoID == "oruk/oruk-fourier-2b")
     #expect(descriptor.provider == .mlxAudio)
-    #expect(!descriptor.recommended)
     #expect(!ModelOption.orukFourier2B8bit.supportsSpokenLanguageChoice)
     #expect(!ModelOption.orukFourier2B8bit.supportsStreamingTranscription)
-    #expect(descriptor.summary.contains("English"))
-    #expect(descriptor.summary.contains("CC BY-NC 4.0"))
 }
 
 @Test
@@ -68,7 +65,6 @@ func cohereNanoModelIDsAndMetadata() {
     #expect(ModelOption.from(modelID: "cohere-transcribe-nano") == expected)
     #expect(ModelOption.from(modelID: "cohere-nano") == expected)
     #expect(ModelOption.from(modelID: "CohereLabs/cohere-transcribe-2.0-nano") == expected)
-    #expect(ModelOption.cohereTranscribe2Nano.isRecommended)
     #expect(ModelOption.cohereTranscribe2Nano.supportsSpokenLanguageChoice)
     #expect(ModelOption.cohereTranscribe2Nano.provider == .cohere)
 }

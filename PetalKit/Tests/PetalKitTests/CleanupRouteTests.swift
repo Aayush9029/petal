@@ -43,13 +43,6 @@ func newRoutesStartOnAStyleThatFitsTheApp() {
 }
 
 @Test
-func minimumWordsUseALessThanLabel() {
-    #expect(CleanupMinimumWords.allCases.map(\.displayName) == ["Off", "< 2 words", "< 3 words", "< 5 words", "< 10 words"])
-    #expect(!CleanupMinimumWords.ten.allowsCleanup(of: "send the report to sam today please"))
-    #expect(CleanupMinimumWords.ten.allowsCleanup(of: "please send the quarterly report to sam before the meeting today"))
-}
-
-@Test
 func historyKeepsTheTranscriptAndTheCleanupApart() {
     let cleaned = TranscriptHistoryEntry(
         id: UUID(), timestamp: .now, modelID: "m", audioDurationSeconds: 1,

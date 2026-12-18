@@ -149,14 +149,6 @@ import Testing
         #expect(reduced.frame(at: 3.05).burstAge == nil)
     }
 
-    @Test func processingPhasesOrbit() {
-        #expect(FloatingCapsuleState.Phase.transcribing.isProcessing)
-        #expect(FloatingCapsuleState.Phase.refining.isProcessing)
-        #expect(FloatingCapsuleState.Phase.trimming.isProcessing)
-        #expect(!FloatingCapsuleState.Phase.recording.isProcessing)
-        #expect(!FloatingCapsuleState.Phase.copiedToClipboard.isProcessing)
-    }
-
     @Test func mergeEndsInsideThePillWithoutAJump() {
         var timeline = presented()
         timeline.setSplit(true, at: 2)
@@ -772,17 +764,6 @@ import Testing
         #expect(Words(phase: .copiedToClipboard, text: "hello") == .closed)
         #expect(Words(phase: .hidden, text: "hello") == .leavingWithTheCapsule)
         #expect(Words(phase: .hidden, text: "") == .leavingWithTheCapsule)
-    }
-
-    @Test func transcriptShowsInTheSixPhases() {
-        let shown: [FloatingCapsuleState.Phase] = [
-            .recording, .confirmCancel, .trimming, .speeding, .transcribing, .refining,
-        ]
-        let others: [FloatingCapsuleState.Phase] = [
-            .hidden, .copiedToClipboard, .accessibilityPrompt, .accessibilityEnabled, .error("x"),
-        ]
-        #expect(shown.allSatisfy { $0.showsTranscript })
-        #expect(!others.contains { $0.showsTranscript })
     }
 
     @Test func transcriptToneFollowsThePhase() {

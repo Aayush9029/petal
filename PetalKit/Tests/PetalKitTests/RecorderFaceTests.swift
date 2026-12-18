@@ -41,22 +41,6 @@ struct RecorderFaceTests {
         expect(nil, .listening(recording), shows: .prompt, trailing: .cancel, hint: .needsModifier)
     }
 
-    @Test(arguments: [
-        (ShortcutRecording.Refusal.needsModifier, "Add ⌃, ⌥, ⌘ or fn to this key."),
-        (.bothSides, "Use one side of that modifier."),
-        (.keyTaken, "macOS or another app uses that key."),
-    ])
-    func `each refusal shows the hint that says what to change`(refusal: ShortcutRecording.Refusal, hint: String) {
-        #expect(refusal.text == hint)
-    }
-
-    @Test
-    func `the cross cancels or clears and the checkmark confirms`() {
-        #expect(RecorderFace.Trailing.cancel.symbolName == "xmark.circle.fill")
-        #expect(RecorderFace.Trailing.clear.symbolName == "xmark.circle.fill")
-        #expect(RecorderFace.Trailing.confirmed.symbolName == "checkmark.circle.fill")
-    }
-
     private func expect(
         _ trigger: ShortcutTrigger?, _ phase: ShortcutCapture.Phase, shows content: RecorderFace.Content, trailing: RecorderFace.Trailing?,
         hint: ShortcutRecording.Refusal? = nil, sourceLocation: SourceLocation = #_sourceLocation

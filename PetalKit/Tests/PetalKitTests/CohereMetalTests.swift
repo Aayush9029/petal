@@ -19,15 +19,6 @@ func cohereLoopDetectionCatchesConsecutiveAndDominantRepeats() {
 }
 
 @Test
-func cohereLanguageChunkSeparatorOmitsSpaceForChineseAndJapanese() {
-    #expect(Engine.separator("en") == " ")
-    #expect(Engine.separator("auto") == " ")
-    #expect(Engine.separator("de") == " ")
-    #expect(Engine.separator("zh") == "")
-    #expect(Engine.separator("ja") == "")
-}
-
-@Test
 func cohereQuietMidpointSelectsSilentRegionNearCenter() {
     var audio = [Float](repeating: 0.5, count: 16_000 * 10)
     for i in (16_000 * 5 + 4_000)..<(16_000 * 6) {

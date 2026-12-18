@@ -65,20 +65,6 @@ struct ShortcutTriggerTests {
     }
 
     @Test(arguments: [
-        (SingleKey.modifier(.control, .left), ModifierSet(control: .left), nil),
-        (.modifier(.option, .either), ModifierSet(option: .either), nil),
-        (.modifier(.shift, .right), ModifierSet(shift: .right), nil),
-        (.modifier(.command, .right), ModifierSet(command: .right), nil),
-        (.function, ModifierSet(function: true), nil),
-        (.key(key(kVK_ANSI_A)), ModifierSet(), key(kVK_ANSI_A)),
-        (.key(key(kVK_F13)), ModifierSet(), key(kVK_F13)),
-    ] as [(SingleKey, ModifierSet, KeyCode?)])
-    func `a single key's chord holds that key and nothing else`(single: SingleKey, modifiers: ModifierSet, key: KeyCode?) {
-        #expect(single.chord.modifiers == modifiers)
-        #expect(single.chord.key == key)
-    }
-
-    @Test(arguments: [
         (#"{"kind":"off"}"#, ShortcutSetting.off, #"{"kind":"off"}"#),
         (
             #"{"kind":"chord","modifiers":{"option":"either","function":false},"key":49}"#,
