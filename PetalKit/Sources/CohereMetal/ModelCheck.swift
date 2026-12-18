@@ -6,14 +6,12 @@ import Foundation
 /// throws a plain error instead.
 extension Model {
 
-    /// The architecture the Metal kernels are written for: Cohere Transcribe 2.0 Nano.
     private enum Nano {
         static let mel = (nFFT: 512, hop: 160, win: 400, bins: 128)
         static let encoder = (layers: 24, dim: 768, heads: 8, ffn: 2304, convKernel: 9)
         static let decoder = (layers: 4, dim: 1024, heads: 8, kvHeads: 4, headDim: 128, ffn: 3072, vocab: 16384)
         static let subChannels = 256
 
-        /// Every tensor the engine reads, with its shape and type. `N` stands for the layer number.
         static let tensors: [String: (shape: [Int], dtype: String)] = {
             let D = encoder.dim, F = encoder.ffn, K = encoder.convKernel, S = subChannels
             let DD = decoder.dim, H = decoder.headDim, FD = decoder.ffn
@@ -54,7 +52,6 @@ extension Model {
     static func check(config c: Config, entries: [String: Entry], fileLength: Int) throws {
         func fail(_ why: String) -> EngineError { .badModel("index.json: \(why). This engine runs Cohere Transcribe 2.0 Nano bundles.") }
 
-        // The config must describe the architecture the kernels and buffer sizes assume.
         let m = c.mel, e = c.encoder, d = c.decoder
         guard (m.n_fft, m.hop, m.win, m.bins) == Nano.mel else { throw fail("mel settings differ from Nano's") }
         guard m.max_clip_s > 0, m.max_clip_s <= Engine.maxClipSeconds, m.overlap_s >= 0, m.overlap_s < m.max_clip_s,
@@ -75,7 +72,6 @@ extension Model {
             }
         }
 
-        // Every tensor must lie inside weights.bin, aligned, with a type the engine knows. Extra tensors are allowed.
         for (name, entry) in entries {
             let size: Int
             switch entry.dtype {
@@ -95,7 +91,6 @@ extension Model {
             else { throw fail("\(name) lies outside weights.bin (offset \(entry.offset), \(bytes) bytes, file \(fileLength) bytes)") }
         }
 
-        // Every tensor the engine reads must be there, with the shape and type it reads it as.
         for (pattern, want) in Nano.tensors {
             let layers = pattern.hasPrefix("enc.N.") ? e.layers : pattern.hasPrefix("dec.N.") ? d.layers : 1
             for layer in 0..<layers {

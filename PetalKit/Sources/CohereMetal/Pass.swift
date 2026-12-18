@@ -1,8 +1,6 @@
 import Foundation
 import Metal
 
-/// Where the engine encodes its dispatches. Normally one compute encoder for everything; when profiling, every
-/// logical operation gets its own compute pass with GPU timestamps at its start and end, labelled by category.
 final class Pass {
     let cb: MTLCommandBuffer
     private(set) var encoder: MTLComputeCommandEncoder
@@ -14,7 +12,6 @@ final class Pass {
         encoder = cb.makeComputeCommandEncoder()!
     }
 
-    /// The encoder to use for the next operation, of the given category.
     func begin(_ category: String) -> MTLComputeCommandEncoder {
         guard let profiler, let (descriptor, ok) = profiler.passDescriptor(category), ok else { return encoder }
         encoder.endEncoding()
@@ -27,7 +24,7 @@ final class Pass {
 
 /// GPU time per category, from stage-boundary timestamps (several sample buffers: each holds at most 4096 samples).
 public final class Profiler {
-    private static let perBuffer = 2048  // passes per sample buffer
+    private static let perBuffer = 2048
     private var buffers: [MTLCounterSampleBuffer] = []
     private var labels: [String] = []
     private let device: MTLDevice

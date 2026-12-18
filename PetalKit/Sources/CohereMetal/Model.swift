@@ -1,7 +1,6 @@
 import Foundation
 import Metal
 
-/// The exported model (tools/export.py): weights mapped straight from disk into one GPU buffer, plus the config.
 public final class Model {
     public struct Config: Decodable {
         struct Mel: Decodable {
@@ -101,7 +100,6 @@ public final class Model {
         guard let pointer = mmap(nil, length, PROT_READ, MAP_PRIVATE, fd, 0), pointer != MAP_FAILED else {
             throw EngineError.badModel("mmap failed")
         }
-        // The buffer owns the mapping: it is unmapped when Metal releases the buffer, not before.
         guard let buffer = device.makeBuffer(bytesNoCopy: pointer, length: length, options: .storageModeShared,
                                              deallocator: { pointer, length in munmap(pointer, length) })
         else {
@@ -111,13 +109,11 @@ public final class Model {
         self.buffer = buffer
     }
 
-    /// Byte offset of a tensor inside `buffer`.
     func offset(_ name: String) -> Int {
         guard let entry = entries[name] else { fatalError("missing tensor \(name)") }
         return entry.offset
     }
 
-    /// A tensor's fp32 values, read on the CPU (mel tables and the like).
     func floats(_ name: String) -> [Float] {
         guard let entry = entries[name], entry.dtype == "f32" else { fatalError("\(name) is not fp32") }
         let count = entry.shape.reduce(1, *)

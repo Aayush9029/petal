@@ -12,7 +12,6 @@ public enum CohereNanoExporter {
         "ar", "de", "el", "en", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt", "vi", "zh",
     ]
 
-    /// Ensures the Metal weight cache exists inside `modelDirectory` and returns its URL.
     public static func ensureExported(from modelDirectory: URL) throws -> URL {
         let cacheDir = modelDirectory.appendingPathComponent(cacheFolderName, isDirectory: true)
         if isCacheValid(at: cacheDir) {
@@ -51,8 +50,6 @@ public enum CohereNanoExporter {
         else { return false }
         return true
     }
-
-    // MARK: - Core Export
 
     private static func export(from sourceDir: URL, to outDir: URL) throws {
         let config = try JSONDecoder().decode(
@@ -115,7 +112,6 @@ public enum CohereNanoExporter {
         let hann = symmetricHannWindow(length: fe.win_length)
         try putF32("mel.window", hann, shape: [fe.win_length])
 
-        // 2. Subsampler
         let sp = "encoder.pre_encode."
         try putF32("sub.conv0.w", try safetensors.readF32(sp + "conv.0.weight"), shape: [256, 9])
         try putF32("sub.conv0.b", try safetensors.readF32(sp + "conv.0.bias"), shape: [256])
@@ -144,7 +140,6 @@ public enum CohereNanoExporter {
         try putF16("sub.out.w", subOutPerm, shape: [encDim, 4096])
         try putF32("sub.out.b", try safetensors.readF32(sp + "out.bias"), shape: [encDim])
 
-        // 3. Encoder blocks
         let encFfn = encCfg.intermediate_size
         let encHeadDim = encDim / encCfg.num_attention_heads
         let convK = encCfg.conv_kernel_size
@@ -179,7 +174,6 @@ public enum CohereNanoExporter {
             try putF16(o + "conv.pw1.w", try safetensors.readF32(c + "pointwise_conv1.weight"), shape: [2 * encDim, encDim])
             try putF32(o + "conv.pw1.b", try safetensors.readF32(c + "pointwise_conv1.bias"), shape: [2 * encDim])
 
-            // Fold BatchNorm (eval) into depthwise conv.
             let bnW = try safetensors.readF32(c + "batch_norm.weight")
             let bnB = try safetensors.readF32(c + "batch_norm.bias")
             let bnMean = try safetensors.readF32(c + "batch_norm.running_mean")
@@ -206,13 +200,12 @@ public enum CohereNanoExporter {
         }
         try putF32("enc.out_norm", try safetensors.readF32("encoder.final_norm.weight"), shape: [encDim])
 
-        // 4. Decoder
         let decDim = decCfg.hidden_size
         let decFfn = decCfg.intermediate_size
         let decHeadDim = decCfg.head_dim
         let qDim = decCfg.num_attention_heads * decHeadDim
         let kvDim = decCfg.num_key_value_heads * decHeadDim
-        let bridge = try safetensors.readF32("transf_decoder._decoder.encoder_bridge.weight") // [decDim, encDim]
+        let bridge = try safetensors.readF32("transf_decoder._decoder.encoder_bridge.weight")
         let embed = try safetensors.readF32("transf_decoder._decoder.embedding.token_embedding.weight")
         try putF16("dec.embed", embed, shape: [decCfg.vocab_size, decDim])
 
@@ -231,8 +224,8 @@ public enum CohereNanoExporter {
 
             let ca = p + "cross_attention."
             try putF16(o + "cross.q.w", try safetensors.readF32(ca + "q_proj.weight"), shape: [qDim, decDim])
-            let ck = try safetensors.readF32(ca + "k_proj.weight") // [qDim, decDim]
-            let cv = try safetensors.readF32(ca + "v_proj.weight") // [qDim, decDim]
+            let ck = try safetensors.readF32(ca + "k_proj.weight")
+            let cv = try safetensors.readF32(ca + "v_proj.weight")
             let ckBridge = matmul(ck, m: qDim, k: decDim, bridge, n: encDim)
             let cvBridge = matmul(cv, m: qDim, k: decDim, bridge, n: encDim)
             try putF16(o + "cross.kv.w", ckBridge + cvBridge, shape: [2 * qDim, encDim])
@@ -258,7 +251,6 @@ public enum CohereNanoExporter {
             offset += tailPad
         }
 
-        // 5. Vocabulary & Prompts from tokenizer.json
         let (pieces, special, pieceToId) = try parseTokenizer(
             url: sourceDir.appendingPathComponent("tokenizer.json"),
             vocabSize: decCfg.vocab_size
@@ -288,7 +280,6 @@ public enum CohereNanoExporter {
             }
         }
 
-        // 6. Write index.json & vocab.json
         let exportConfig = ExportIndex.Config(
             model: "CohereLabs/cohere-transcribe-2.0-nano",
             mel: .init(
@@ -336,8 +327,6 @@ public enum CohereNanoExporter {
         try encoder.encode(ExportVocab(pieces: pieces, special: special))
             .write(to: outDir.appendingPathComponent("vocab.json"), options: .atomic)
     }
-
-    // MARK: - Math Helpers
 
     private static func matmul(_ a: [Float], m: Int, k: Int, _ b: [Float], n: Int) -> [Float] {
         var c = [Float](repeating: 0, count: m * n)
@@ -423,8 +412,6 @@ public enum CohereNanoExporter {
         return fb
     }
 
-    // MARK: - Tokenizer Parsing
-
     private static func parseTokenizer(url: URL, vocabSize: Int) throws -> ([String], [Int], [String: Int]) {
         let data = try Data(contentsOf: url)
         guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -452,8 +439,6 @@ public enum CohereNanoExporter {
         }
         return (pieces, special.sorted(), pieceToId)
     }
-
-    // MARK: - Safetensors Reader
 
     private final class SafetensorsFile {
         struct TensorMeta: Decodable {
@@ -558,8 +543,6 @@ public enum CohereNanoExporter {
             }
         }
     }
-
-    // MARK: - JSON Schemas
 
     private struct HFConfig: Decodable {
         struct Rope: Decodable { let rope_theta: Double }

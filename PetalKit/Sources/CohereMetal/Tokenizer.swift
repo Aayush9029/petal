@@ -1,7 +1,5 @@
 import Foundation
 
-/// Token ids to text, as the model's tokenizer decodes them: special tokens dropped, "▁" to a space, byte-fallback
-/// pieces (<0xNN>) joined into UTF-8, the leading space stripped, then trimmed (as the processor does).
 final class Detokenizer {
     private let pieces: [[UInt8]]
     private let isByte: [Bool]

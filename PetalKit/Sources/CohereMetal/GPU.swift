@@ -1,7 +1,6 @@
 import Foundation
 import Metal
 
-/// The Metal device, the compiled kernels, and a cache of pipelines keyed by kernel name and function constants.
 public final class GPU {
     public let device: MTLDevice
     public let queue: MTLCommandQueue
@@ -25,7 +24,6 @@ public final class GPU {
         library = try device.makeLibrary(source: String(contentsOf: url, encoding: .utf8), options: options)
     }
 
-    /// A pipeline for `name`, specialised by integer and boolean function constants (index -> value).
     func pipeline(_ name: String, ints: [Int: Int32] = [:], bools: [Int: Bool] = [:]) throws -> MTLComputePipelineState {
         let key = name + ints.sorted { $0.key < $1.key }.map { "|i\($0.key)=\($0.value)" }.joined()
             + bools.sorted { $0.key < $1.key }.map { "|b\($0.key)=\($0.value)" }.joined()

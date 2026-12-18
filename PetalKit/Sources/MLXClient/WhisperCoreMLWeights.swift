@@ -117,8 +117,6 @@ enum WhisperCoreMLWeightLoader {
         case invalidBlobHeader(UInt64)
     }
 
-    // MARK: - Public Loading Entry Points
-
     static func loadMel(from modelDirectory: URL) throws -> MelWeights {
         let bundle = modelDirectory.appending(path: "MelSpectrogram.mlmodelc")
         let decls = try parseBlobDecls(in: bundle.appending(path: "model.mil"))
@@ -151,7 +149,6 @@ enum WhisperCoreMLWeightLoader {
         guard decls.count >= 5 else {
             throw LoaderError.unsupportedMILLayout("AudioEncoder header")
         }
-        // First 5 blobs: conv1 weight, conv1 bias, conv2 weight, conv2 bias, positional embedding
         let conv1W = try blob.fp16Array(at: decls[0].offsets[0], shape: [1280, 128, 3]).transposed(0, 2, 1)
         let conv1B = try blob.fp16Array(at: decls[1].offsets[0], shape: [1280])
         let conv2W = try blob.fp16Array(at: decls[2].offsets[0], shape: [1280, 1280, 3]).transposed(0, 2, 1)
@@ -343,8 +340,6 @@ enum WhisperCoreMLWeightLoader {
         )
     }
 
-    // MARK: - Projection Reconstruction & Quantization
-
     private struct ProjectionSpec {
         let outDim: Int
         let inDim: Int
@@ -453,8 +448,6 @@ enum WhisperCoreMLWeightLoader {
         return makeLinear(weight: fusedWeight, bias: fusedBias, bits: bits, groupSize: groupSize)
     }
 
-    // MARK: - Fast UTF-8 MIL Parser
-
     private struct BlobDecl {
         let name: String
         let shape: [Int]
@@ -558,7 +551,6 @@ enum WhisperCoreMLWeightLoader {
         guard let base = bytes.baseAddress else { return nil }
         let len = bytes.count
 
-        // Find shape inside first `[` ... `]`
         guard let lbPtr = memchr(base, Int32(UInt8(ascii: "[")), len) else { return nil }
         let lb = UnsafePointer(lbPtr.assumingMemoryBound(to: UInt8.self)) - base
         guard let rbPtr = memchr(base + lb + 1, Int32(UInt8(ascii: "]")), len - lb - 1) else { return nil }
@@ -577,7 +569,6 @@ enum WhisperCoreMLWeightLoader {
             shape.append(val)
         }
 
-        // Find name after `>`
         guard let gtPtr = memchr(base + rb + 1, Int32(UInt8(ascii: ">")), len - rb - 1) else { return nil }
         var nameStart = (UnsafePointer(gtPtr.assumingMemoryBound(to: UInt8.self)) - base) + 1
         while nameStart < len && bytes[nameStart] == UInt8(ascii: " ") { nameStart += 1 }
@@ -587,7 +578,6 @@ enum WhisperCoreMLWeightLoader {
         }
         let name = String(decoding: UnsafeBufferPointer(start: base + nameStart, count: nameEnd - nameStart), as: UTF8.self)
 
-        // Check if constexpr_lut_to_dense
         let lutPtr = memmem(base + nameEnd, len - nameEnd, lutKey, lutKey.count)
         let isPalettized = lutPtr != nil
         var lutSize = 0
@@ -599,7 +589,6 @@ enum WhisperCoreMLWeightLoader {
             }
         }
 
-        // Find all `offset = tensor<uint64, []>(DIGITS)`
         var offsets: [UInt64] = []
         var searchPos = nameEnd
         while searchPos < len,
@@ -618,8 +607,6 @@ enum WhisperCoreMLWeightLoader {
         guard !offsets.isEmpty else { return nil }
         return BlobDecl(name: name, shape: shape, isPalettized: isPalettized, offsets: offsets, lutSize: lutSize)
     }
-
-    // MARK: - Mapped Weight File Reader
 
     private final class MappedWeightBlob {
         private let data: Data

@@ -6,24 +6,6 @@ import FluidAudio
 import Foundation
 import MLX
 
-/// High-performance heterogeneous ANE + MLX engine for Whisper Large V3 Turbo.
-///
-/// Architecture:
-/// - **AudioEncoder**:
-///   - Single-chunk recordings (<= 30s) run `AudioEncoder.mlmodelc` on the Apple Neural Engine
-///     (ANE) using reusable IOSurface-backed `CVPixelBuffer` inputs and `outputBackings` (~285ms).
-///   - For single-chunk recordings <= ~23s, post-encoder tail-sink compaction retains all speech
-///     frames plus post-speech margin and the trailing 64 encoder attention-sink frames, cutting
-///     cross-KV projection and cross-attention traffic proportionally while preserving full 30s
-///     encoder calibration.
-///   - Multi-chunk recordings (> 30s) encode chunks in parallel across **both** ANE (CoreML) and
-///     MLX GPU (8-bit `AudioEncoder`) via atomic work-stealing.
-/// - **MLX TextDecoder**: Loads the exact weights from `TextDecoder.mlmodelc` (`model.mil` +
-///   `weight.bin`) into MLX with fused QKV/cross-KV projections, native 4-bit `quantizedMM`,
-///   step-grown pre-allocated self-KV cache, **cached 4-bit quantized cross-attention K/V**
-///   (with pre-padded K/V_T and compiled masked softmax — 6.2x faster than FP16 SDPA at B=4 and
-///   1.5x faster at B=1), batched SOT `noSpeechProb` silence filtering, and dynamic batch compaction.
-/// - **Concurrent Load & Warmup**: Loads and warms up ANE and all MLX shaders concurrently in `init()`.
 final class WhisperMLXEngine: @unchecked Sendable {
     struct DecodeConfig: Sendable {
         var withoutTimestamps: Bool = true
@@ -40,10 +22,10 @@ final class WhisperMLXEngine: @unchecked Sendable {
     private static let sampleRate = 16_000
     private static let windowSamples = 480_000 // 30 seconds at 16 kHz
     private static let encoderFrames = 1500
-    private static let paddedEncoderFrames = 1536 // Next multiple of 64 above 1500
+    private static let paddedEncoderFrames = 1536
     private static let numHeads = 20
     private static let headDim = 64
-    private static let attnScale: Float = 0.125 // 1 / sqrt(64)
+    private static let attnScale: Float = 0.125
     private static let crossKVBits = 4
     private static let crossKVGroupSize = 64
 
@@ -57,7 +39,6 @@ final class WhisperMLXEngine: @unchecked Sendable {
     private let tokenizer: WhisperTokenizerFast
     private let decodeConfig: DecodeConfig
 
-    // Precomputed static GPU masks
     private let baseSuppressMaskNoTimestamps: MLXArray
     private let beginSuppressMaskNoTimestamps: MLXArray
     private let baseSuppressMaskWithTimestamps: MLXArray
@@ -79,8 +60,8 @@ final class WhisperMLXEngine: @unchecked Sendable {
     }
 
     private static let compiledGreedySample: @Sendable ([MLXArray]) -> [MLXArray] = compile(shapeless: true) { inputs in
-        let logits = inputs[0] // [B, V] fp16
-        let mask = inputs[1]   // [V] fp32
+        let logits = inputs[0]
+        let mask = inputs[1]
         let masked = logits.asType(.float32) + mask
         let tokens = argMax(masked, axis: -1).asType(.int32)
         let maxLogits = max(masked, axis: -1)
@@ -105,7 +86,6 @@ final class WhisperMLXEngine: @unchecked Sendable {
         self.encoderOutputBacking = encOutput
         self.encoderPredictionOptions = predOpts
 
-        // Load and warm up ANE AudioEncoder concurrently with MLX models & tokenizer.
         let encoderURL = modelDirectory.appending(path: "AudioEncoder.mlmodelc")
         let group = DispatchGroup()
         nonisolated(unsafe) var loadedEncoder: Result<MLModel, Error>?
@@ -124,7 +104,6 @@ final class WhisperMLXEngine: @unchecked Sendable {
             group.leave()
         }
 
-        // Load tokenizer, mel, MLX 8-bit encoder, and MLX 4-bit decoder while ANE loads & warms up.
         let tok = try WhisperTokenizerFast(tokenizerDirectory: tokenizerDirectory)
         let melWeights = try WhisperCoreMLWeightLoader.loadMel(from: modelDirectory)
         let encWeights = try WhisperCoreMLWeightLoader.loadEncoder(from: modelDirectory, config: quantConfig)
@@ -172,7 +151,6 @@ final class WhisperMLXEngine: @unchecked Sendable {
         self.beginSuppressMaskWithTimestamps = MLXArray(beginWithTsMask)
         self.crossMask1536 = MLXArray(mask1536Host)
 
-        // Warm up ALL MLX encoder + B=1/B=2 quantized-cross-KV decoder kernels while ANE finishes.
         let dummyMel = MLXArray.zeros([1, 128, 64], dtype: .float16)
         let warmEnc = Self.runMLXEncoder(melNCHW: dummyMel, encoder: encWeights)
 
@@ -213,8 +191,6 @@ final class WhisperMLXEngine: @unchecked Sendable {
         }
     }
 
-    // MARK: - Public Transcription
-
     func transcribe(url: URL, languageCode: String?) throws -> String {
         let samples = try Self.loadAudioSamples16kMono(from: url)
         guard !samples.isEmpty else { return "" }
@@ -228,14 +204,12 @@ final class WhisperMLXEngine: @unchecked Sendable {
 
         let fixedLangToken: Int? = languageCode.flatMap { tokenizer.languageToken(for: $0) }
 
-        // Single-chunk fast path (<= 30s).
         if chunks.count == 1 {
             let (text, _) = try transcribeSingleChunk(chunk: chunks[0], languageToken: fixedLangToken)
             Memory.clearCache()
             return text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         }
 
-        // Multi-chunk (>30s): dual-engine parallel encoding (ANE + MLX GPU) + Q4 cross-KV batched decoding.
         var resolvedLangToken = fixedLangToken
         var allTexts: [String] = []
         allTexts.reserveCapacity(chunks.count)
@@ -312,8 +286,6 @@ final class WhisperMLXEngine: @unchecked Sendable {
             axis: 1
         )
     }
-
-    // MARK: - Mel Spectrogram & Hybrid AudioEncoder
 
     private func computeLogMelSingle(chunk: [Float]) -> MLXArray {
         let pad = 200
@@ -407,9 +379,6 @@ final class WhisperMLXEngine: @unchecked Sendable {
         return MLXFast.layerNorm(x, weight: encoder.lnPost.weight, bias: encoder.lnPost.bias, eps: 1e-5)
     }
 
-    /// Encodes a batch of 2..8 30-second chunks concurrently across ANE (background thread)
-    /// and MLX GPU (caller thread) via atomic work-stealing, overlapping `buildQuantizedCrossKV`
-    /// for already-completed chunks while ANE finishes its final chunk.
     private func encodeAndBuildCrossKVParallel(chunks: [[Float]]) throws -> [QuantizedCrossKVLayer] {
         let count = chunks.count
         let mels = computeLogMelBatch(chunks: chunks)
@@ -449,7 +418,6 @@ final class WhisperMLXEngine: @unchecked Sendable {
             group.leave()
         }
 
-        // Caller thread runs MLX GPU encoder in parallel with ANE.
         var gpuResults = Array<MLXArray?>(repeating: nil, count: count)
         while let idx = claimNext() {
             let melSlice = mels[idx..<(idx + 1), 0..., 0...]
@@ -458,8 +426,6 @@ final class WhisperMLXEngine: @unchecked Sendable {
             gpuResults[idx] = encOut
         }
 
-        // Snapshot chunks already completed by GPU or ANE so GPU can compute their cross-KV
-        // during ANE's final chunk instead of sitting idle on group.wait().
         var readyIndices: [Int] = []
         var readyEncs: [MLXArray] = []
         lock.lock()
@@ -485,7 +451,6 @@ final class WhisperMLXEngine: @unchecked Sendable {
             return Self.buildQuantizedCrossKV(encoderOutput: encBatch, layers: decoder.layers, mask1536: crossMask1536)
         }
 
-        // Compute quantized cross-KV for already-ready chunks while ANE finishes the remaining chunk(s).
         var readyQCKV: [QuantizedCrossKVLayer]?
         if !readyEncs.isEmpty {
             let partialEnc = concatenated(readyEncs, axis: 0)
@@ -534,7 +499,6 @@ final class WhisperMLXEngine: @unchecked Sendable {
             mask1536: crossMask1536
         )
 
-        // Merge ready + tail quantized cross-KV in original chunk order 0..<count.
         var orderMap = Array(repeating: Int32(0), count: count)
         for (pos, origIdx) in readyIndices.enumerated() {
             orderMap[origIdx] = Int32(pos)
@@ -683,11 +647,6 @@ final class WhisperMLXEngine: @unchecked Sendable {
         return try MLMultiArray(shape: shape.map(NSNumber.init), dataType: .float16)
     }
 
-    // MARK: - Self-Attention & Quantized Cross-Attention KV Caches
-
-    /// Quantized cross-attention KV cache (`bits = 4`, `groupSize = 64`), pre-padded to a multiple
-    /// of 64 frames so decoding needs zero `padded()` ops and runs 6.2x faster than FP16 SDPA at
-    /// `B=4` (2.23ms vs 13.82ms) and 1.5x faster at `B=1` (1.07ms vs 1.63ms).
     private struct QuantizedCrossKVLayer {
         var kW: MLXArray
         var kS: MLXArray
@@ -695,7 +654,7 @@ final class WhisperMLXEngine: @unchecked Sendable {
         var vW: MLXArray
         var vS: MLXArray
         var vB: MLXArray?
-        let scoreMask: MLXArray? // nil when frames % 64 == 0
+        let scoreMask: MLXArray?
 
         mutating func compact(keepIndices: MLXArray) {
             kW = take(kW, keepIndices, axis: 0)
@@ -719,8 +678,6 @@ final class WhisperMLXEngine: @unchecked Sendable {
         }
     }
 
-    /// Pre-allocated step-grown self-attention KV cache (grows in 64-token blocks to avoid
-    /// per-token `concatenated` copies across all 32 layers).
     private final class SelfAttentionCache {
         private static let step = 64
         private let layerCount: Int
@@ -817,8 +774,6 @@ final class WhisperMLXEngine: @unchecked Sendable {
         return result
     }
 
-    // MARK: - Text Decoder Forward Step
-
     private static func runDecoderStep(
         tokens: MLXArray,
         cache: SelfAttentionCache,
@@ -877,8 +832,6 @@ final class WhisperMLXEngine: @unchecked Sendable {
         return decoder.lmHead(normed)
     }
 
-    // MARK: - Decoding
-
     private struct WindowOutcome {
         let tokens: [Int]
         let avgLogProb: Float
@@ -909,7 +862,6 @@ final class WhisperMLXEngine: @unchecked Sendable {
         var deferredLangArr: MLXArray?
         var deferredNoSpeechArr: MLXArray?
 
-        // Chain SOT -> [detectedLang, transcribe, noTimestamps] directly on GPU with ZERO sync stall.
         let tsToken = decodeConfig.withoutTimestamps
             ? WhisperTokenizerFast.noTimestampsToken
             : WhisperTokenizerFast.timestampBeginToken
@@ -1069,8 +1021,6 @@ final class WhisperMLXEngine: @unchecked Sendable {
             ? WhisperTokenizerFast.noTimestampsToken
             : WhisperTokenizerFast.timestampBeginToken
 
-        // Run batched SOT [B, 1] first to compute per-chunk noSpeechProb (and detect language on chunk 0
-        // if needed) in one pass, then chain [lang, transcribe, ts] directly into the same KV cache.
         let sotBatch = MLXArray([Int32](repeating: Int32(WhisperTokenizerFast.sotToken), count: batchCount), [batchCount, 1])
         let sotLogits = Self.runDecoderStep(
             tokens: sotBatch, cache: cache, qCrossKV: activeQCrossKV, decoder: decoder
@@ -1150,7 +1100,6 @@ final class WhisperMLXEngine: @unchecked Sendable {
                 break
             }
 
-            // Dynamic batch compaction: drop finished sequences from self-KV and quantized cross-KV.
             if keptSlots.count < activeOrigIndices.count {
                 let keepIdx = MLXArray(keptSlots)
                 cache.compact(keepIndices: keepIdx)
@@ -1230,8 +1179,6 @@ final class WhisperMLXEngine: @unchecked Sendable {
         return (token, chosenLogit - lse)
     }
 
-    // MARK: - Audio Loading & Energy-Aware Chunking
-
     static func loadAudioSamples16kMono(from url: URL) throws -> [Float] {
         let file = try AVAudioFile(forReading: url, commonFormat: .pcmFormatFloat32, interleaved: false)
         let format = file.processingFormat
@@ -1252,14 +1199,12 @@ final class WhisperMLXEngine: @unchecked Sendable {
         return try AudioConverter().resampleAudioFile(url)
     }
 
-    /// Splits audio longer than 30 seconds at the quietest 200ms pause between 22s and 29.8s
-    /// of each window so words are never cut across chunk boundaries.
     static func splitIntoChunks(samples: [Float]) -> [[Float]] {
         guard samples.count > windowSamples else {
             return [samples]
         }
 
-        let frameSize = 800 // 50ms
+        let frameSize = 800
         let frameCount = samples.count / frameSize
         var rms = [Float](repeating: 0, count: frameCount)
         samples.withUnsafeBufferPointer { ptr in
@@ -1308,8 +1253,6 @@ final class WhisperMLXEngine: @unchecked Sendable {
         return chunks
     }
 
-    // MARK: - Helpers
-
     private static func loadSuppressTokens(from modelDirectory: URL) -> (suppress: [Int], beginSuppress: [Int]) {
         let url = modelDirectory.appending(path: "generation_config.json")
         guard let data = try? Data(contentsOf: url),
@@ -1322,7 +1265,6 @@ final class WhisperMLXEngine: @unchecked Sendable {
         return (suppress, beginSuppress)
     }
 
-    /// Detects periodic repetition hallucinations (a 1..12 token n-gram repeating 4+ times consecutively).
     static func hasRepetitionLoop(_ tokens: [Int]) -> Bool {
         let n = tokens.count
         guard n >= 24 else { return false }

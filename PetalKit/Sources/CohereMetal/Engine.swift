@@ -24,19 +24,15 @@ public final class Engine {
     public var profiler: Profiler?
     private let cfg: Model.Config
 
-    // sizes
     static let maxClipSeconds = 35.0
     private let maxFrames: Int, maxT1: Int, maxT2: Int, maxT3: Int, maxLen: Int
 
-    // encoder buffers
     private let audioBuf, melBuf, melStats, melTw, melBinRange, convW, sub0, sub1, sub1p, sub2, sub2p: MTLBuffer
     private let x, xn, h, qkv, ah, g, g2, enc: MTLBuffer
     private let encCosSin, decCosSin: MTLBuffer
-    // decoder buffers
     private let crossKV, crossKVW, crossKNW, xd, dqkv, dah, dq, dh, logits, cacheK, cacheV, tokens, state, indirectArgs: MTLBuffer
     /// Decoder rows fed per step at most (Kernels.metal MAX_ROWS): the first step feeds the whole prompt.
     static let maxRows = 8
-    // The decoder's matrices re-packed at load (see quantizeDecoder), and what each step needs, resolved once.
     private var packed: MTLBuffer!
     private var dec: DecoderRefs!
     private var encRefs: EncoderRefs!
@@ -167,7 +163,6 @@ public final class Engine {
     /// of 32), chosen per role: `int4` lists the roles kept at 4 bits.
     public enum Role: String, CaseIterable { case qkv, selfO = "self-o", crossQ = "cross-q", crossO = "cross-o", gateUp = "gate-up", down, head }
 
-    /// One quantised matrix in `packed`, with the pipelines that multiply by it: one token, or several (the prompt).
     private struct Mat {
         let q: Int, s: Int  // offsets of the packed weights and of the scales
         let pipeline: MTLComputePipelineState
@@ -179,7 +174,6 @@ public final class Engine {
         let multiThreads: Int
     }
 
-    /// Everything a decoder step binds, so encoding a step does no lookups.
     private struct DecoderRefs {
         struct Layer {
             let qkv, selfO, crossQ, crossO, gateUp, down: Mat
@@ -298,7 +292,6 @@ public final class Engine {
             selfAttnOneThreads: 256, selfAttnOneGroups: dc.heads)
     }
 
-    /// Pre-resolved pipelines and offsets for one encoder GEMM across the M-tile buckets.
     private enum GemmOp {
         case single(MTLComputePipelineState, tm: Int, tn: Int, sgs: Int)
         case splitK(split: MTLComputePipelineState, reduce: MTLComputePipelineState, tm: Int, tn: Int, sgs: Int, sk: Int)
@@ -317,7 +310,6 @@ public final class Engine {
         }
     }
 
-    /// Everything the encoder binds, resolved once at init so per-clip encoding does zero lookups or string allocations.
     private struct EncoderRefs {
         struct Layer {
             let normFF1, normSelfAtt, normConv, normFF2: Int
@@ -400,8 +392,6 @@ public final class Engine {
             crossKV: try gmat(nil, wBuf: crossKVW, nil, N: dc.layers * 2 * DD, K: D, epi: .store))
     }
 
-    // MARK: - public API
-
     /// Transcribes 16 kHz mono samples in [-1, 1). Pass `language` (ISO 639-1 code such as `"en"`, `"fr"`, `"es"`, or `"auto"`) or `nil` for auto-detect.
     public func transcribe(_ audio: [Float], mode: Mode = .clean, language: String? = nil) throws -> (text: String, timing: Timing) {
         let resolvedLanguage = language ?? (cfg.prompts["auto"] != nil ? "auto" : "en")
@@ -427,7 +417,6 @@ public final class Engine {
 
     private static let oneSecondOfSilence = [Float](repeating: 0, count: 16000)
 
-    /// Chunk texts join with a space, except in languages written without spaces between words.
     static func separator(_ language: String) -> String { language == "zh" || language == "ja" ? "" : " " }
 
     static let silencePeakThreshold: Float = 1e-3  // -60 dBFS
@@ -444,8 +433,6 @@ public final class Engine {
         return peak
     }
 
-    /// Detects autoregressive repetition loops (e.g. a 1–4 word phrase repeating ≥ 5 times in a row,
-    /// or a 2–8 word n-gram repeating enough to dominate the decoded window).
     public static func hasLoop(_ text: String) -> Bool {
         let words = text.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber && $0 != "'" }).map(String.init)
         guard words.count >= 10 else { return false }
@@ -477,7 +464,6 @@ public final class Engine {
         return false
     }
 
-    /// Finds the lowest-energy cut point near the midpoint of `chunk` for loop/cap recovery.
     static func quietMidpoint(_ chunk: ArraySlice<Float>, win: Int) -> Int {
         let base = chunk.startIndex, count = chunk.count
         let mid = base + count / 2
@@ -496,8 +482,6 @@ public final class Engine {
         return split
     }
 
-    /// One chunk, skipped when silent, and decoded again as two halves (split at the quietest point near the middle)
-    /// when the decoder loops or runs to its length cap without an end token.
     private func transcribeGuarded(_ chunk: ArraySlice<Float>, mode: Mode, language: String, depth: Int) throws -> (String, Timing) {
         guard Self.peakAmplitude(chunk) >= Self.silencePeakThreshold else { return ("", Timing()) }
         let (text, t, hitCap) = try transcribeChunk(chunk, mode: mode, language: language)
@@ -557,8 +541,6 @@ public final class Engine {
         return out
     }
 
-    // MARK: - one chunk
-
     private func transcribeChunk(_ audio: ArraySlice<Float>, mode: Mode, language: String) throws -> (String, Timing, Bool) {
         var timing = Timing()
         let t0 = Date()
@@ -568,7 +550,6 @@ public final class Engine {
         audio.withUnsafeBytes { _ = memcpy(audioBuf.contents(), $0.baseAddress!, $0.count) }
         timing.mel = Date().timeIntervalSince(t0)  // the copy; the features themselves are made on the GPU
 
-        // decoder state
         guard let prompt = cfg.prompts[language]?[mode.rawValue] ?? cfg.prompts["en"]?[mode.rawValue] else {
             let supported = cfg.prompts.keys.sorted().joined(separator: ", ")
             throw EngineError.badModel("unsupported language '\(language)' (exported: \(supported))")
@@ -608,7 +589,7 @@ public final class Engine {
         for c in inflight { c.waitUntilCompleted() }
         if let error = cb.error ?? inflight.compactMap(\.error).first { throw error }
         let end = Date()
-        timing.encoder = cb.gpuEndTime - cb.gpuStartTime  // GPU time of the encoder
+        timing.encoder = cb.gpuEndTime - cb.gpuStartTime
         timing.decoder = end.timeIntervalSince(t1) - timing.encoder
         let count = Int(st[0]) + 2
         let ids = (prompt.count..<min(count, maxLen)).map { Int(tok[$0]) }
@@ -617,8 +598,6 @@ public final class Engine {
         let hitCap = ids.count >= maxSteps && ids.last != cfg.eos
         return (detok.decode(ids), timing, hitCap)
     }
-
-    // MARK: - encoding helpers
 
     private enum Epi: Int32 { case store = 0, swiglu = 1, glu = 2, silu = 3, residual = 4, float = 5, argmax = 6 }
 
@@ -667,7 +646,6 @@ public final class Engine {
         }
     }
 
-    /// Every (shape, epilogue, bias) the encoder multiplies with, for compiling pipelines up front.
     private var gemmShapes: [(N: Int, K: Int, epi: Epi, bias: Bool)] {
         let D = cfg.encoder.dim, F = cfg.encoder.ffn
         return [(256, 256, .silu, true), (D, 4096, .float, true), (F, D, .swiglu, true), (D, F, .residual, true), (3 * D, D, .store, false),
@@ -790,7 +768,6 @@ public final class Engine {
 
     private func encodeEncoder(_ pass: Pass, samples: Int, T: Int, T1: Int, T2: Int, T3: Int) {
         let c = cfg.encoder, D = c.dim, F = c.ffn
-        // features
         var e = pass.begin("mel")
         e.setComputePipelineState(encRefs.melFrames)
         e.setBuffer(audioBuf, offset: 0, index: 0)
@@ -811,7 +788,6 @@ public final class Engine {
         e.setBytes(&tFrames, length: 4, index: 2)
         e.setBytes(&normEps, length: 4, index: 3)
         e.dispatchThreadgroups(MTLSize(width: 4, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1))
-        // subsampler
         e = pass.begin("sub_conv0")
         e.setComputePipelineState(encRefs.subConv0)
         e.setBuffer(melBuf, offset: 0, index: 0)
@@ -842,11 +818,9 @@ public final class Engine {
 
         var tBytes = Int32(T3)
         for l in encRefs.layers {
-            // feed-forward 1 (half step)
             rmsnorm(pass, x: x, wOff: l.normFF1, y: xn, rows: T3, D: D, eps: c.eps)
             gemm(pass, "gemm swiglu 2304x768", x: (xn, 0), mat: l.ff1Gu, out: (h, 0), M: T3, N: F, K: D)
             gemm(pass, "gemm residual 768x2304", x: (h, 0), mat: l.ff1Down, out: (x, 0), M: T3, N: D, K: F, scale: 0.5)
-            // self-attention
             rmsnorm(pass, x: x, wOff: l.normSelfAtt, y: xn, rows: T3, D: D, eps: c.eps)
             gemm(pass, "gemm store 2304x768", x: (xn, 0), mat: l.attnQkv, out: (qkv, 0), M: T3, N: 3 * D, K: D)
             normRope96(pass, buf: (qkv, 0), rows: T3, rowStride: 3 * D, qHeads: c.heads, kHeads: c.heads, qOff: 0, kOff: D,
@@ -858,7 +832,6 @@ public final class Engine {
             e.setBytes(&tBytes, length: 4, index: 2)
             e.dispatchThreadgroups(MTLSize(width: (T3 + 31) / 32, height: c.heads, depth: 1), threadsPerThreadgroup: MTLSize(width: 128, height: 1, depth: 1))
             gemm(pass, "gemm residual 768x768", x: (ah, 0), mat: l.attnO, out: (x, 0), M: T3, N: D, K: D)
-            // convolution module
             rmsnorm(pass, x: x, wOff: l.normConv, y: xn, rows: T3, D: D, eps: c.eps)
             gemm(pass, "gemm glu 768x768", x: (xn, 0), mat: l.convPw1, out: (g, 0), M: T3, N: D, K: D)
             e = pass.begin("dwconv_silu")
@@ -870,14 +843,12 @@ public final class Engine {
             e.setBytes(&tBytes, length: 4, index: 4)
             e.dispatchThreadgroups(MTLSize(width: D / 256, height: (T3 + 3) / 4, depth: 1), threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1))
             gemm(pass, "gemm residual 768x768", x: (g2, 0), mat: l.convPw2, out: (x, 0), M: T3, N: D, K: D)
-            // feed-forward 2 (half step)
             rmsnorm(pass, x: x, wOff: l.normFF2, y: xn, rows: T3, D: D, eps: c.eps)
             gemm(pass, "gemm swiglu 2304x768", x: (xn, 0), mat: l.ff2Gu, out: (h, 0), M: T3, N: F, K: D)
             gemm(pass, "gemm residual 768x2304", x: (h, 0), mat: l.ff2Down, out: (x, 0), M: T3, N: D, K: F, scale: 0.5)
         }
         rmsnorm(pass, x: x, wOff: encRefs.encOutNorm, y: enc, rows: T3, D: D, eps: c.eps)
 
-        // cross-attention keys and values for every decoder layer, once per clip (merged GEMM + fused norm/transpose into head-first layout)
         let dc = cfg.decoder, DD = dc.dim
         gemm(pass, "gemm store \(dc.layers * 2 * DD)x\(D)", x: (enc, 0), mat: encRefs.crossKV, out: (sub0, 0), M: T3, N: dc.layers * 2 * DD, K: D)
         e = pass.begin("cross_kv_norm_transpose")
@@ -892,8 +863,6 @@ public final class Engine {
         // reset the self-attention cache is unnecessary: positions are written before they are read
     }
 
-    /// GPU milliseconds per decoder step, for tuning: `idle` steps return at once (what a step costs in launches alone);
-    /// otherwise full steps over S cross-attention keys (the end token is disabled so every step runs).
     private func initIndirectArgs(idle: Bool) {
         let dc = cfg.decoder, DD = dc.dim
         let qkvN = (dc.heads + 2 * dc.kv_heads) * dc.head_dim
@@ -1025,7 +994,6 @@ public final class Engine {
                 gemv(pass, "gemv gate-up (norm)", l.gateUp, x: xd, out: dh, N: dc.ffn, K: DD, rows: rows, norm: l.mlpNorm, indirectSlot: 6, bound: &bound)
                 gemv(pass, "gemv down", l.down, x: dh, out: xd, N: DD, K: dc.ffn, rows: rows, indirectSlot: 7, bound: &bound)
             }
-            // only the last row's next token matters
             gemv(pass, "gemv head (norm)", dec.head, x: xd, xOffset: (rows - 1) * DD * 4, out: logits, N: dc.vocab, K: DD, rows: 1,
                  norm: dec.finalNorm, indirectSlot: (rows == 1 ? 8 : -1), bound: &bound)
             let e = pass.begin("dec_next")
@@ -1048,7 +1016,6 @@ public final class Engine {
         }
     }
 
-    /// Compiles every pipeline up front so the first transcription doesn't pay for it.
     private func warmPipelines(preferWideLongTiles: Bool) throws {
         for shape in gemmShapes {
             for M in [38, 75, 138, 400, 4600] {

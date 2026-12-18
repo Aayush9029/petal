@@ -4,14 +4,10 @@ import MLX
 import MLXFFT
 import MLXNN
 
-// MARK: - Compiled Elementwise & Norm Fusions
-
-/// Fused SwiGLU kernel `silu(gate) * up` (shapeless-safe, no internal slice).
 let compiledSwiGLU: @Sendable (MLXArray, MLXArray) -> MLXArray = MLX.compile(shapeless: true) { gate, up in
     silu(gate) * up
 }
 
-/// Fused SwiGLU over a concatenated `[..., 2 * hidden]` gate+up projection output.
 @inline(__always)
 func compiledSwiGLUSplit(_ gateUp: MLXArray) -> MLXArray {
     let splitIdx = gateUp.dim(-1) / 2
@@ -20,34 +16,28 @@ func compiledSwiGLUSplit(_ gateUp: MLXArray) -> MLXArray {
     return compiledSwiGLU(gate, up)
 }
 
-/// Fused residual add + RMSNorm (eps = 1e-6, Qwen3). Returns `[h, normed]`.
 let compiledAddRMSNorm1e6: @Sendable ([MLXArray]) -> [MLXArray] = MLX.compile(shapeless: true) { args in
     let h = args[0] + args[1]
     let normed = MLXFast.rmsNorm(h, weight: args[2], eps: 1e-6)
     return [h, normed]
 }
 
-/// Fused residual add + RMSNorm (eps = 1e-5, Voxtral). Returns `[h, normed]`.
 let compiledAddRMSNorm1e5: @Sendable ([MLXArray]) -> [MLXArray] = MLX.compile(shapeless: true) { args in
     let h = args[0] + args[1]
     let normed = MLXFast.rmsNorm(h, weight: args[2], eps: 1e-5)
     return [h, normed]
 }
 
-/// Fused residual add + LayerNorm (eps = 1e-5, Qwen3 audio encoder). Returns `[h, normed]`.
 let compiledAddLayerNorm1e5: @Sendable ([MLXArray]) -> [MLXArray] = MLX.compile(shapeless: true) { args in
     let h = args[0] + args[1]
     let normed = MLXFast.layerNorm(h, weight: args[2], bias: args[3], eps: 1e-5)
     return [h, normed]
 }
 
-/// Fused GELU (exact) for encoder activations.
 let compiledGelu: @Sendable (MLXArray) -> MLXArray = MLX.compile(shapeless: true) { x in
     gelu(x)
 }
 
-/// Fused power spectrum -> Whisper-style dynamic log-mel normalization (Qwen3).
-/// Inputs: `[rfftComplex, melFilters]`. Returns `[logMel]`.
 let compiledQwenMelTail: @Sendable ([MLXArray]) -> [MLXArray] = MLX.compile(shapeless: true) { args in
     let freqs = args[0]
     let filters = args[1]
@@ -61,8 +51,6 @@ let compiledQwenMelTail: @Sendable ([MLXArray]) -> [MLXArray] = MLX.compile(shap
     return [mel]
 }
 
-/// Fused power spectrum -> fixed-max log-mel normalization (Voxtral).
-/// Inputs: `[rfftComplex, melFiltersT, minValScalar]`. Returns `[logMel]` (`[nMels, nFrames]`).
 let compiledVoxtralMelTail: @Sendable ([MLXArray]) -> [MLXArray] = MLX.compile(shapeless: true) { args in
     let freqs = args[0]
     let filtersT = args[1]
@@ -80,8 +68,6 @@ let compiledVoxtralMelTail: @Sendable ([MLXArray]) -> [MLXArray] = MLX.compile(s
 struct SendableMLXArray: @unchecked Sendable {
     let value: MLXArray
 }
-
-// MARK: - Lightweight Linear & Embedding Primitives
 
 enum FastLinear: @unchecked Sendable {
     case dense(weight: MLXArray, bias: MLXArray?)
@@ -330,15 +316,12 @@ enum FastEmbedding: @unchecked Sendable {
         return .dense(weight: weight)
     }
 
-    /// Quantize a dense embedding table on GPU (e.g., FP16 -> 8-bit affine) to halve lm_head bandwidth.
     func quantizedIfDense(groupSize: Int = 64, bits: Int = 8, mode: QuantizationMode = .affine) -> FastEmbedding {
         guard case let .dense(weight) = self else { return self }
         let (qw, qs, qb) = MLX.quantized(weight, groupSize: groupSize, bits: bits, mode: mode)
         return .quantized(weight: qw, scales: qs, biases: qb, groupSize: groupSize, bits: bits, mode: mode)
     }
 }
-
-// MARK: - Preallocated Contiguous KV Cache ([B, nKvHeads, capacity, headDim])
 
 final class FastKVCache {
     var keys: MLXArray
@@ -405,13 +388,11 @@ func asyncEvalWithCaches(_ token: MLXArray, caches: [FastKVCache]) {
     asyncEval(arrays)
 }
 
-// MARK: - Cached Slaney Mel Frontend (Pure GPU)
-
 struct FastMelFrontend {
-    let window: MLXArray          // [nFft]
-    let filters: MLXArray         // [nFreqs, nMels]
-    let filtersT: MLXArray        // [nMels, nFreqs]
-    let reversePadIdx: MLXArray   // [nFft / 2] int32 reversed indices for GPU reflect pad
+    let window: MLXArray
+    let filters: MLXArray
+    let filtersT: MLXArray
+    let reversePadIdx: MLXArray
     let nFft: Int
     let hopLength: Int
 
@@ -479,7 +460,6 @@ struct FastMelFrontend {
         self.reversePadIdx = revArr
     }
 
-    /// Pure-GPU reflect padding by `nFft / 2` on both ends (falls back to general reflect for tiny clips).
     private func reflectPad(_ audio: MLXArray) -> MLXArray {
         let pad = nFft / 2
         let audioLen = audio.dim(0)
@@ -488,7 +468,6 @@ struct FastMelFrontend {
             let suffix = audio[(audioLen - pad - 1)..<(audioLen - 1)][reversePadIdx]
             return MLX.concatenated([prefix, audio, suffix], axis: 0)
         }
-        // Fallback for extremely short waveforms (< 200 samples = 12.5 ms)
         let samples = audio.asType(.float32).asArray(Float.self)
         guard !samples.isEmpty else { return MLXArray.zeros([2 * pad], type: Float.self) }
         func reflectIndex(_ idx: Int, count: Int) -> Int {
@@ -506,7 +485,6 @@ struct FastMelFrontend {
         return MLXArray(out)
     }
 
-    /// Qwen3 Whisper-style mel spectrogram `[numFrames, nMels]` in float32.
     func qwenMelSpectrogram(_ audio: MLXArray) -> MLXArray {
         let audio1D = audio.ndim > 1 ? audio.mean(axis: -1) : audio
         let padded = reflectPad(audio1D.asType(.float32))
@@ -517,7 +495,6 @@ struct FastMelFrontend {
         return compiledQwenMelTail([kept, filters])[0]
     }
 
-    /// Voxtral fixed-max log-mel spectrogram `[nMels, numFrames]` in float32.
     func voxtralMelSpectrogram(_ audio: MLXArray, globalLogMelMax: Float) -> MLXArray {
         let audio1D = audio.ndim > 1 ? audio.reshaped([-1]) : audio
         let padded = reflectPad(audio1D.asType(.float32))
@@ -532,10 +509,6 @@ struct FastMelFrontend {
     }
 }
 
-// MARK: - Fast Mono Audio Loader
-
-/// Reads a WAV/audio file directly into a 1D float32 `MLXArray` at `targetSampleRate`.
-/// Fast path reads 16 kHz mono files in a single `AVAudioPCMBuffer` without chunk copies.
 func fastLoadAudioArray(from url: URL, targetSampleRate: Int) throws -> MLXArray {
     let audioFile = try AVAudioFile(forReading: url, commonFormat: .pcmFormatFloat32, interleaved: false)
     let format = audioFile.processingFormat
@@ -557,7 +530,6 @@ func fastLoadAudioArray(from url: URL, targetSampleRate: Int) throws -> MLXArray
         return MLXArray(UnsafeBufferPointer(start: ptr, count: count))
     }
 
-    // General multi-channel / resampling path
     let capacity = AVAudioFrameCount(min(totalFrames, 65_536))
     guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: capacity) else {
         throw FastMLXError.audioReadFailed
@@ -627,11 +599,6 @@ func fastLoadAudioArray(from url: URL, targetSampleRate: Int) throws -> MLXArray
     return MLXArray(UnsafeBufferPointer(start: outPtr, count: outCount))
 }
 
-// MARK: - Balanced Low-Energy Audio Chunking
-
-/// Splits audio longer than `maxChunkDuration` into `ceil(duration / maxChunkDuration)`
-/// evenly balanced chunks cut at local minimum-energy (silence) boundaries.
-/// Equalizing chunk lengths maximizes batched GPU decode efficiency (minimizes `max(chunkLen)`).
 func splitAudioBalanced(
     _ audio: MLXArray,
     sampleRate: Int = 16000,
@@ -714,20 +681,15 @@ func splitAudioBalanced(
     return chunks
 }
 
-// MARK: - Wired Memory Ticket Helper
-
 enum MLXMemoryTuning {
     private static let policy = WiredSumPolicy(id: UUID(uuidString: "A4B7C2D1-8E3F-4B9A-9C12-7F6E5D4C3B2A")!)
 
-    /// Acquire a wired memory ticket sized for the loaded model so Metal keeps weights resident.
     static func makeWiredTicket(bytes: Int) -> WiredMemoryTicket {
         let maxRec = GPU.maxRecommendedWorkingSetBytes() ?? (4 * 1024 * 1024 * 1024)
         let target = min(bytes, Int(Double(maxRec) * 0.75))
         return WiredMemoryTicket(size: max(0, target), policy: policy, manager: .shared, kind: .active)
     }
 }
-
-// MARK: - Errors
 
 enum FastMLXError: LocalizedError {
     case missingWeight(String)

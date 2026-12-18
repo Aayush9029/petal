@@ -4,11 +4,6 @@ import MLXAudioSTT
 import MLXNN
 import Tokenizers
 
-// MARK: - Fast Byte-Level BPE Tokenizer for Qwen3-ASR
-
-/// Ultra-fast decode-oriented Qwen2/3 tokenizer.
-/// Scans `vocab.json` raw UTF-8 bytes in ~3-5 ms with zero `String` allocations at load time,
-/// decoding only the ~50-200 tokens actually emitted during transcription.
 final class FastQwen3Tokenizer {
     private let vocabData: Data
     private let tokenRanges: [(offset: Int, length: Int)]
@@ -41,7 +36,6 @@ final class FastQwen3Tokenizer {
         return map
     }()
 
-    /// Slices the `"added_tokens": [...]` JSON array out of `tokenizer.json` without parsing the full multi-megabyte vocab map.
     private static func extractAddedTokensArray(from data: Data) -> Data? {
         let key = Data("\"added_tokens\"".utf8)
         guard let keyRange = data.range(of: key) else { return nil }
@@ -112,7 +106,6 @@ final class FastQwen3Tokenizer {
         let data = try Data(contentsOf: vocabURL)
         self.vocabData = data
 
-        // Single linear UTF-8 byte scan over flat JSON object `{ "tok": id, ... }`
         var ranges = [(Int, Int)](repeating: (0, 0), count: 152_000)
         var maxId = loadedAdded.keys.max() ?? 0
 
@@ -122,14 +115,13 @@ final class FastQwen3Tokenizer {
             var i = 0
 
             while i < count {
-                // Find opening quote of next JSON string key
                 while i < count && ptr[i] != 0x22 { i += 1 }
                 guard i < count else { break }
                 let strStart = i + 1
                 i = strStart
                 while i < count {
                     let b = ptr[i]
-                    if b == 0x5C { // backslash escape
+                    if b == 0x5C {
                         i += 2
                         continue
                     }
@@ -140,7 +132,6 @@ final class FastQwen3Tokenizer {
                 let strLen = i - strStart
                 i += 1
 
-                // Skip colon and whitespace until integer token ID
                 while i < count && (ptr[i] < 0x30 || ptr[i] > 0x39) { i += 1 }
                 guard i < count else { break }
                 var id = 0
@@ -163,7 +154,6 @@ final class FastQwen3Tokenizer {
 
     private func decodeJSONString(offset: Int, length: Int) -> String {
         guard length > 0 else { return "" }
-        // Fast path: no backslash escapes in the raw JSON slice
         let hasEscape = vocabData.withUnsafeBytes { rawBuf -> Bool in
             guard let ptr = rawBuf.bindMemory(to: UInt8.self).baseAddress else { return false }
             for i in offset..<(offset + length) where ptr[i] == 0x5C { return true }
@@ -172,7 +162,6 @@ final class FastQwen3Tokenizer {
         if !hasEscape {
             return String(decoding: vocabData[offset..<(offset + length)], as: UTF8.self)
         }
-        // Quoted JSON string decode handles \uXXXX + surrogate pairs exactly
         var quoted = Data(capacity: length + 2)
         quoted.append(0x22)
         quoted.append(vocabData[offset..<(offset + length)])
@@ -181,7 +170,6 @@ final class FastQwen3Tokenizer {
     }
 
     func tokenId(for vocabPiece: String) -> Int? {
-        // Rare path: only used when caller passes an explicit language override
         let needle = Array(vocabPiece.utf8)
         let nLen = needle.count
         for (id, range) in tokenRanges.enumerated() where range.length == nLen {
@@ -228,8 +216,6 @@ final class FastQwen3Tokenizer {
         return tok.encode(text: text)
     }
 }
-
-// MARK: - Qwen3 Audio Encoder (Native BF16 + Fused QKV + Compiled Norms/GELU)
 
 private struct FastQwen3EncoderLayer {
     let selfAttnLNWeight: MLXArray
@@ -323,7 +309,6 @@ private final class FastQwen3AudioEncoder {
 
         self.convOut = try FastLinear.load(prefix: "audio_tower.conv_out", from: weights, groupSize: 64, bits: 8, mode: .affine)
 
-        // Precompute sinusoidal positional embedding directly in encoder weight dtype (bfloat16)
         let channels = config.dModel
         let logInc = log(Float(10000.0)) / Float(channels / 2 - 1)
         let invTimescales = MLX.exp(-logInc * MLXArray(0..<(channels / 2)).asType(.float32))
@@ -394,15 +379,12 @@ private final class FastQwen3AudioEncoder {
         return normed
     }
 
-    /// Batch-encode multiple chunks' mel spectrograms `[numFrames_b, nMels]` together:
-    /// runs a single batched Conv2d pass across all chunks and a single batched 24-layer
-    /// transformer pass across all full 104-token windows (100% bit-exact with single-chunk encode).
     func encodeBatch(_ melSpecs: [MLXArray]) -> [MLXArray] {
         if melSpecs.count == 1 {
             return [encode(melFrames: melSpecs[0])]
         }
 
-        let chunkSize = nWindow * 2  // 100
+        let chunkSize = nWindow * 2
         let chunksPerWindow = max(1, nWindowInfer / chunkSize)
         var allPaddedConvChunks: [MLXArray] = []
         var chunkCountsPerItem: [Int] = []
@@ -413,7 +395,7 @@ private final class FastQwen3AudioEncoder {
         for melFrames in melSpecs {
             let nFrames = melFrames.dim(0)
             let nMels = melFrames.dim(1)
-            let feat = melFrames.asType(dtype).transposed(1, 0)  // [nMels, nFrames]
+            let feat = melFrames.asType(dtype).transposed(1, 0)
             let numChunks = (nFrames + chunkSize - 1) / chunkSize
             let padFrames = numChunks * chunkSize - nFrames
             let paddedFeat = padFrames > 0
@@ -422,7 +404,7 @@ private final class FastQwen3AudioEncoder {
             let convChunks = paddedFeat
                 .reshaped(nMels, numChunks, chunkSize)
                 .transposed(1, 0, 2)
-                .expandedDimensions(axis: -1)  // [numChunks, nMels, chunkSize, 1]
+                .expandedDimensions(axis: -1)
             allPaddedConvChunks.append(convChunks)
             chunkCountsPerItem.append(numChunks)
 
@@ -431,7 +413,6 @@ private final class FastQwen3AudioEncoder {
             lastValidLens.append((0..<3).reduce(lastIn) { len, _ in (len + 1) / 2 })
         }
 
-        // Single batched Conv2d stem across ALL audio chunks
         var x = MLX.concatenated(allPaddedConvChunks, axis: 0)
         let totalConvChunks = x.dim(0)
         x = compiledGelu(MLX.conv2d(x, conv1W, stride: .init((2, 2)), padding: .init((1, 1))) + conv1B)
@@ -444,8 +425,7 @@ private final class FastQwen3AudioEncoder {
         x = x.transposed(0, 2, 3, 1).reshaped(totalConvChunks, t, c * f)
         x = convOut(x) + posEmb[0..<t].expandedDimensions(axis: 0)
 
-        // Extract per-item valid sequences and group all windows by exact length for batched Transformer
-        let fullWindowTokens = chunksPerWindow * t  // 104
+        let fullWindowTokens = chunksPerWindow * t
         var windowsByLen: [Int: [(item: Int, winIdx: Int, data: MLXArray)]] = [:]
         var itemWindowCounts = [Int](repeating: 0, count: melSpecs.count)
 
@@ -480,12 +460,11 @@ private final class FastQwen3AudioEncoder {
             itemWindowCounts[itemIdx] = wIdx
         }
 
-        // Process each length group in one batched 24-layer Transformer pass + proj1/proj2
         var perItemWindows = itemWindowCounts.map { [MLXArray?](repeating: nil, count: $0) }
         for (_, group) in windowsByLen {
-            let batch = MLX.stacked(group.map(\.data), axis: 0)  // [G, wLen, dModel]
+            let batch = MLX.stacked(group.map(\.data), axis: 0)
             var out = runTransformerBatch(batch)
-            out = proj2(compiledGelu(proj1(out)))  // [G, wLen, outputDim]
+            out = proj2(compiledGelu(proj1(out)))
             for (j, entry) in group.enumerated() {
                 perItemWindows[entry.item][entry.winIdx] = out[j]
             }
@@ -497,15 +476,13 @@ private final class FastQwen3AudioEncoder {
         }
     }
 
-    /// Encode mel spectrogram `[numFrames, nMels]` directly in native encoder dtype (BF16).
-    /// Returns `[numTokens, outputDim]`.
     func encode(melFrames: MLXArray) -> MLXArray {
         let nFrames = melFrames.dim(0)
         let nMels = melFrames.dim(1)
-        let chunkSize = nWindow * 2  // 100
+        let chunkSize = nWindow * 2
 
         // Cast mel spectrogram to BF16 once before Conv2d (eliminates F32 promotion across the entire encoder).
-        let feat = melFrames.asType(dtype).transposed(1, 0)  // [nMels, nFrames]
+        let feat = melFrames.asType(dtype).transposed(1, 0)
         let numChunks = (nFrames + chunkSize - 1) / chunkSize
         let totalPaddedFrames = numChunks * chunkSize
         let padFrames = totalPaddedFrames - nFrames
@@ -516,25 +493,21 @@ private final class FastQwen3AudioEncoder {
             paddedFeat = feat
         }
 
-        // Zero-copy reshape into [numChunks, nMels, chunkSize, 1]
         var x = paddedFeat
             .reshaped(nMels, numChunks, chunkSize)
             .transposed(1, 0, 2)
             .expandedDimensions(axis: -1)
 
-        // 3x Conv2d stride 2, padding 1 + bias + GELU
         x = compiledGelu(MLX.conv2d(x, conv1W, stride: .init((2, 2)), padding: .init((1, 1))) + conv1B)
         x = compiledGelu(MLX.conv2d(x, conv2W, stride: .init((2, 2)), padding: .init((1, 1))) + conv2B)
         x = compiledGelu(MLX.conv2d(x, conv3W, stride: .init((2, 2)), padding: .init((1, 1))) + conv3B)
 
-        // [numChunks, f, t, c] -> [numChunks, t, c*f]
         let f = x.dim(1)
         let t = x.dim(2)
         let c = x.dim(3)
         x = x.transposed(0, 2, 3, 1).reshaped(numChunks, t, c * f)
         x = convOut(x) + posEmb[0..<t].expandedDimensions(axis: 0)
 
-        // Valid lengths per chunk: all chunks except possibly the last have full length `t` (13).
         let remainder = nFrames % chunkSize
         let lastChunkInputLen = remainder == 0 ? chunkSize : remainder
         let lastValidLen = (0..<3).reduce(lastChunkInputLen) { len, _ in (len + 1) / 2 }
@@ -552,7 +525,7 @@ private final class FastQwen3AudioEncoder {
 
         let totalTokens = hiddenStates.dim(0)
         let chunksPerWindow = max(1, nWindowInfer / chunkSize)
-        let fullWindowTokens = chunksPerWindow * t  // 8 * 13 = 104
+        let fullWindowTokens = chunksPerWindow * t
         let numFullWindows = totalTokens / fullWindowTokens
         let tailTokens = totalTokens % fullWindowTokens
 
@@ -564,8 +537,6 @@ private final class FastQwen3AudioEncoder {
             let tailBatch = hiddenStates.expandedDimensions(axis: 0)
             out = runTransformerBatch(tailBatch).squeezed(axis: 0)
         } else {
-            // Unify full + tail windows into one batched 24-layer pass with a boolean key mask
-            // so padded tail positions receive zero attention weight without reading encoder weights twice.
             let numWindows = numFullWindows + 1
             let padTokens = fullWindowTokens - tailTokens
             let paddedHidden = MLX.padded(
@@ -582,13 +553,10 @@ private final class FastQwen3AudioEncoder {
             out = encoded.reshaped(numWindows * fullWindowTokens, dModel)[0..<totalTokens]
         }
 
-        // Post-processing (ln_post was already fused into the final encoder layer's residual+LayerNorm!)
         out = compiledGelu(proj1(out))
         return proj2(out)
     }
 }
-
-// MARK: - Qwen3 Text Decoder (Fused QKV + Fused Gate/Up + Fused Add+RMSNorm + Compiled Micro-ops)
 
 private struct FastQwen3DecoderLayer: @unchecked Sendable {
     let inputNormW: MLXArray
@@ -685,8 +653,6 @@ private struct FastQwen3DecoderLayer: @unchecked Sendable {
     }
 }
 
-// MARK: - FastQwen3ASREngine
-
 final class FastQwen3ASREngine: @unchecked Sendable {
     let config: Qwen3ASRConfig
     private let melFrontend: FastMelFrontend
@@ -697,13 +663,11 @@ final class FastQwen3ASREngine: @unchecked Sendable {
     private let lmHead: FastLinear?
     private let tokenizer: FastQwen3Tokenizer
 
-    // Precomputed prompt embeddings for the default no-context, auto-language case
     private let defaultPrefixEmbeds: MLXArray
     private let defaultSuffixEmbeds: MLXArray
     private let defaultPrefixLen: Int
     private let defaultSuffixLen: Int
 
-    // Compiled L=1 decode segments (entry -> N-1 bridges -> exit) with static shapes
     private let compiledEntry: @Sendable ([MLXArray]) -> [MLXArray]
     private let compiledBridges: [@Sendable ([MLXArray]) -> [MLXArray]]
     private let compiledExit: @Sendable ([MLXArray]) -> [MLXArray]
@@ -740,7 +704,6 @@ final class FastQwen3ASREngine: @unchecked Sendable {
             sampleRate: 16000, nFft: 400, hopLength: 160, nMels: config.audioConfig.numMelBins
         )
 
-        // Load safetensors
         let files = try FileManager.default.contentsOfDirectory(at: modelDir, includingPropertiesForKeys: nil)
         let safetensors = files.filter { $0.pathExtension == "safetensors" }
         var rawWeights: [String: MLXArray] = [:]
@@ -753,7 +716,6 @@ final class FastQwen3ASREngine: @unchecked Sendable {
             rawWeights.merge(shard) { _, new in new }
         }
 
-        // Sanitize weight keys
         let isFormatted = !rawWeights.keys.contains { $0.hasPrefix("thinker.") }
         var weights: [String: MLXArray] = [:]
         weights.reserveCapacity(rawWeights.count)
@@ -835,7 +797,6 @@ final class FastQwen3ASREngine: @unchecked Sendable {
             self.lmHead = try FastLinear.load(prefix: "lm_head", from: weights, groupSize: groupSize, bits: bits, mode: mode)
         }
 
-        // Precompute default prompt prefix & suffix embeddings once:
         // <|im_start|>system\n<|im_end|>\n<|im_start|>user\n<|audio_start|>
         let prefixIds: [Int32] = [151644, 8948, 198, 151645, 198, 151644, 872, 198, Int32(config.audioStartTokenId)]
         // <|audio_end|><|im_end|>\n<|im_start|>assistant\n
@@ -855,14 +816,11 @@ final class FastQwen3ASREngine: @unchecked Sendable {
         if let lmHead { toEval.append(contentsOf: lmHead.arrays) }
         eval(toEval)
 
-        // Build shape-cached compiled L=1 decode segments (entry, N-1 bridges, exit).
-        // Cached per batch size B (B=1 traced during warmup; larger B cached on first multi-chunk decode).
         // Using shape-specialized compile enables MLX.split over fused QKV and Gate+Up projections.
         let embRef = self.embedTokens
         let layer0 = builtLayers[0]
         let rmsEps = tc.rmsNormEps
         self.compiledEntry = MLX.compile { args in
-            // args: [tokenIds [B, 1], posOffset [B] int32]
             let residual = embRef.embed(args[0])
             let posOffset = args[1]
             let normed = MLXFast.rmsNorm(residual, weight: layer0.inputNormW, eps: rmsEps)
@@ -883,7 +841,6 @@ final class FastQwen3ASREngine: @unchecked Sendable {
             let cur = builtLayers[i]
             let nxt = builtLayers[i + 1]
             bridges.append(MLX.compile { args in
-                // args: [residual [B, 1, D], attnOut [B, H, 1, Dh], posOffset [B] int32]
                 let residual = args[0]
                 let attn = args[1].transposed(0, 2, 1, 3).flattened(start: 2, end: 3)
                 let posOffset = args[2]
@@ -910,7 +867,6 @@ final class FastQwen3ASREngine: @unchecked Sendable {
         let finalW = SendableMLXArray(value: self.finalNormW)
         let lmHeadRef = self.lmHead
         self.compiledExit = MLX.compile { args in
-            // args: [residual [B, 1, D], attnOut [B, H, 1, Dh]]
             let residual = args[0]
             let attn = args[1].transposed(0, 2, 1, 3).flattened(start: 2, end: 3)
             let h = residual + lastLayer.oProj(attn)
@@ -924,7 +880,6 @@ final class FastQwen3ASREngine: @unchecked Sendable {
         }
     }
 
-    /// Minimal warmup that compiles all encoder, prefill, and B=1 decode Metal shaders.
     func warmup() async {
         _ = await wiredTicket.start()
         let tinyAudio = MLXArray.zeros([3200], dtype: .float32)
@@ -934,8 +889,6 @@ final class FastQwen3ASREngine: @unchecked Sendable {
     func releaseMemory() async {
         _ = await wiredTicket.end()
     }
-
-    // MARK: - Public Transcription API
 
     func transcribe(url: URL, language: String?) async throws -> String {
         let audio = try fastLoadAudioArray(from: url, targetSampleRate: 16000)
@@ -960,8 +913,6 @@ final class FastQwen3ASREngine: @unchecked Sendable {
             return text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         }
 
-        // Batch all chunks concurrently through the decoder!
-        // Balanced splitting equalizes chunk durations, minimizing max(decodeSteps) across the batch.
         let texts = try await transcribeBatchedChunks(
             chunks: chunks,
             language: forcedLanguage,
@@ -971,8 +922,6 @@ final class FastQwen3ASREngine: @unchecked Sendable {
             .split(whereSeparator: \.isWhitespace)
             .joined(separator: " ")
     }
-
-    // MARK: - Core Inference
 
     @inline(__always)
     private func projectLogits(_ lastHidden: MLXArray) -> MLXArray {
@@ -1087,11 +1036,9 @@ final class FastQwen3ASREngine: @unchecked Sendable {
         language: String?,
         maxTokens: Int
     ) async throws -> String {
-        // 1. Pure-GPU Mel Spectrogram -> BF16 Audio Encoder
         let melSpec = melFrontend.qwenMelSpectrogram(audio)
         let audioFeatures = audioEncoder.encode(melFrames: melSpec)
 
-        // 2. Direct prompt embedding splice (zero BPE tokenization of audio_pad, zero CPU sync!)
         let suffix = try await suffixEmbeds(for: language)
         let inputsEmbeds = MLX.concatenated(
             [defaultPrefixEmbeds, audioFeatures.expandedDimensions(axis: 0), suffix],
@@ -1099,7 +1046,6 @@ final class FastQwen3ASREngine: @unchecked Sendable {
         )
         let totalPromptTokens = inputsEmbeds.dim(1)
 
-        // 3. Allocate contiguous KV caches (incremental 256-step growth avoids oversized copies)
         let tc = config.textConfig
         let caches = (0..<tc.numHiddenLayers).map { _ in
             FastKVCache(
@@ -1110,7 +1056,6 @@ final class FastQwen3ASREngine: @unchecked Sendable {
             )
         }
 
-        // 4. Single-pass prefill (chunked only if > 2048), projecting ONLY the final token through lm_head!
         let prefillStepSize = 2048
         var processed = 0
         var lastHidden: MLXArray!
@@ -1132,7 +1077,6 @@ final class FastQwen3ASREngine: @unchecked Sendable {
         var currentTokenArr = firstLogits[0..., 0, 0...].argMax(axis: -1).reshaped(1, 1)
         asyncEvalWithCaches(currentTokenArr, caches: caches)
 
-        // 5. True double-buffered GPU/CPU pipelined autoregressive decode loop
         var generatedTokens: [Int] = []
         generatedTokens.reserveCapacity(128)
 
@@ -1170,8 +1114,6 @@ final class FastQwen3ASREngine: @unchecked Sendable {
         return parseGeneratedChunk(decodedText, forcedLanguage: language)
     }
 
-    /// Batched multi-chunk transcription for >30s audio.
-    /// Left-pads shorter chunks so every chunk runs in lockstep with exact per-chunk RoPE offsets and masks.
     private func transcribeBatchedChunks(
         chunks: [MLXArray],
         language: String?,
@@ -1180,7 +1122,6 @@ final class FastQwen3ASREngine: @unchecked Sendable {
         let B = chunks.count
         let suffix = try await suffixEmbeds(for: language)
 
-        // 1. Batch-encode all chunks' mel spectrograms through the BF16 audio encoder in one pass
         let melSpecs = chunks.map { melFrontend.qwenMelSpectrogram($0) }
         let encodedAudioList = audioEncoder.encodeBatch(melSpecs)
 
@@ -1203,8 +1144,6 @@ final class FastQwen3ASREngine: @unchecked Sendable {
         let dtype = defaultPrefixEmbeds.dtype
         let tc = config.textConfig
 
-        // 2. Native-length `.causal` prefill per chunk (zero wasted left-pad prefill compute & zero
-        // intermediate 512-slot KV allocations!), then assemble left-padded batched KV caches.
         var perChunkKeys: [[MLXArray]] = []
         var perChunkValues: [[MLXArray]] = []
         var lastHiddens: [MLXArray] = []
@@ -1219,7 +1158,6 @@ final class FastQwen3ASREngine: @unchecked Sendable {
             perChunkValues.append(prefill.values)
         }
 
-        // Assemble left-padded batched KV caches [B, nKvHeads, cap, headDim]
         let batchedCap = max(256, ((maxPromptLen + 160 + 255) / 256) * 256)
         let caches: [FastKVCache] = (0..<tc.numHiddenLayers).map { layerIdx in
             let cache = FastKVCache(
@@ -1255,12 +1193,11 @@ final class FastQwen3ASREngine: @unchecked Sendable {
         perChunkKeys.removeAll(keepingCapacity: false)
         perChunkValues.removeAll(keepingCapacity: false)
 
-        let lastHidden = MLX.concatenated(lastHiddens, axis: 0)  // [B, 1, hiddenDim]
-        let firstLogits = projectLogits(lastHidden)  // [B, 1, vocab]
+        let lastHidden = MLX.concatenated(lastHiddens, axis: 0)
+        let firstLogits = projectLogits(lastHidden)
         var currentTokensArr = firstLogits[0..., 0, 0...].argMax(axis: -1).reshaped(B, 1)
         asyncEvalWithCaches(currentTokensArr, caches: caches)
 
-        // Precompute reusable left-pad mask [B, 1, 1, maskCap] once (just slice per step!)
         var maskCap = batchedCap
         func buildPadMask(padLens currentPadLens: [Int], capacity: Int) -> MLXArray {
             let padArr = MLXArray(currentPadLens.map(Int32.init)).reshaped(currentPadLens.count, 1, 1, 1)
@@ -1271,7 +1208,6 @@ final class FastQwen3ASREngine: @unchecked Sendable {
         var fullPadMask = buildPadMask(padLens: activePadLens, capacity: maskCap)
         var activePromptLens = MLXArray(promptLens.map(Int32.init))
 
-        // 5. Batched pipelined AR decode loop with dynamic active-batch compaction
         var allTokens = [[Int]](repeating: [], count: B)
         var activeOrigIdx = Array(0..<B)
 
@@ -1323,8 +1259,6 @@ final class FastQwen3ASREngine: @unchecked Sendable {
             if keepSlots.isEmpty { break }
             guard var next = nextHolder else { break }
 
-            // Compact the active batch whenever any chunk finishes so remaining steps run at smaller B
-            // (shape-cached per active batch size B).
             if keepSlots.count < currentB {
                 let keepIdx = MLXArray(keepSlots.map(Int32.init))
                 next = next[keepIdx]
@@ -1344,8 +1278,6 @@ final class FastQwen3ASREngine: @unchecked Sendable {
             parseGeneratedChunk(tokenizer.decode(tokens: toks), forcedLanguage: language)
         }
     }
-
-    // MARK: - Language Parsing (exact match with Qwen3ASRModel)
 
     private func normalizeLanguageName(_ language: String?) -> String? {
         guard let raw = language?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {

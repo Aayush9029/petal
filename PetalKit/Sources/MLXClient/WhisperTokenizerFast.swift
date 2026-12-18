@@ -1,9 +1,5 @@
 import Foundation
 
-/// Lightweight byte-level BPE decoder for Whisper Large V3 `tokenizer.json`.
-///
-/// Only parses the vocab and added tokens needed for decoding and language/special token lookup,
-/// avoiding the expensive BPE merge table construction required for encoding.
 struct WhisperTokenizerFast: Sendable {
     static let eotToken = 50257
     static let sotToken = 50258
@@ -18,7 +14,6 @@ struct WhisperTokenizerFast: Sendable {
     static let timestampBeginToken = 50365
     static let vocabSize = 51866
 
-    /// Pre-decoded raw UTF-8 bytes for each vocab token ID (`0..<50257`).
     private let tokenBytes: [[UInt8]]
     let languageCodeToToken: [String: Int]
     let tokenToLanguageCode: [Int: String]

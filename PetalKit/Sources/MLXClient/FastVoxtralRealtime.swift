@@ -3,10 +3,6 @@ import MLX
 import MLXAudioSTT
 import MLXNN
 
-// MARK: - Fast Byte-Scanning Tekken Tokenizer
-
-/// Scans `tekken.json` directly on raw UTF-8 bytes in ~3-5 ms (vs ~500 ms for `JSONDecoder`)
-/// and base64-decodes only the tokens actually emitted during transcription.
 final class FastTekkenTokenizer {
     private let fileData: Data
     private let vocabRanges: [(offset: Int, length: Int)]
@@ -68,14 +64,12 @@ final class FastTekkenTokenizer {
                 return hasDigit ? (val, i) : nil
             }
 
-            // 1. Parse default_num_special_tokens from the header
             let specialKey = Array("\"default_num_special_tokens\"".utf8)
             if let pos = findBytes(specialKey, from: 0),
                let parsed = parseInt(from: pos + specialKey.count) {
                 parsedNSpecial = parsed.value
             }
 
-            // 2. Locate "vocab" array and scan every "token_bytes" base64 value until "special_tokens"
             let vocabKey = Array("\"vocab\"".utf8)
             let specialTokensKey = Array("\"special_tokens\"".utf8)
             let tokenBytesKey = Array("\"token_bytes\"".utf8)
@@ -91,7 +85,6 @@ final class FastTekkenTokenizer {
                     break
                 }
                 var i = keyPos + tbLen
-                // Skip whitespace and colon until opening quote
                 while i < specialStart && ptr[i] != 0x22 { i += 1 }
                 guard i < specialStart else { break }
                 let strStart = i + 1
@@ -102,7 +95,6 @@ final class FastTekkenTokenizer {
                 cursor = i + 1
             }
 
-            // 3. Parse special_tokens ranks (only ~1000 entries at the end of file)
             if specialStart < count {
                 let audioKey = Array("\"audio\"".utf8)
                 let specialEnd = findBytes(audioKey, from: specialStart) ?? count
@@ -147,8 +139,6 @@ final class FastTekkenTokenizer {
         return String(decoding: out, as: UTF8.self)
     }
 }
-
-// MARK: - Voxtral Audio Encoder (Fused QKV + Fused W1/W3 + MLXFast.RoPE + Fused Add+RMSNorm)
 
 private struct FastVoxtralEncoderLayer {
     let attnNormW: MLXArray
@@ -349,7 +339,6 @@ private final class FastVoxtralEncoder {
         return all
     }
 
-    /// Run the conv stem on mel `[nMels, nFrames]` -> `[convLen, dim]`.
     func convStem(_ mel: MLXArray) -> MLXArray {
         var x = mel.asType(dtype).transposed(1, 0).expandedDimensions(axis: 0)
         x = MLX.padded(x, widths: [IntOrPair(0), IntOrPair((2, 0)), IntOrPair(0)])
@@ -365,8 +354,6 @@ private final class FastVoxtralEncoder {
         return x
     }
 
-    /// Encode multiple balanced chunks in micro-batches (<= 4 chunks at a time) so GPU stays
-    /// saturated while keeping encoder activation/KV memory bounded in cache.
     func encodeBatch(_ mels: [MLXArray]) -> [(adapterOut: MLXArray, nAudioTotal: Int)] {
         let convOuts = mels.map { convStem($0) }
         let maxEncBatch = 4
@@ -403,7 +390,7 @@ private final class FastVoxtralEncoder {
                     padded.append(c)
                 }
             }
-            let batchedIn = MLX.stacked(padded, axis: 0)  // [B, maxConvLen, dim]
+            let batchedIn = MLX.stacked(padded, axis: 0)
             let offsets = MLXArray([Int32](repeating: 0, count: B))
             var residual = batchedIn
             var normed = MLXFast.rmsNorm(residual, weight: layers[0].attnNormW, eps: config.normEps)
@@ -430,7 +417,6 @@ private final class FastVoxtralEncoder {
         }
 
         if B > 1 && maxConvLen > sw && maxConvLen <= sw * 2 {
-            // 2 batched passes for all B chunks: Pass 1 = [B, sw, dim], Pass 2 = [B, maxTailLen, dim]
             let maxTailLen = maxConvLen - sw
             let saveTailCount = sw - maxTailLen
             var headList: [MLXArray] = []
@@ -456,7 +442,7 @@ private final class FastVoxtralEncoder {
                 }
             }
 
-            let headIn = MLX.stacked(headList, axis: 0)  // [B, sw, dim]
+            let headIn = MLX.stacked(headList, axis: 0)
             let offsets0 = MLXArray([Int32](repeating: 0, count: B))
             var res0 = headIn
             var norm0 = MLXFast.rmsNorm(res0, weight: layers[0].attnNormW, eps: config.normEps)
@@ -490,7 +476,6 @@ private final class FastVoxtralEncoder {
                 norm0 = end[1]
             }
 
-            // Pass 2: batched tail [B, maxTailLen, dim]
             let tailIn = MLX.stacked(tailList, axis: 0)
             let offsets1 = MLXArray([Int32](repeating: Int32(sw), count: B))
             var res1 = tailIn
@@ -514,7 +499,7 @@ private final class FastVoxtralEncoder {
                 norm1 = end[1]
             }
 
-            let merged = MLX.concatenated([norm0, norm1], axis: 1)  // [B, maxConvLen, dim]
+            let merged = MLX.concatenated([norm0, norm1], axis: 1)
             let maxDsLen = maxConvLen / ds
             var proj = merged[0..., 0..<(maxDsLen * ds), 0...].reshaped(B, maxDsLen, config.dim * ds)
             proj = proj2(compiledGelu(proj0(proj)))
@@ -524,7 +509,6 @@ private final class FastVoxtralEncoder {
             }
         }
 
-        // Fallback for >2*slidingWindow chunks
         return convOuts.map { x in
             let seqLen = x.dim(0)
             let nAudioTotal = seqLen / ds
@@ -536,7 +520,6 @@ private final class FastVoxtralEncoder {
         }
     }
 
-    /// Encode mel `[nMels, nFrames]` -> `(adapterOut [nAudioTotal, decoderDim], nAudioTotal)`.
     func encode(_ mel: MLXArray) -> (adapterOut: MLXArray, nAudioTotal: Int) {
         let x = convStem(mel)
 
@@ -618,7 +601,6 @@ private final class FastVoxtralEncoder {
         let fullEncoded = normed.reshaped(fullFrames, config.dim)
         guard tailLen > 0 else { return fullEncoded }
 
-        // Encode trailing partial chunk attending over the last chunk's trailing `sw - tailLen` keys
         var tailRes = convOut[fullFrames..<seqLen, 0...]
         var tailNorm = MLXFast.rmsNorm(tailRes, weight: layers[0].attnNormW, eps: config.normEps)
         for i in 0..<layers.count {
@@ -639,15 +621,12 @@ private final class FastVoxtralEncoder {
     }
 }
 
-// MARK: - Voxtral 26-Layer Decoder (Fused QKV + Fused W1/W3 + Folded AdaRMSNorm + MLXFast.RoPE)
-
 private struct FastVoxtralDecoderLayer: @unchecked Sendable {
     let attnNormW: MLXArray
     let wq: FastLinear
     let wk: FastLinear
     let wv: FastLinear
     let wo: FastLinear
-    /// Already has `(1.0 + adaScale)` folded into `ffn_norm.weight` for the fixed transcription delay!
     let foldedFFNNormW: MLXArray
     let w1: FastLinear
     let w3: FastLinear
@@ -730,8 +709,6 @@ private struct FastVoxtralDecoderLayer: @unchecked Sendable {
     }
 }
 
-// MARK: - FastVoxtralRealtimeEngine
-
 final class FastVoxtralRealtimeEngine: @unchecked Sendable {
     let config: VoxtralRealtimeConfig
     private let melFrontend: FastMelFrontend
@@ -743,7 +720,6 @@ final class FastVoxtralRealtimeEngine: @unchecked Sendable {
     private let promptTextEmbeds: MLXArray
     private let promptLength: Int
     private let nDelay: Int
-    // Compiled static-shape L=1 decode segments
     private let compiledEntry: @Sendable ([MLXArray]) -> [MLXArray]
     private let compiledBridges: [@Sendable ([MLXArray]) -> [MLXArray]]
     private let compiledExit: @Sendable ([MLXArray]) -> [MLXArray]
@@ -769,7 +745,6 @@ final class FastVoxtralRealtimeEngine: @unchecked Sendable {
         let config = try JSONDecoder().decode(VoxtralRealtimeConfig.self, from: configData)
         self.config = config
 
-        // Parse quantization config
         struct QuantRoot: Decodable {
             struct Q: Decodable {
                 let group_size: Int?
@@ -791,7 +766,6 @@ final class FastVoxtralRealtimeEngine: @unchecked Sendable {
             sampleRate: a.samplingRate, nFft: a.windowSize, hopLength: a.hopLength, nMels: a.numMelBins
         )
 
-        // Load safetensors
         let files = try FileManager.default.contentsOfDirectory(at: modelDir, includingPropertiesForKeys: nil)
         let safetensors = files.filter { $0.pathExtension == "safetensors" }
         var rawWeights: [String: MLXArray] = [:]
@@ -820,7 +794,6 @@ final class FastVoxtralRealtimeEngine: @unchecked Sendable {
             self.tokEmbeddings = loadedEmb
         }
 
-        // Precompute fixed time conditioning embedding & fold (1 + adaScale) into ffn_norm.weight!
         let delayTokens = Self.numDelayTokens(config.transcriptionDelayMs)
         self.nDelay = delayTokens
         self.promptLength = 1 + config.nLeftPadTokens + delayTokens
@@ -891,7 +864,6 @@ final class FastVoxtralRealtimeEngine: @unchecked Sendable {
         }
         self.decoderNormW = decNormW
 
-        // Precompute constant prompt text embeddings [promptLength, dim]
         let promptIds = [config.bosTokenId] + Array(
             repeating: config.streamingPadTokenId,
             count: config.nLeftPadTokens + delayTokens
@@ -906,13 +878,10 @@ final class FastVoxtralRealtimeEngine: @unchecked Sendable {
         for layer in decoderLayers { toEval.append(contentsOf: layer.arrays) }
         eval(toEval)
 
-        // Build shapeless-compiled L=1 decode segments traced ONCE during warmup (B=1)
-        // and reused with ZERO recompilation for any batch size B >= 1.
         let embRef = self.tokEmbeddings
         let layer0 = builtDecoder[0]
         let rmsEps = dc.normEps
         self.compiledEntry = MLX.compile(shapeless: true) { args in
-            // args: [tokenId [B, 1], adapterRow [B, 1, dim], posOffset [] int32]
             let residual = embRef.embed(args[0]) + args[1]
             let posOffset = args[2]
             let normed = MLXFast.rmsNorm(residual, weight: layer0.attnNormW, eps: rmsEps)
@@ -930,7 +899,6 @@ final class FastVoxtralRealtimeEngine: @unchecked Sendable {
             let cur = builtDecoder[i]
             let nxt = builtDecoder[i + 1]
             bridges.append(MLX.compile(shapeless: true) { args in
-                // args: [residual [B, 1, dim], attnOut [B, nHeads, 1, headDim], posOffset [] int32]
                 let residual = args[0]
                 let attn = args[1].transposed(0, 2, 1, 3).flattened(start: 2, end: 3)
                 let posOffset = args[2]
@@ -952,7 +920,6 @@ final class FastVoxtralRealtimeEngine: @unchecked Sendable {
         let lastLayer = builtDecoder[builtDecoder.count - 1]
         let finalW = SendableMLXArray(value: self.decoderNormW)
         self.compiledExit = MLX.compile(shapeless: true) { args in
-            // args: [residual [B, 1, dim], attnOut [B, nHeads, 1, headDim]]
             let residual = args[0]
             let attn = args[1].transposed(0, 2, 1, 3).flattened(start: 2, end: 3)
             let h = residual + lastLayer.wo(attn)
@@ -965,7 +932,6 @@ final class FastVoxtralRealtimeEngine: @unchecked Sendable {
         }
     }
 
-    /// Lean warmup: runs encoder + prefill + 1 decode step to compile all shapeless Metal shaders quickly.
     func warmup() async {
         _ = await wiredTicket.start()
         let tinyAudio = MLXArray.zeros([Self.rawAudioLengthPerToken], dtype: .float32)
@@ -975,8 +941,6 @@ final class FastVoxtralRealtimeEngine: @unchecked Sendable {
     func releaseMemory() async {
         _ = await wiredTicket.end()
     }
-
-    // MARK: - Public Transcription API
 
     func transcribe(url: URL) throws -> String {
         let audio = try fastLoadAudioArray(from: url, targetSampleRate: Self.sampleRate)
@@ -996,9 +960,6 @@ final class FastVoxtralRealtimeEngine: @unchecked Sendable {
         return transcribe(audio: audio, maxTokens: 4096)
     }
 
-    /// Batched multi-chunk transcription for long audio split at low-energy silence boundaries.
-    /// Every chunk has identical promptLength=39 so prefill and decode run in lockstep with
-    /// zero left-padding, `.causal` prefill, `.none` decode mask, and shared scalar RoPE offsets.
     private func transcribeBatched(chunks: [MLXArray], maxTokens: Int) -> String {
         let B = chunks.count
         let nLeft = config.nLeftPadTokens
@@ -1027,7 +988,6 @@ final class FastVoxtralRealtimeEngine: @unchecked Sendable {
         let dc = config.decoder
         let dtype = adapterList[0].dtype
 
-        // Right-pad adapter outputs to [B, maxAudioTotal, dim], then transpose to [maxAudioTotal, B, 1, dim]
         var paddedAdapters: [MLXArray] = []
         paddedAdapters.reserveCapacity(B)
         for b in 0..<B {
@@ -1039,7 +999,7 @@ final class FastVoxtralRealtimeEngine: @unchecked Sendable {
                 paddedAdapters.append(adapterList[b][0..<maxAudioTotal, 0...])
             }
         }
-        let stackedAdapters = MLX.stacked(paddedAdapters, axis: 0)  // [B, maxAudioTotal, dim]
+        let stackedAdapters = MLX.stacked(paddedAdapters, axis: 0)
 
         let caches = (0..<dc.nLayers).map { _ in
             FastKVCache(
@@ -1053,10 +1013,9 @@ final class FastVoxtralRealtimeEngine: @unchecked Sendable {
             )
         }
 
-        // Batched prefill: [B, promptLength, dim]
         let prefixEmbeds = stackedAdapters[0..., 0..<promptLength, 0...] + promptTextEmbeds.expandedDimensions(axis: 0)
         let prefillH = runDecoderBatched(prefixEmbeds, startPos: 0, caches: caches)
-        let firstLogits = tokEmbeddings.asLinear(prefillH[0..., (promptLength - 1)..<promptLength, 0...])  // [B, 1, vocab]
+        let firstLogits = tokEmbeddings.asLinear(prefillH[0..., (promptLength - 1)..<promptLength, 0...])
         var currentTokensArr = firstLogits[0..., 0, 0...].argMax(axis: -1).reshaped(B, 1)
         asyncEvalWithCaches(currentTokensArr, caches: caches)
 
@@ -1105,7 +1064,6 @@ final class FastVoxtralRealtimeEngine: @unchecked Sendable {
             if keepSlots.isEmpty { break }
             guard var next = nextHolder else { break }
 
-            // Compact the active batch whenever any chunk finishes (zero recompilation with shapeless segments).
             if keepSlots.count < currentB {
                 let keepIdx = MLXArray(keepSlots.map(Int32.init))
                 next = next[keepIdx]
@@ -1154,7 +1112,6 @@ final class FastVoxtralRealtimeEngine: @unchecked Sendable {
     func transcribe(audio: MLXArray, maxTokens: Int = 4096) -> String {
         let audio1D = audio.ndim > 1 ? audio.mean(axis: -1) : audio
 
-        // 1. Streaming pad + Mel spectrogram (pure GPU)
         let nLeft = config.nLeftPadTokens
         let nRight = (nDelay + 1) + 5
         let trailingPadSlack = max(0, nRight - nDelay - 2)
@@ -1172,10 +1129,8 @@ final class FastVoxtralRealtimeEngine: @unchecked Sendable {
             mel = mel[0..., 1...]
         }
 
-        // 2. Audio Encoder
         let (adapterOut, nAudioTotal) = encoder.encode(mel)
 
-        // 3. Decoder Prefill (incremental 256-step KV growth avoids oversized early buffers)
         let dc = config.decoder
         let caches = (0..<dc.nLayers).map { _ in
             FastKVCache(
@@ -1194,7 +1149,6 @@ final class FastVoxtralRealtimeEngine: @unchecked Sendable {
         var currentTokenArr = firstLogits.argMax(axis: -1).reshaped(1, 1)
         asyncEvalWithCaches(currentTokenArr, caches: caches)
 
-        // 4. True double-buffered GPU/CPU pipelined autoregressive decode loop with shapeless compiled segments
         var generated: [Int] = []
         let expectedSteps = max(0, nAudioTotal - promptLength)
         generated.reserveCapacity(expectedSteps)
@@ -1297,8 +1251,6 @@ final class FastVoxtralRealtimeEngine: @unchecked Sendable {
         }
         return normed
     }
-
-    // MARK: - Helpers
 
     private static func numDelayTokens(_ delayMs: Int) -> Int {
         let delayLen = Int(Double(delayMs) / 1000.0 * Double(sampleRate))

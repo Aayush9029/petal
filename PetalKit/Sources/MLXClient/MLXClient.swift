@@ -96,7 +96,6 @@ private actor SpeechModelCache {
 
     func unload() async {
         loaded = nil
-        // A request that arrives during the release must not lose its new entry.
         let previous = current
         current = nil
         if let engine = try? await previous?.task.value {
