@@ -1,6 +1,5 @@
 import Foundation
 
-/// Word error rate after light normalization, so "3:30" and "three thirty" count as the same words.
 enum WordErrorRate {
     static func errors(reference: String, hypothesis: String) -> (errors: Int, words: Int) {
         let ref = normalize(reference)

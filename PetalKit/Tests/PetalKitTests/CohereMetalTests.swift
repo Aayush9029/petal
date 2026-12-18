@@ -11,12 +11,10 @@ func cohereLoopDetectionCatchesConsecutiveAndDominantRepeats() {
     #expect(!Engine.hasLoop("Hello world, this is a normal short sentence."))
     #expect(!Engine.hasLoop("We went to the store and bought apples, bananas, oranges, and pears for the weekend trip."))
 
-    // Consecutive 1-word and multi-word repeats (>= 5x)
     #expect(Engine.hasLoop("yes yes yes yes yes yes yes yes yes yes"))
     #expect(Engine.hasLoop("and then and then and then and then and then"))
     #expect(Engine.hasLoop("one two three four one two three four one two three four one two three four one two three four"))
 
-    // Dominant n-gram loop (>= 4x covering >= half of words)
     #expect(Engine.hasLoop("wait I think we should go back I think we should go back I think we should go back I think we should go back now"))
 }
 
@@ -32,7 +30,6 @@ func cohereLanguageChunkSeparatorOmitsSpaceForChineseAndJapanese() {
 @Test
 func cohereQuietMidpointSelectsSilentRegionNearCenter() {
     var audio = [Float](repeating: 0.5, count: 16_000 * 10)
-    // Place a 0.5s silent valley around 5.5s (inside the middle search window).
     for i in (16_000 * 5 + 4_000)..<(16_000 * 6) {
         audio[i] = 0
     }
@@ -101,7 +98,6 @@ func cohereModelValidationRejectsDamagedOrOutOfBoundsBundles() throws {
     let pageSize = Int(getpagesize())
     try Data(count: pageSize).write(to: dir.appending(path: "weights.bin"))
 
-    // Valid Nano config, but tensor offset points past weights.bin.
     let badIndex = """
     {
       "config": {

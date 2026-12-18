@@ -37,7 +37,6 @@ struct PlaybackDuckingClientTests {
         #expect(abs(hardware.volume(for: 10) - 0.3) < 0.001)
         #expect(abs((hardware.balance(for: 10) ?? -1) - 0.35) < 0.001)
 
-        // Simulate AirPods reconnecting with a new AudioDeviceID but the same CoreAudio UID.
         hardware.replaceDevice(
             oldID: 10,
             newID: 99,

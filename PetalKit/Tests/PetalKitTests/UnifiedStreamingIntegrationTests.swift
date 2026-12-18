@@ -10,7 +10,6 @@ import Shared
 import Testing
 import TranscriptionClient
 
-/// Opt-in app-client integration using real speech and CoreML weights, without a microphone or paste.
 @Test(.enabled(if: ProcessInfo.processInfo.environment["PETAL_TEST_UNIFIED_STREAMING"] == "1"))
 @MainActor
 func realUnifiedStreamsThroughCaptureAndFlushesBeforeReturning() async throws {
@@ -66,7 +65,6 @@ private func runUnifiedStreamingIntegration() async throws {
         let first = await updates.first ?? ""
         #expect(!text.isEmpty)
         #expect(text.hasPrefix(first))
-        // The flush must keep the words spoken after the last partial.
         if let ending = ProcessInfo.processInfo.environment["PETAL_E2E_AUDIO_FINAL_WORDS"] {
             #expect(text.localizedCaseInsensitiveContains(ending))
         }

@@ -40,13 +40,11 @@ func whisperTokenizerFastDecodesByteLevelBPEAndLanguageTokens() throws {
 @Test
 func whisperMLXEngineSplitsLongAudioAtQuietestPause() {
     let sr = 16_000
-    // Short recording (<= 30s) stays a single chunk.
     let shortAudio = [Float](repeating: 0.2, count: 12 * sr)
     let shortChunks = WhisperMLXEngine.splitIntoChunks(samples: shortAudio)
     #expect(shortChunks.count == 1)
     #expect(shortChunks[0].count == shortAudio.count)
 
-    // 40s recording with loud speech everywhere except a 0.5s silence pause around 25.0s..25.5s.
     var longAudio = [Float](repeating: 0.25, count: 40 * sr)
     for i in (25 * sr)..<(25 * sr + sr / 2) {
         longAudio[i] = 0
@@ -56,7 +54,6 @@ func whisperMLXEngineSplitsLongAudioAtQuietestPause() {
     #expect(chunks[0].count <= 30 * sr)
     #expect(chunks[1].count <= 30 * sr)
     #expect(chunks[0].count + chunks[1].count == longAudio.count)
-    // Split should land inside the 25.0s..25.5s silence pause.
     #expect(chunks[0].count >= 25 * sr && chunks[0].count <= 25 * sr + sr / 2)
 }
 

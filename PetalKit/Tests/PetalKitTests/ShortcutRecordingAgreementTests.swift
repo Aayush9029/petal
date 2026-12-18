@@ -127,7 +127,6 @@ private struct Gesture: CustomStringConvertible {
         steps.contains { if case .taken = $0.action { true } else { false } }
     }
 
-    /// With `delivered`, every key event arrives, no key is held from the start, and the gaps between steps reach down to 1 ms.
     init(using random: inout SplitMix64, delivered: Bool = false) {
         var keyboard = ShortcutKeyboard()
         for key in Self.keys where !delivered && Int.random(in: 0 ..< 12, using: &random) == 0 {
@@ -162,8 +161,6 @@ private struct Gesture: CustomStringConvertible {
         }
     }
 
-    /// Returns the status after each step, whether a modifier is down then, and the index of the step that stored a
-    /// trigger (or the count of steps).
     func record(readingKeyState: Bool) -> (statuses: [ShortcutRecording.Status], modifierHeld: [Bool], end: Int) {
         var keyboard = ShortcutKeyboard()
         for key in heldFromStart { _ = keyboard.press(key, at: 0) }
@@ -189,9 +186,6 @@ private struct Gesture: CustomStringConvertible {
         return (statuses, modifierHeld, steps.count)
     }
 
-    /// Plays the gesture on a clock, as the capture does: the key state is read at each event, at the end of each wait for a
-    /// second press, and every 10 ms from `pollPhase`, and it shows each change `keyStateLag` after its event. With a nil lag
-    /// the key state is never read. Returns the status after each step, and after a second more.
     func record(keyStateLag: TimeInterval?, pollPhase: TimeInterval) -> [ShortcutRecording.Status] {
         var keyboard = ShortcutKeyboard()
         var history: [(time: TimeInterval, keysDown: Set<KeyCode>)] = [(0, [])]

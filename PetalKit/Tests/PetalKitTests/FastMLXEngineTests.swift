@@ -113,8 +113,8 @@ struct FastMLXTokenizerTests {
         let numHeads = 4
         let numKvHeads = 2
         let headDim = 64
-        let qDim = numHeads * headDim     // 256
-        let kvDim = numKvHeads * headDim  // 128
+        let qDim = numHeads * headDim
+        let kvDim = numKvHeads * headDim
         let intermediate = 512
 
         MLXRandom.seed(42)
@@ -156,7 +156,6 @@ struct FastMLXTokenizerTests {
                 return [q, k, v, act]
             }
 
-            // Exercise both B=1 and B=3 (matching warmup + multi-chunk decode cache transitions) and L=1 / L=16
             for (b, l) in [(1, 1), (3, 1), (2, 1), (1, 16)] {
                 let x = MLXRandom.normal([b, l, hidden], dtype: .bfloat16)
                 let refQ = MLX.unflatten(unfused.q(x), axis: -1, shape: [numHeads, headDim])
@@ -221,14 +220,12 @@ struct FastMLXTokenizerTests {
             return batchIn + outProj(attn)
         }
 
-        // Reference: separate full and tail passes with mask: .none
         let sepFull = runBlock(hidden[0..<fullWindowTokens].reshaped(1, fullWindowTokens, dModel), mask: .none)
             .reshaped(fullWindowTokens, dModel)
         let sepTail = runBlock(hidden[fullWindowTokens..<totalTokens].expandedDimensions(axis: 0), mask: .none)
             .squeezed(axis: 0)
         let separateOut = MLX.concatenated([sepFull, sepTail], axis: 0)
 
-        // Unified: pad tail to fullWindowTokens and mask out padded keys via boolean mask
         let padTokens = fullWindowTokens - tailTokens
         let padded = MLX.padded(hidden, widths: [IntOrPair((0, padTokens)), IntOrPair((0, 0))])
             .reshaped(2, fullWindowTokens, dModel)

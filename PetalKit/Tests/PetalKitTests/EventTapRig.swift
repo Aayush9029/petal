@@ -5,7 +5,6 @@ import Shared
 @testable import ShortcutClient
 import Testing
 
-/// A real `EventTapHost` on its real thread. The tap, the keyboard, the clock and the permissions are the test's.
 final class EventTapRig: Sendable {
     let system = FakeTapSystem()
     let host: EventTapHost
@@ -27,7 +26,6 @@ final class EventTapRig: Sendable {
         sync()
     }
 
-    /// Returns when the host has taken everything that was sent to it before, and has converged after it.
     func sync(sourceLocation: SourceLocation = #_sourceLocation) {
         let done = DispatchSemaphore(value: 0)
         host.performStartingThread { [host] _ in
@@ -63,7 +61,6 @@ final class EventTapRig: Sendable {
 
     func keyUpUnseen(_ code: Int) { system.update { _ = $0.keyboard.release(key(code), at: $0.time) } }
 
-    /// The system disables the tap and tells it so with the next event.
     func disableTap() {
         disableTapWithoutNotice()
         system.deliver(.tapDisabledByTimeout)
@@ -73,7 +70,6 @@ final class EventTapRig: Sendable {
         system.update { $0.disableLatestTap() }
     }
 
-    /// The system tells the tap that it was disabled, and a `serve` arrives before the tap's thread takes its work again.
     func disableTap(thenServe trigger: ShortcutTrigger) {
         system.update { state in
             state.disableLatestTap()
@@ -83,13 +79,11 @@ final class EventTapRig: Sendable {
         sync()
     }
 
-    /// The system disables the tap as soon as it has delivered the press, before a timer of the host can fire.
     func pressThenDisableTapWithoutNotice(_ modifier: ModifierKey) {
         system.update { $0.disablesTapAfterDelivery = true }
         press(modifier)
     }
 
-    /// Returns when the thread that made the latest tap has ended, so the host makes its next tap in a new session.
     func waitForThreadToEnd(sourceLocation: SourceLocation = #_sourceLocation) {
         guard let thread = system.read(\.threads.last) else { return }
         let deadline = Date(timeIntervalSinceNow: 5)
@@ -184,7 +178,6 @@ final class FakeTapSystem: @unchecked Sendable {
         }
     }
 
-    /// Delivers on the tap's thread, inside its run loop, as the system does. Returns what the host answered.
     @discardableResult
     func deliver(
         _ type: CGEventType = .null,
