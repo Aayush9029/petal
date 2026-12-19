@@ -4,17 +4,23 @@ struct WelcomePage: View {
     let model: OnboardingModel
 
     var body: some View {
-        VStack(spacing: 28) {
-            PetalMark()
-                .frame(width: 112)
-
-            OnboardingHeader(
-                title: "Welcome to Petal",
-                description: "Speak in any app, and Petal types what you say."
-            )
-            .onboardingEntrance(beat: 1)
-        }
-        .task { await model.welcomeAppeared() }
+        Color.clear
+            .frame(width: PetalBloomPainter.markSide, height: PetalBloomPainter.markSide)
+            .background {
+                PetalBloom()
+                    .frame(width: 900, height: 900)
+            }
+            .overlay {
+                OnboardingHeader(
+                    title: "Welcome to Petal",
+                    description: "Speak in any app, and Petal types what you say."
+                )
+                .fixedSize()
+                .onboardingEntrance(delay: PetalBloomPainter.headerDelay)
+                .offset(y: PetalBloomPainter.headerOffset)
+            }
+            .padding(.bottom, 68)
+            .task { await model.welcomeAppeared() }
     }
 }
 
