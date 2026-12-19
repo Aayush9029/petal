@@ -19,7 +19,7 @@ struct DictionaryPane: View {
                 }
                 .padding(.top, 6)
             }
-            .scrollIndicators(.hidden)
+            .scrollIndicators(.never)
             .safeAreaPadding(.bottom, 96)
             .frame(width: SettingsLayout.contentWidth, alignment: .topLeading)
             .frame(maxHeight: .infinity, alignment: .top)

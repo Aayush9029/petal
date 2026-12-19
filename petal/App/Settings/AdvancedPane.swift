@@ -77,7 +77,7 @@ struct AdvancedPane: View {
                 SettingsCardDivider()
                 SettingsToggleRow(
                     title: "Share anonymous usage data",
-                    description: "Send app version, model choice, and recording lengths. Never your words or audio.",
+                    description: "Sends simple, anonymized data, such as the app version, to make the next update better.",
                     symbol: "chart.bar",
                     tint: .green,
                     isOn: viewModel.shareUsageData

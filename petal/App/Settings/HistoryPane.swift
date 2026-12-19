@@ -47,7 +47,7 @@ struct HistoryPane: View {
                             }
                         }
                     }
-                    .scrollIndicators(.hidden)
+                    .scrollIndicators(.never)
                     .safeAreaPadding(.bottom, 96)
                 }
             }

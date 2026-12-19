@@ -14,7 +14,7 @@ struct SettingsPaneLayout<Content: View>: View {
             .padding(.top, 12)
             .padding(.bottom, 32)
         }
-        .scrollIndicators(.hidden)
+        .scrollIndicators(.never)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { SettingsBackdrop() }
     }
