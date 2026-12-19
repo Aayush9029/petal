@@ -34,6 +34,7 @@ public final class SettingsViewModel {
     @ObservationIgnored @Shared(.cleanupMinimumWords) public var cleanupMinimumWords: CleanupMinimumWords
     @ObservationIgnored @Shared(.cleanupModel) public var cleanupModel: CleanupModel
     @ObservationIgnored @Shared(.logsEnabled) public var logsEnabled
+    @ObservationIgnored @Shared(.shareUsageData) public var shareUsageData
     @ObservationIgnored @Shared(.fileTranscriptionModelID) private var fileTranscriptionModelID
     @ObservationIgnored @Shared(.spokenLanguageCode) private var spokenLanguageCode
     @ObservationIgnored @Shared(.restoreClipboardAfterPaste) public var restoreClipboardAfterPaste

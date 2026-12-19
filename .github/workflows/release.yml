@@ -91,8 +91,17 @@ jobs:
             -skipPackagePluginValidation
 
       - name: Archive
+        env:
+          POSTHOG_PROJECT_TOKEN: ${{ secrets.POSTHOG_PROJECT_TOKEN }}
         run: |
+          set -euo pipefail
+          [[ "$POSTHOG_PROJECT_TOKEN" =~ ^phc_[[:alnum:]_-]+$ ]]
+          export -n POSTHOG_PROJECT_TOKEN
+          config="$RUNNER_TEMP/Petal-Release.xcconfig"
+          trap 'rm -f "$config"' EXIT
+          (umask 077; printf 'POSTHOG_PROJECT_TOKEN = %s\n' "$POSTHOG_PROJECT_TOKEN" > "$config")
           xcodebuild archive \
+            -xcconfig "$config" \
             -scheme "$SCHEME" \
             -configuration Release \
             -archivePath "$RUNNER_TEMP/petal.xcarchive" \
@@ -129,11 +138,16 @@ jobs:
           sed -i '' "s/TEAM_ID_PLACEHOLDER/${{ secrets.APPLE_TEAM_ID }}/" "$RUNNER_TEMP/ExportOptions.plist"
 
       - name: Export archive
+        env:
+          POSTHOG_PROJECT_TOKEN: ${{ secrets.POSTHOG_PROJECT_TOKEN }}
         run: |
+          set -euo pipefail
           xcodebuild -exportArchive \
             -archivePath "$RUNNER_TEMP/petal.xcarchive" \
             -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
             -exportPath "$RUNNER_TEMP/export"
+          plist="$RUNNER_TEMP/export/${{ env.PRODUCT_NAME }}.app/Contents/Info.plist"
+          test "$(plutil -extract PetalPostHogProjectToken raw "$plist")" = "$POSTHOG_PROJECT_TOKEN"
 
       - name: Sign embedded aria2c
         run: |

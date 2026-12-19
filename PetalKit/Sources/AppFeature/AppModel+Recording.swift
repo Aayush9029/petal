@@ -1,3 +1,4 @@
+import AnalyticsClient
 import Foundation
 import KeyboardClient
 import KeyboardShortcuts
@@ -174,6 +175,7 @@ extension AppModel {
             sessionState = .recording
             startGPUKeepWarmIfNeeded(for: session.model)
             prepareCleanupModelIfNeeded()
+            recordRecordingStarted(trigger == .deepLink ? .deepLink : .shortcut)
             let message = trigger == .deepLink ? "Recording started from deep link" : "Recording started"
             logClient.debug("AppModel", message)
             Task { await soundClient.play(.recordingStarted) }
@@ -193,6 +195,14 @@ extension AppModel {
             await cancelStreamingTranscription()
             await playbackDuckingClient.stopDucking()
             if case .error = sessionState { await hideCapsuleAfterDelay() }
+        }
+    }
+
+    private func recordRecordingStarted(_ trigger: AnalyticsEvent.RecordingTrigger) {
+        let audioClient = audioClient
+        let analyticsClient = analyticsClient
+        Task {
+            analyticsClient.track(.recordingStarted(inputKind: await audioClient.activeInputKind(), trigger: trigger))
         }
     }
 
@@ -312,6 +322,12 @@ extension AppModel {
         }
         clearCancelRecordingConfirmation()
         sendNowChordStart = nil
+        if let captureStarted = session.captureStarted {
+            analyticsClient.track(.recordingStopped(
+                durationSeconds: now.timeIntervalSince(captureStarted),
+                outcome: action == .cancel ? .cancelled : .transcribed
+            ))
+        }
         switch action {
         case .transcribe, .send:
             await stopRecordingAndTranscribe(session, sendsAfterPaste: action == .send)

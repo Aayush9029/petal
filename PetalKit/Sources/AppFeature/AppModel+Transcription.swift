@@ -1,3 +1,4 @@
+import AnalyticsClient
 import Foundation
 import HistoryClient
 import LogClient
@@ -166,6 +167,10 @@ extension AppModel {
                 await soundClient.play(.refineStarted)
             }
             let text = await refine(transcript, using: cleanup, prompt: route?.prompt, sessionID: sessionID)
+            analyticsClient.track(.transcriptionCompleted(
+                modelID: model.rawValue, audioDurationSeconds: duration,
+                transcriptionMilliseconds: Int((elapsed * 1000).rounded()), cleanupMode: cleanup ?? .off
+            ))
             let history = HistoryRecording(
                 id: sessionID, audioURL: audioURL, modelID: model.rawValue, timestamp: transcriptionStart,
                 duration: duration, elapsed: elapsed, app: app

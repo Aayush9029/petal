@@ -1,6 +1,7 @@
 import CoreAudio
 import Foundation
 import IOKit
+import Shared
 
 enum AudioDeviceTransportKind: Equatable, Sendable {
     case builtIn
@@ -161,7 +162,39 @@ enum AudioInputRouting {
         return uid?.takeRetainedValue() as String?
     }
 
+    nonisolated static func inputKind(uid: String) -> AudioInputKind? {
+        var deviceID = AudioObjectID(kAudioObjectUnknown)
+        var size = UInt32(MemoryLayout<AudioObjectID>.size)
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyTranslateUIDToDevice,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var cfUID = uid as CFString
+        let status = withUnsafeMutablePointer(to: &cfUID) { uidPointer in
+            AudioObjectGetPropertyData(
+                AudioObjectID(kAudioObjectSystemObject), &address,
+                UInt32(MemoryLayout<CFString>.size), uidPointer, &size, &deviceID
+            )
+        }
+        guard status == noErr, deviceID != kAudioObjectUnknown,
+              let transportType = transportType(deviceID)
+        else { return nil }
+        switch transportType {
+        case kAudioDeviceTransportTypeBuiltIn: return .builtIn
+        case kAudioDeviceTransportTypeUSB: return .usb
+        case kAudioDeviceTransportTypeBluetooth, kAudioDeviceTransportTypeBluetoothLE: return .bluetooth
+        case kAudioDeviceTransportTypeVirtual, kAudioDeviceTransportTypeAggregate,
+             kAudioDeviceTransportTypeAutoAggregate: return .virtual
+        default: return .other
+        }
+    }
+
     nonisolated static func transportKind(_ deviceID: AudioObjectID) -> AudioDeviceTransportKind? {
+        transportType(deviceID).map(AudioDeviceTransportKind.init(coreAudioTransportType:))
+    }
+
+    nonisolated private static func transportType(_ deviceID: AudioObjectID) -> UInt32? {
         var transportType: UInt32 = kAudioDeviceTransportTypeUnknown
         var size = UInt32(MemoryLayout<UInt32>.size)
         var address = AudioObjectPropertyAddress(
@@ -172,7 +205,7 @@ enum AudioInputRouting {
         guard AudioObjectGetPropertyData(deviceID, &address, 0, nil, &size, &transportType) == noErr else {
             return nil
         }
-        return AudioDeviceTransportKind(coreAudioTransportType: transportType)
+        return transportType
     }
 
     nonisolated private static func isDeviceAlive(_ deviceID: AudioObjectID) -> Bool {

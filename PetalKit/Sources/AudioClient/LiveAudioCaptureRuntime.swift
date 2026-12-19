@@ -226,6 +226,15 @@ final class LiveAudioCaptureRuntime: @unchecked Sendable {
         }
     }
 
+    func activeInputKind() async -> AudioInputKind {
+        await withCheckedContinuation { continuation in
+            stateQueue.async { [self] in
+                let uid = activeRecording?.captureDevice?.uniqueID ?? Self.coreAudioDefaultInputInfo()?.uid
+                continuation.resume(returning: uid.flatMap(AudioInputRouting.inputKind(uid:)) ?? .other)
+            }
+        }
+    }
+
     func stopRecording() async throws -> URL {
         try await withCheckedThrowingContinuation { continuation in
             stateQueue.async { [self] in

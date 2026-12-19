@@ -33,6 +33,14 @@ public extension SharedKey where Self == AppStorageKey<Bool>.Default {
     static var duckSystemAudioDuringRecording: Self {
         Self[.appStorage("duck_system_audio_during_recording"), default: false]
     }
+
+    static var shareUsageData: Self {
+        Self[.appStorage("share_usage_data"), default: true]
+    }
+
+    static var hasRecordedInstall: Self {
+        Self[.appStorage("analytics_install_recorded"), default: false]
+    }
 }
 
 public extension SharedKey where Self == AppStorageKey<String>.Default {
@@ -56,6 +64,10 @@ public extension SharedKey where Self == AppStorageKey<String>.Default {
 
     static var smartPrompt: Self {
         Self[.appStorage("smart_prompt"), default: TranscriptionMode.defaultSmartPrompt]
+    }
+
+    static var analyticsInstallID: Self {
+        Self[.appStorage("analytics_install_id"), default: ""]
     }
 }
 

@@ -1,3 +1,4 @@
+import AnalyticsClient
 import AppKit
 import AudioClient
 import class SwiftUI.NSHostingView
@@ -39,6 +40,7 @@ public final class AppModel {
     }
 
     @ObservationIgnored @Shared(.hasCompletedSetup) var hasCompletedSetup
+    @ObservationIgnored @Shared(.hasRecordedInstall) var hasRecordedInstall
     @ObservationIgnored @Shared(.fileTranscriptionModelID) var fileTranscriptionModelID
     @ObservationIgnored @Shared(.transcriptionMode) var transcriptionMode: TranscriptionMode
     @ObservationIgnored @Shared(.smartPrompt) var smartPrompt
@@ -104,6 +106,7 @@ public final class AppModel {
     @ObservationIgnored @Dependency(\.windowClient) var windowClient
     @ObservationIgnored @Dependency(\.playbackDuckingClient) var playbackDuckingClient
     @ObservationIgnored @Dependency(\.systemContextClient) var systemContextClient
+    @ObservationIgnored @Dependency(\.analyticsClient) var analyticsClient
 
     @ObservationIgnored let isPreviewMode: Bool
 
@@ -253,6 +256,7 @@ public final class AppModel {
         if isPreviewMode { return }
         guard !didBootstrap else { return }
         didBootstrap = true
+        recordLaunch()
         modelDownloadViewModel.task()
         modelDownloadViewModel.onDownloadCompleted = { [weak self] option in
             guard let self else { return }
@@ -288,6 +292,16 @@ public final class AppModel {
         $hasCompletedSetup.withLock { $0 = false }
         beginOnboardingFlow()
         showOnboardingWindow()
+    }
+
+    private func recordLaunch() {
+        if !hasRecordedInstall {
+            $hasRecordedInstall.withLock { $0 = true }
+            if !hasCompletedSetup { analyticsClient.track(.appInstalled) }
+        }
+        analyticsClient.track(.appOpened(
+            onboardingCompleted: hasCompletedSetup, speechModelID: selectedModelID, cleanupMode: cleanupModel
+        ))
     }
 
     func microphonePermissionButtonTapped() async {

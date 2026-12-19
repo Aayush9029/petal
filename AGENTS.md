@@ -41,7 +41,8 @@ Petal is a free, open-source macOS menu bar app for local-first dictation. The u
 5. `.github/workflows/release.yml` then archives, notarizes, makes the DMG, uploads it, and pushes `appcast.xml` to `main`.
 
 - Do not edit `appcast.xml` by hand. The workflow writes it, and Sparkle reads it from `main` through `SUFeedURL`.
-- The workflow needs the repository secrets `APPLE_CERTIFICATE_P12`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_API_KEY_P8`, `APPLE_API_KEY_ID`, `APPLE_API_ISSUER_ID`, and `SPARKLE_PRIVATE_KEY`.
+- The workflow needs the repository secrets `APPLE_CERTIFICATE_P12`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_API_KEY_P8`, `APPLE_API_KEY_ID`, `APPLE_API_ISSUER_ID`, `SPARKLE_PRIVATE_KEY`, and `POSTHOG_PROJECT_TOKEN`.
+- Analytics: `AnalyticsClient` posts anonymous events to PostHog only when the release workflow writes `POSTHOG_PROJECT_TOKEN` into `PetalPostHogProjectToken` in Info.plist. Local builds send nothing. The user turns it off in Settings > Advanced.
 - `secret_keys/` and `ops/private/` hold the local copies of these keys. Both are git-ignored. Never commit them.
 
 ## Rules

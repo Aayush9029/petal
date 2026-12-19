@@ -29,6 +29,8 @@
       </array>
     </dict>
   </array>
+  <key>PetalPostHogProjectToken</key>
+  <string>$(POSTHOG_PROJECT_TOKEN)</string>
   <key>LSUIElement</key>
   <true/>
   <key>NSMicrophoneUsageDescription</key>

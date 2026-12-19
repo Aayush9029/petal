@@ -75,6 +75,14 @@ struct AdvancedPane: View {
                     isOn: viewModel.logsEnabled
                 ) { value in viewModel.$logsEnabled.withLock { $0 = value } }
                 SettingsCardDivider()
+                SettingsToggleRow(
+                    title: "Share anonymous usage data",
+                    description: "Send app version, model choice, and recording lengths. Never your words or audio.",
+                    symbol: "chart.bar",
+                    tint: .green,
+                    isOn: viewModel.shareUsageData
+                ) { value in viewModel.$shareUsageData.withLock { $0 = value } }
+                SettingsCardDivider()
                 SettingsControlRow(
                     title: "Export Logs",
                     description: "Save a copy to share while troubleshooting.",

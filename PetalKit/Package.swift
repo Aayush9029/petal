@@ -24,6 +24,7 @@ extension Target.Dependency {
     static let systemContextClient: Self = "SystemContextClient"
     static let applicationsClient: Self = "ApplicationsClient"
     static let cloudCleanupFeature: Self = "CloudCleanupFeature"
+    static let analyticsClient: Self = "AnalyticsClient"
 
     static let dependencies: Self = .product(name: "Dependencies", package: "swift-dependencies")
     static let dependenciesMacros: Self = .product(name: "DependenciesMacros", package: "swift-dependencies")
@@ -84,6 +85,7 @@ let package = Package(
         .library(name: "SystemContextClient", targets: ["SystemContextClient"]),
         .library(name: "CloudCleanupFeature", targets: ["CloudCleanupFeature"]),
         .library(name: "ApplicationsClient", targets: ["ApplicationsClient"]),
+        .library(name: "AnalyticsClient", targets: ["AnalyticsClient"]),
         .library(name: "RouterFeature", targets: ["RouterFeature"]),
         .library(name: "PetalCLI", targets: ["PetalCLI"]),
     ],
@@ -165,7 +167,7 @@ let package = Package(
                 .shared, .ui, .modelDownloadFeature, .permissionsClient, .historyClient,
                 .windowClient, .foundationModelClient, .soundClient, .shortcutClient,
                 .logClient, .playbackDuckingClient, .localCleanupClient, .cloudCleanupClient,
-                .systemContextClient, .cloudCleanupFeature, .keyboardShortcuts, .swiftNavigation,
+                .systemContextClient, .cloudCleanupFeature, .analyticsClient, .keyboardShortcuts, .swiftNavigation,
                 "Onboarding", "RouterFeature", "AudioClient", "PasteClient", "KeyboardClient",
                 "FloatingCapsuleClient", "TranscriptionClient",
             ]
@@ -292,6 +294,12 @@ let package = Package(
             ]
         ),
         .target(
+            name: "AnalyticsClient",
+            dependencies: [
+                .shared,
+            ]
+        ),
+        .target(
             name: "TranscriptionClient",
             dependencies: [
                 .shared,
@@ -382,6 +390,7 @@ let package = Package(
                 "CloudCleanupClient",
                 "CloudCleanupFeature",
                 "ApplicationsClient",
+                "AnalyticsClient",
                 "RouterFeature",
                 "DownloadClient",
                 "HistoryClient",
