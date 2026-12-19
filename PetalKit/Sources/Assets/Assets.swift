@@ -16,13 +16,4 @@ public extension Image {
     static let recordingAutoSpeed = Image("recordingAutoSpeed", bundle: .module)
     static let recordingRestoreClipboard = Image("recordingRestoreClipboard", bundle: .module)
     static let recordingLowerAudio = Image("recordingLowerAudio", bundle: .module)
-    static let onboardingHistoryTranscripts = Image("onboardingHistoryTranscripts", bundle: .module)
-    static let onboardingHistoryEverything = Image("onboardingHistoryEverything", bundle: .module)
-    static let onboardingHistoryNothing = Image("onboardingHistoryNothing", bundle: .module)
-    static let onboardingCleanupPetalW1 = Image("onboardingCleanupPetalW1", bundle: .module)
-    static let onboardingCleanupAppleIntelligence = Image("onboardingCleanupAppleIntelligence", bundle: .module)
-    static let onboardingCleanupCloud = Image("onboardingCleanupCloud", bundle: .module)
-    static let onboardingCleanupOff = Image("onboardingCleanupOff", bundle: .module)
-    static let onboardingPermissionMicrophone = Image("onboardingPermissionMicrophone", bundle: .module)
-    static let onboardingPermissionAccessibility = Image("onboardingPermissionAccessibility", bundle: .module)
 }

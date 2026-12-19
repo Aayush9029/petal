@@ -3,68 +3,76 @@ import CoreGraphics
 import Foundation
 
 enum AccessibilitySettingsWindowLocator {
-    private static let systemSettingsBundleIdentifier = "com.apple.systempreferences"
+    static let systemSettingsBundleIdentifier = "com.apple.systempreferences"
 
-    static func frontmostWindow() -> AccessibilitySettingsWindowSnapshot? {
-        guard let frontmostApplication = NSWorkspace.shared.frontmostApplication,
-              frontmostApplication.bundleIdentifier == systemSettingsBundleIdentifier,
-              let windowInfo = CGWindowListCopyWindowInfo(
-                  [.optionOnScreenOnly, .excludeDesktopElements],
-                  .zero
-              ) as? [[String: Any]] else {
-            return nil
-        }
+    private static let menuLayer = Int(CGWindowLevelForKey(.popUpMenuWindow))
+    private static let filePanelLayer = Int(CGWindowLevelForKey(.modalPanelWindow))
+    private static let minimumWindowSize = CGSize(width: 200, height: 200)
 
-        return windowInfo.compactMap { info in
-            snapshot(
-                from: info,
-                ownerProcessIdentifier: frontmostApplication.processIdentifier
-            )
-        }
-        .max { lhs, rhs in
-            lhs.frame.width * lhs.frame.height < rhs.frame.width * rhs.frame.height
-        }
+    static var isSystemSettingsFrontmost: Bool {
+        NSWorkspace.shared.frontmostApplication?.bundleIdentifier == systemSettingsBundleIdentifier
     }
 
-    static func fallbackWindow() -> AccessibilitySettingsWindowSnapshot? {
-        guard NSWorkspace.shared.frontmostApplication?.bundleIdentifier == systemSettingsBundleIdentifier else {
+    /// The scene while System Settings is the front app and shows its window. The window list
+    /// gives the frame, the layer, and the owner of each window with no Screen Recording permission.
+    static func scene() -> AccessibilitySettingsScene? {
+        guard let settings = NSWorkspace.shared.frontmostApplication,
+              settings.bundleIdentifier == systemSettingsBundleIdentifier else {
             return nil
         }
+        guard let windowInfo = CGWindowListCopyWindowInfo(
+            [.optionOnScreenOnly, .excludeDesktopElements],
+            .zero
+        ) as? [[String: Any]] else {
+            return fallbackScene()
+        }
 
+        var settingsFrames: [CGRect] = []
+        var filePanelFrames: [CGRect] = []
+        var menuFrames: [CGRect] = []
+        for info in windowInfo {
+            guard let layer = info[kCGWindowLayer as String] as? Int,
+                  let bounds = info[kCGWindowBounds as String] as? [String: CGFloat] else {
+                continue
+            }
+            let frame = CGRect(
+                x: bounds["X"] ?? 0,
+                y: bounds["Y"] ?? 0,
+                width: bounds["Width"] ?? 0,
+                height: bounds["Height"] ?? 0
+            )
+            let isSettingsWindow = info[kCGWindowOwnerPID as String] as? pid_t == settings.processIdentifier
+            let isLarge = frame.width > minimumWindowSize.width && frame.height > minimumWindowSize.height
+
+            if layer == menuLayer {
+                // The Privacy & Security extension process owns the menu of the + button.
+                menuFrames.append(frame)
+            } else if isSettingsWindow, isLarge, layer == filePanelLayer {
+                filePanelFrames.append(frame)
+            } else if isSettingsWindow, isLarge, layer == 0 {
+                settingsFrames.append(frame)
+            }
+        }
+
+        // The window list goes from front to back, so the main window is the last one.
+        guard let mainFrame = settingsFrames.last else { return nil }
+        let unionFrame = (settingsFrames + filePanelFrames).reduce(mainFrame) { $0.union($1) }
+        let geometry = appKitGeometry(from: unionFrame)
+        return AccessibilitySettingsScene(
+            frame: geometry.frame,
+            visibleFrame: geometry.visibleFrame,
+            sheetHeights: settingsFrames.dropLast().reversed().map(\.height),
+            showsMenu: menuFrames.contains { $0.intersects(mainFrame) },
+            showsFilePanel: !filePanelFrames.isEmpty
+        )
+    }
+
+    private static func fallbackScene() -> AccessibilitySettingsScene {
         let visibleFrame = NSScreen.main?.visibleFrame
             ?? CGRect(x: 0, y: 0, width: 1_100, height: 800)
-        return AccessibilitySettingsWindowSnapshot(
+        return AccessibilitySettingsScene(
             frame: visibleFrame.insetBy(dx: 80, dy: 70),
             visibleFrame: visibleFrame
-        )
-    }
-
-    private static func snapshot(
-        from info: [String: Any],
-        ownerProcessIdentifier: pid_t
-    ) -> AccessibilitySettingsWindowSnapshot? {
-        guard let ownerPID = info[kCGWindowOwnerPID as String] as? pid_t,
-              ownerPID == ownerProcessIdentifier,
-              let layer = info[kCGWindowLayer as String] as? Int,
-              layer == 0,
-              let bounds = info[kCGWindowBounds as String] as? [String: CGFloat] else {
-            return nil
-        }
-
-        let coreGraphicsFrame = CGRect(
-            x: bounds["X"] ?? 0,
-            y: bounds["Y"] ?? 0,
-            width: bounds["Width"] ?? 0,
-            height: bounds["Height"] ?? 0
-        )
-        guard coreGraphicsFrame.width > 320, coreGraphicsFrame.height > 240 else {
-            return nil
-        }
-
-        let geometry = appKitGeometry(from: coreGraphicsFrame)
-        return AccessibilitySettingsWindowSnapshot(
-            frame: geometry.frame,
-            visibleFrame: geometry.visibleFrame
         )
     }
 

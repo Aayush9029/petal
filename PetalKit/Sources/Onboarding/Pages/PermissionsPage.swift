@@ -1,4 +1,3 @@
-import Assets
 import SwiftUI
 
 struct PermissionsPage: View {
@@ -14,15 +13,16 @@ struct PermissionsPage: View {
 
             HStack(spacing: 12) {
                 PermissionCard(
-                    illustration: .onboardingPermissionMicrophone,
+                    scene: .microphone,
                     title: "Microphone",
                     isGranted: model.microphoneAuthorized
                 ) { Task { await model.microphonePermissionButtonTapped() } }
 
                 PermissionCard(
-                    illustration: .onboardingPermissionAccessibility,
+                    scene: .accessibility,
                     title: "Accessibility",
-                    isGranted: model.accessibilityAuthorized
+                    isGranted: model.accessibilityAuthorized,
+                    isRequesting: model.isRequestingAccessibility
                 ) { Task { await model.accessibilityPermissionButtonTapped() } }
             }
             .frame(maxWidth: 620)

@@ -1,4 +1,3 @@
-import Assets
 import ModelDownloadFeature
 import Shared
 import SwiftUI
@@ -32,7 +31,7 @@ struct CleanupPage: View {
     private func card(for cleanup: CleanupModel) -> some View {
         if cleanup == .petalW1, model.cleanupModel == .petalW1 {
             OnboardingChoiceCard(
-                illustration: illustration(for: cleanup),
+                scene: scene(for: cleanup),
                 axis: .horizontal,
                 title: cleanup.displayName,
                 recommended: true,
@@ -48,7 +47,7 @@ struct CleanupPage: View {
             }
         } else {
             OnboardingChoiceCard(
-                illustration: illustration(for: cleanup),
+                scene: scene(for: cleanup),
                 axis: .horizontal,
                 title: cleanup.displayName,
                 description: description(for: cleanup),
@@ -68,12 +67,12 @@ struct CleanupPage: View {
         }
     }
 
-    private func illustration(for cleanup: CleanupModel) -> Image {
+    private func scene(for cleanup: CleanupModel) -> OnboardingScene {
         switch cleanup {
-        case .off: .onboardingCleanupOff
-        case .appleIntelligence: .onboardingCleanupAppleIntelligence
-        case .cloud: .onboardingCleanupCloud
-        case .petalW1: .onboardingCleanupPetalW1
+        case .off: .cleanupOff
+        case .appleIntelligence: .cleanupAppleIntelligence
+        case .cloud: .cleanupCloud
+        case .petalW1: .cleanupPetalW1
         }
     }
 }

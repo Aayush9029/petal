@@ -114,6 +114,7 @@ public final class OnboardingModel {
     public var microphonePermissionState: MicrophonePermissionState = .notDetermined
     public var microphoneAuthorized: Bool { microphonePermissionState == .authorized }
     public var accessibilityAuthorized = false
+    public private(set) var isRequestingAccessibility = false
     public var permissionsGranted: Bool { microphoneAuthorized && accessibilityAuthorized }
     @ObservationIgnored @Shared(.historyRetentionMode) public var historyRetentionMode: HistoryRetentionMode
     @ObservationIgnored @Shared(.cleanupModel) public var cleanupModel: CleanupModel
@@ -123,6 +124,7 @@ public final class OnboardingModel {
     public var onMinimize: (@MainActor () -> Void)?
     public var onShortcutRecorded: (@MainActor () -> Void)?
     public var suspendShortcuts: (@MainActor () -> ShortcutSuspension?)?
+    public var onAccessibilityRequestEnded: (@MainActor () -> Void)?
 
     @ObservationIgnored @Dependency(\.permissionsClient) private var permissionsClient
     @ObservationIgnored @Dependency(\.foundationModelClient) private var foundationModelClient
@@ -271,20 +273,14 @@ public final class OnboardingModel {
     public func accessibilityPermissionButtonTapped() async {
         if isPreviewMode {
             accessibilityAuthorized = true
-            lastError = nil
             return
         }
 
-        await permissionsClient.promptForAccessibilityPermission()
+        isRequestingAccessibility = true
+        _ = await permissionsClient.requestAccessibilityPermission()
+        isRequestingAccessibility = false
         await refreshPermissionStatus()
-
-        if accessibilityAuthorized {
-            lastError = nil
-            return
-        }
-
-        await permissionsClient.openGuidedAccessibilityPrivacySettings()
-        lastError = "Turn on Petal in System Settings, then return to Petal."
+        onAccessibilityRequestEnded?()
     }
 
     private func refreshPermissionStatus() async {

@@ -1,4 +1,3 @@
-import Assets
 import Shared
 import SwiftUI
 
@@ -15,19 +14,19 @@ struct HistoryRetentionPage: View {
 
             HStack(spacing: 12) {
                 OnboardingChoiceCard(
-                    illustration: .onboardingHistoryEverything,
+                    scene: .history(transcript: true, audio: true),
                     title: "Transcripts and Audio",
                     isSelected: model.historyRetentionMode == .both
                 ) { model.$historyRetentionMode.withLock { $0 = .both } }
 
                 OnboardingChoiceCard(
-                    illustration: .onboardingHistoryTranscripts,
+                    scene: .history(transcript: true, audio: false),
                     title: "Transcripts",
                     isSelected: model.historyRetentionMode == .transcripts
                 ) { model.$historyRetentionMode.withLock { $0 = .transcripts } }
 
                 OnboardingChoiceCard(
-                    illustration: .onboardingHistoryNothing,
+                    scene: .history(transcript: false, audio: false),
                     title: "Nothing",
                     isSelected: model.historyRetentionMode == .none
                 ) { model.$historyRetentionMode.withLock { $0 = .none } }

@@ -22,7 +22,10 @@ struct OnboardingFlowTests {
                 return true
             }
             $0.permissionsClient.hasAccessibilityPermission = { accessibility.value }
-            $0.permissionsClient.promptForAccessibilityPermission = { accessibility.setValue(true) }
+            $0.permissionsClient.requestAccessibilityPermission = {
+                accessibility.setValue(true)
+                return true
+            }
         }
         #expect(model.primaryDisabled)
 

@@ -1,8 +1,7 @@
-import Assets
 import SwiftUI
 
 struct OnboardingChoiceCard<Accessory: View>: View {
-    var illustration: Image
+    var scene: OnboardingScene
     var axis: Axis = .vertical
     var title: String
     var description: String?
@@ -16,10 +15,9 @@ struct OnboardingChoiceCard<Accessory: View>: View {
 
     var body: some View {
         layout {
-            illustration
-                .resizable()
-                .scaledToFit()
+            OnboardingIllustration(scene: scene)
                 .frame(width: axis == .horizontal ? 150 : nil, height: axis == .horizontal ? 76 : 96)
+                .frame(maxWidth: axis == .horizontal ? nil : 200)
                 .allowsHitTesting(false)
 
             VStack(alignment: axis == .horizontal ? .leading : .center, spacing: 4) {
@@ -83,7 +81,7 @@ struct OnboardingChoiceCard<Accessory: View>: View {
 
 extension OnboardingChoiceCard where Accessory == EmptyView {
     init(
-        illustration: Image,
+        scene: OnboardingScene,
         axis: Axis = .vertical,
         title: String,
         description: String? = nil,
@@ -92,7 +90,7 @@ extension OnboardingChoiceCard where Accessory == EmptyView {
         onSelect: @escaping () -> Void
     ) {
         self.init(
-            illustration: illustration,
+            scene: scene,
             axis: axis,
             title: title,
             description: description,
@@ -106,11 +104,11 @@ extension OnboardingChoiceCard where Accessory == EmptyView {
 #Preview {
     VStack(spacing: 12) {
         HStack(spacing: 12) {
-            OnboardingChoiceCard(illustration: .onboardingHistoryEverything, title: "Transcripts and Audio", isSelected: true) {}
-            OnboardingChoiceCard(illustration: .onboardingHistoryNothing, title: "Nothing", isSelected: false) {}
+            OnboardingChoiceCard(scene: .history(transcript: true, audio: true), title: "Transcripts and Audio", isSelected: true) {}
+            OnboardingChoiceCard(scene: .history(transcript: false, audio: false), title: "Nothing", isSelected: false) {}
         }
         OnboardingChoiceCard(
-            illustration: .onboardingCleanupPetalW1,
+            scene: .cleanupPetalW1,
             axis: .horizontal,
             title: "Petal W1",
             description: "Condenses rambling.",

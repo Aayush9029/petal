@@ -18,10 +18,9 @@ public struct PermissionsClient: Sendable {
     public var microphonePermissionState: @Sendable () async -> MicrophonePermissionState = { .notDetermined }
     public var requestMicrophonePermission: @Sendable () async -> Bool = { false }
     public var hasAccessibilityPermission: @Sendable () async -> Bool = { false }
-    public var promptForAccessibilityPermission: @Sendable () async -> Void = {}
+    /// Opens System Settings with the step guide next to it, and returns the grant when the guide session ends.
+    public var requestAccessibilityPermission: @Sendable () async -> Bool = { false }
     public var openMicrophonePrivacySettings: @Sendable () async -> Void = {}
-    public var openAccessibilityPrivacySettings: @Sendable () async -> Void = {}
-    public var openGuidedAccessibilityPrivacySettings: @Sendable () async -> Void = {}
     public var hasScreenRecordingPermission: @Sendable () async -> Bool = { false }
     public var requestScreenRecordingPermission: @Sendable () -> Bool = { false }
     public var launchAtLoginState: @Sendable () async -> LaunchAtLoginState = { .disabled }
@@ -48,20 +47,11 @@ extension PermissionsClient: DependencyKey {
             hasAccessibilityPermission: {
                 await MainActor.run { AXIsProcessTrusted() }
             },
-            promptForAccessibilityPermission: {
-                if await MainActor.run(body: { !AXIsProcessTrusted() }) {
-                    await resetAccessibilityEntryLive()
-                }
-                await MainActor.run { promptForAccessibilityPermissionLive() }
+            requestAccessibilityPermission: {
+                await AccessibilityRequest.shared.run()
             },
             openMicrophonePrivacySettings: {
                 await MainActor.run { openMicrophonePrivacySettingsLive() }
-            },
-            openAccessibilityPrivacySettings: {
-                await MainActor.run { openAccessibilityPrivacySettingsLive() }
-            },
-            openGuidedAccessibilityPrivacySettings: {
-                await MainActor.run { AccessibilitySettingsGuide.shared.present() }
             },
             hasScreenRecordingPermission: {
                 // The preflight result can stay stale after the user allows access in System Settings, but ScreenCaptureKit sees the change.
@@ -93,10 +83,8 @@ extension PermissionsClient: TestDependencyKey {
             microphonePermissionState: { .authorized },
             requestMicrophonePermission: { true },
             hasAccessibilityPermission: { true },
-            promptForAccessibilityPermission: {},
+            requestAccessibilityPermission: { true },
             openMicrophonePrivacySettings: {},
-            openAccessibilityPrivacySettings: {},
-            openGuidedAccessibilityPrivacySettings: {},
             hasScreenRecordingPermission: { true },
             requestScreenRecordingPermission: { true },
             launchAtLoginState: { .disabled },
@@ -166,44 +154,9 @@ private func requestMicrophonePermissionLive() async -> Bool {
     return await MainActor.run(body: { microphonePermissionStateLive() == .authorized })
 }
 
-/// A stale TCC entry can show access as enabled for an older signing identity.
-private func resetAccessibilityEntryLive() async {
-    guard let bundleID = Bundle.main.bundleIdentifier else { return }
-    let process = Process()
-    process.executableURL = URL(fileURLWithPath: "/usr/bin/tccutil")
-    process.arguments = ["reset", "Accessibility", bundleID]
-    process.standardOutput = FileHandle.nullDevice
-    process.standardError = FileHandle.nullDevice
-    await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-        process.terminationHandler = { _ in continuation.resume() }
-        do {
-            try process.run()
-        } catch {
-            process.terminationHandler = nil
-            continuation.resume()
-        }
-    }
-}
-
-@MainActor
-private func promptForAccessibilityPermissionLive() {
-    let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
-    let options = [key: true] as CFDictionary
-    _ = AXIsProcessTrustedWithOptions(options)
-}
-
 @MainActor
 private func openMicrophonePrivacySettingsLive() {
     guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone") else {
-        return
-    }
-
-    NSWorkspace.shared.open(url)
-}
-
-@MainActor
-private func openAccessibilityPrivacySettingsLive() {
-    guard let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") else {
         return
     }
 

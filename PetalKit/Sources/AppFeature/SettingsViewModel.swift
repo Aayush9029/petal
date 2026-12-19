@@ -229,7 +229,7 @@ public final class SettingsViewModel {
     }
 
     public func grantAccessibilityPermissionButtonTapped() async {
-        await permissionsClient.promptForAccessibilityPermission()
+        _ = await permissionsClient.requestAccessibilityPermission()
         await appModel.refreshPermissionStatusAsync()
         if !accessibilityAuthorized {
             permissionMessage = "Open System Settings to grant accessibility access."

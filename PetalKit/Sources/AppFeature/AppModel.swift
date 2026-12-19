@@ -315,12 +315,11 @@ public final class AppModel {
         }
 
         Task {
-            await permissionsClient.promptForAccessibilityPermission()
+            _ = await permissionsClient.requestAccessibilityPermission()
             await refreshPermissionStatusAsync()
-            logClient.debug("AppModel", "Accessibility permission prompt shown. authorized=\(self.accessibilityAuthorized)")
+            logClient.debug("AppModel", "Accessibility request ended. authorized=\(self.accessibilityAuthorized)")
 
             if !accessibilityAuthorized {
-                await permissionsClient.openAccessibilityPrivacySettings()
                 menuTransientMessage = "Turn on Accessibility access"
             }
         }
@@ -415,6 +414,9 @@ public final class AppModel {
         }
         model.suspendShortcuts = { [weak self] in
             self?.suspendShortcuts()
+        }
+        model.onAccessibilityRequestEnded = { [weak self] in
+            self?.showOnboardingWindow()
         }
         onboardingModel = model
     }
@@ -535,8 +537,7 @@ public final class AppModel {
 
         await floatingCapsuleClient.showAccessibilityPrompt { [permissionsClient] in
             Task {
-                await permissionsClient.promptForAccessibilityPermission()
-                await permissionsClient.openAccessibilityPrivacySettings()
+                _ = await permissionsClient.requestAccessibilityPermission()
             }
         }
         for _ in 0..<20 {

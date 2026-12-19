@@ -1,18 +1,16 @@
-import Assets
 import SwiftUI
 
 struct PermissionCard: View {
-    let illustration: Image
+    let scene: OnboardingScene
     let title: String
     let isGranted: Bool
+    var isRequesting = false
     let onAllow: () -> Void
 
     var body: some View {
         VStack(spacing: 12) {
-            illustration
-                .resizable()
-                .scaledToFit()
-                .frame(height: 104)
+            OnboardingIllustration(scene: scene)
+                .frame(width: 180, height: 104)
 
             Text(title)
                 .font(.headline)
@@ -28,13 +26,13 @@ struct PermissionCard: View {
     @ViewBuilder
     private var status: some View {
         if isGranted {
-            Label("Allowed", systemImage: "checkmark")
+            Label("Done", systemImage: "checkmark")
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(.secondary)
                 .frame(minHeight: 28)
                 .transition(.scale(scale: 0.25).combined(with: .opacity))
         } else {
-            Button("Allow", action: onAllow)
+            Button(isRequesting ? "Open System Settings" : "Allow", action: onAllow)
                 .buttonStyle(OnboardingInlineButtonStyle())
                 .transition(.opacity)
         }
@@ -43,8 +41,8 @@ struct PermissionCard: View {
 
 #Preview {
     HStack(spacing: 12) {
-        PermissionCard(illustration: .onboardingPermissionMicrophone, title: "Microphone", isGranted: false) {}
-        PermissionCard(illustration: .onboardingPermissionAccessibility, title: "Accessibility", isGranted: true) {}
+        PermissionCard(scene: .microphone, title: "Microphone", isGranted: false) {}
+        PermissionCard(scene: .accessibility, title: "Accessibility", isGranted: true) {}
     }
     .padding()
     .frame(width: 620)
