@@ -476,7 +476,10 @@ public final class AppModel {
 
         Task {
             await windowClient.show(.onboarding, {
-                SwiftUI.NSHostingView(rootView: OnboardingView(model: onboardingModel))
+                let view = SwiftUI.NSHostingView(rootView: OnboardingView(model: onboardingModel))
+                // With the title bar safe area, the window grows 32 points below the footer.
+                view.safeAreaRegions = []
+                return view
             }, {})
         }
     }
