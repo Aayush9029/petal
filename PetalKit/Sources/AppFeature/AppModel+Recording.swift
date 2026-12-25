@@ -288,7 +288,7 @@ extension AppModel {
 
     func startGPUKeepWarmIfNeeded(for model: ModelOption) {
         stopGPUKeepWarm()
-        guard !isPreviewMode, model == .cohereTranscribe2Nano else { return }
+        guard model == .cohereTranscribe2Nano else { return }
         let client = transcriptionClient
         gpuKeepWarmTask = Task { [clock] in
             while !Task.isCancelled {
@@ -347,19 +347,16 @@ extension AppModel {
     }
 
     func serveShortcuts() {
-        guard !isPreviewMode else { return }
         let trigger = shortcutSuspensions > 0 ? nil : ShortcutAction.dictate.acceptedTrigger(in: pushToTalkShortcut)
         shortcutClient.serve(trigger.map { [.dictate: $0] } ?? [:], accessibilityAuthorized)
     }
 
     func shortcutRecorded() {
-        guard !isPreviewMode else { return }
         pasteShortcut.yield(to: pushToTalkShortcut)
         serveShortcuts()
     }
 
     func suspendShortcuts() -> ShortcutSuspension {
-        guard !isPreviewMode else { return ShortcutSuspension {} }
         shortcutSuspensions += 1
         if shortcutSuspensions == 1 { pasteShortcut.setEnabled(false) }
         serveShortcuts()
@@ -408,7 +405,6 @@ extension AppModel {
     }
 
     func listenForPasteLastTranscriptionShortcut() {
-        guard !isPreviewMode else { return }
         pasteLastTranscriptionTask = Task { [weak self] in
             for await _ in KeyboardShortcuts.events(.keyDown, for: .pasteLastTranscription) {
                 await self?.pasteLastTranscriptionKeyDown()
@@ -424,7 +420,6 @@ extension AppModel {
     }
 
     func registerKeyboardMonitor() {
-        guard !isPreviewMode else { return }
         keyboardClient.start { [weak self] keyPress in
             self?.shouldConsumeKeyPress(keyPress) ?? false
         }

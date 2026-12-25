@@ -107,7 +107,7 @@ public final class AppModel {
     @ObservationIgnored @Dependency(\.systemContextClient) var systemContextClient
     @ObservationIgnored @Dependency(\.analyticsClient) var analyticsClient
 
-    @ObservationIgnored let isPreviewMode: Bool
+    @ObservationIgnored private let isPreviewMode: Bool
 
     @ObservationIgnored var didBootstrap = false
     @ObservationIgnored var recordingShortcut: RecordingShortcut = .idle
@@ -151,11 +151,6 @@ public final class AppModel {
         self.isPreviewMode = isPreviewMode
         modelDownloadViewModel = ModelDownloadModel()
         router = RouterModel(cloud: cloudCleanup)
-
-        if isPreviewMode {
-            microphonePermissionState = .authorized
-            accessibilityAuthorized = true
-        }
     }
 
     var selectedModelOption: ModelOption? {
@@ -241,13 +236,11 @@ public final class AppModel {
     }
 
     func changeModelButtonTapped() {
-        if isPreviewMode { return }
         beginOnboardingFlow()
         showOnboardingWindow()
     }
 
     public func openSettingsWindow() {
-        if isPreviewMode { return }
         showSettings(self)
     }
 
@@ -304,11 +297,6 @@ public final class AppModel {
     }
 
     func microphonePermissionButtonTapped() async {
-        if isPreviewMode {
-            microphonePermissionState = .authorized
-            return
-        }
-
         let granted = await permissionsClient.requestMicrophonePermission()
         await refreshPermissionStatusAsync()
         logClient.debug("AppModel", "Microphone permission request resolved. granted=\(granted), authorized=\(self.microphoneAuthorized)")
@@ -321,12 +309,6 @@ public final class AppModel {
     }
 
     func accessibilityPermissionButtonTapped() {
-        if isPreviewMode {
-            accessibilityAuthorized = true
-            menuTransientMessage = nil
-            return
-        }
-
         Task {
             _ = await permissionsClient.requestAccessibilityPermission()
             await refreshPermissionStatusAsync()
@@ -453,7 +435,6 @@ public final class AppModel {
     }
 
     func showOnboardingWindow() {
-        if isPreviewMode { return }
         guard let onboardingModel else { return }
 
         Task {
@@ -467,7 +448,6 @@ public final class AppModel {
     }
 
     func refreshPermissionStatusAsync() async {
-        if isPreviewMode { return }
         // An equal value still notifies observers, so each property is written only when it changes.
         let microphoneState = await permissionsClient.microphonePermissionState()
         if microphonePermissionState != microphoneState {
@@ -481,7 +461,7 @@ public final class AppModel {
     }
 
     func prepareAudioCapture() {
-        guard !isPreviewMode, microphoneAuthorized else { return }
+        guard microphoneAuthorized else { return }
         audioClient.warmup(selectedModelOption?.supportsStreamingTranscription ?? false)
     }
 
@@ -499,7 +479,6 @@ public final class AppModel {
     }
 
     func warmModelTask(_ selectedModelOption: ModelOption) async {
-        if isPreviewMode { return }
         logClient.debug("AppModel", "Warming model: \(selectedModelOption.rawValue)")
 
         do {
@@ -613,9 +592,18 @@ extension AppModel {
         withDependencies {
             $0.defaultAppStorage = UserDefaults(suiteName: UUID().uuidString)!
             $0.defaultFileStorage = .inMemory
+            $0.audioClient = .testValue
+            $0.pasteShortcut = .testValue
+            $0.permissionsClient = .testValue
+            $0.shortcutClient = .testValue
+            $0.transcriptionClient.prepareModelIfNeeded = { _ in }
+            $0.transcriptionClient.unloadModel = {}
+            $0.windowClient = .testValue
         } operation: {
-            let model = AppModel(isPreviewMode: true)
+            let model = AppModel(isPreviewMode: true, showSettings: { _ in })
             model.$hasCompletedSetup.withLock { $0 = true }
+            model.microphonePermissionState = .authorized
+            model.accessibilityAuthorized = true
             configure(model)
             return model
         }
