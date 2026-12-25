@@ -3,7 +3,8 @@ import SwiftUI
 struct PopupMenuRow: View {
     let title: String
     var systemImage: String?
-    var shortcut: String?
+    var shortcut: KeyboardShortcut?
+    var hint: String?
     var isDestructive = false
     var isEnabled = true
     let action: () -> Void
@@ -20,8 +21,8 @@ struct PopupMenuRow: View {
                 }
                 Text(title)
                 Spacer(minLength: 8)
-                if let shortcut {
-                    Text(shortcut)
+                if let hint = hint ?? shortcut?.hint {
+                    Text(hint)
                         .foregroundStyle(isHovering ? .white.opacity(0.7) : Color.secondary)
                 }
             }
@@ -34,6 +35,7 @@ struct PopupMenuRow: View {
             .contentShape(.rect(cornerRadius: 6))
         }
         .buttonStyle(.plain)
+        .keyboardShortcut(shortcut)
         .disabled(!isEnabled)
         .opacity(isEnabled ? 1 : 0.4)
         .onHover { isHovering = isEnabled && $0 }
@@ -50,11 +52,17 @@ struct PopupMenuRow: View {
     }
 }
 
+private extension KeyboardShortcut {
+    var hint: String {
+        "⌘\(String(key.character).uppercased())"
+    }
+}
+
 #Preview {
     VStack(spacing: 1) {
-        PopupMenuRow(title: "Start Recording", systemImage: "mic.fill") {}
+        PopupMenuRow(title: "Start Recording", systemImage: "mic.fill", hint: "⌥ Space") {}
         PopupMenuRow(title: "Stop Recording", systemImage: "stop.fill", isDestructive: true) {}
-        PopupMenuRow(title: "Petal Settings…", systemImage: "gearshape", shortcut: "⌘,") {}
+        PopupMenuRow(title: "Petal Settings…", systemImage: "gearshape", shortcut: KeyboardShortcut(",")) {}
         PopupMenuRow(title: "Check for Updates…", systemImage: "arrow.triangle.2.circlepath", isEnabled: false) {}
     }
     .padding(8)

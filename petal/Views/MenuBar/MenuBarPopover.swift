@@ -10,7 +10,6 @@ struct MenuBarPopover: View {
     let viewModel: MenuBarContentViewModel
     var dismiss: () -> Void
 
-    @State private var transcriptPendingDeletion: MenuBarContentViewModel.HistoryMenuItem?
     @State private var isAudioDropTargeted = false
 
     var body: some View {
@@ -49,14 +48,6 @@ struct MenuBarPopover: View {
         }
         .animation(.easeOut(duration: 0.16), value: isAudioDropTargeted)
         .task(id: viewModel.visibleHistoryEntries) { await viewModel.loadHistoryMenu() }
-        .alert(item: $transcriptPendingDeletion) { entry in
-            Alert(
-                title: Text("Delete Transcript?"),
-                message: Text("This permanently removes it from your history."),
-                primaryButton: .destructive(Text("Delete")) { viewModel.deleteHistoryEntry(entry.id) },
-                secondaryButton: .cancel()
-            )
-        }
     }
 
     private var statusCard: some View {
@@ -94,10 +85,22 @@ struct MenuBarPopover: View {
 
     private var transcriptsSection: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text("Recent Transcripts")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 8)
+            HStack {
+                Text("Recent Transcripts")
+                    .foregroundStyle(.secondary)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 8)
+                if viewModel.shouldShowHistoryMenu, !viewModel.historyMenuItems.isEmpty {
+                    Button("Show All") {
+                        viewModel.openHistory()
+                        dismiss()
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.tint)
+                }
+            }
+            .font(.caption.weight(.semibold))
+            .padding(.horizontal, 8)
 
             transcriptList
                 .frame(height: Self.transcriptListHeight)
@@ -118,12 +121,15 @@ struct MenuBarPopover: View {
                         TranscriptRow(
                             entry: entry,
                             copy: { viewModel.copyHistoryEntry(entry.id) },
-                            delete: { transcriptPendingDeletion = entry }
+                            delete: { viewModel.deleteHistoryEntry(entry.id) }
                         )
                     }
                 }
             }
             .scrollIndicators(.never)
+            .mask {
+                LinearGradient(stops: [.init(color: .black, location: 0.88), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom)
+            }
         }
     }
 
@@ -134,23 +140,23 @@ struct MenuBarPopover: View {
     @ViewBuilder
     private var actions: some View {
         if viewModel.isRecording {
-            PopupMenuRow(title: "Stop Recording", systemImage: "stop.fill", isDestructive: true) {
+            PopupMenuRow(title: "Stop Recording", systemImage: "stop.fill", hint: viewModel.recordingShortcutHint, isDestructive: true) {
                 viewModel.stopRecording()
                 dismiss()
             }
         } else {
-            PopupMenuRow(title: "Start Recording", systemImage: "mic.fill") {
+            PopupMenuRow(title: "Start Recording", systemImage: "mic.fill", hint: viewModel.recordingShortcutHint) {
                 viewModel.startRecording()
                 dismiss()
             }
         }
 
-        PopupMenuRow(title: "Transcribe Audio File…", systemImage: "waveform") {
+        PopupMenuRow(title: "Transcribe Audio File…", systemImage: "waveform", shortcut: KeyboardShortcut("o")) {
             viewModel.chooseAudioFile()
             dismiss()
         }
 
-        PopupMenuRow(title: "Petal Settings…", systemImage: "gearshape", shortcut: "⌘,") {
+        PopupMenuRow(title: "Petal Settings…", systemImage: "gearshape", shortcut: KeyboardShortcut(",")) {
             viewModel.openSettings()
             dismiss()
         }
@@ -158,7 +164,7 @@ struct MenuBarPopover: View {
             viewModel.showAbout()
             dismiss()
         }
-        PopupMenuRow(title: "Quit Petal", systemImage: "power", shortcut: "⌘Q") {
+        PopupMenuRow(title: "Quit Petal", systemImage: "power", shortcut: KeyboardShortcut("q")) {
             viewModel.quit()
         }
     }

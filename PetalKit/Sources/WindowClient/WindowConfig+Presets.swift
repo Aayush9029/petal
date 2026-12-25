@@ -12,7 +12,7 @@ extension WindowConfig {
         id: "PetalSettingsWindow",
         title: "Petal Settings",
         style: .titled(minimumHeight: 540),
-        size: CGSize(width: 749, height: 680)
+        size: CGSize(width: 749, height: 720)
     )
 
     public static let onboarding = WindowConfig(

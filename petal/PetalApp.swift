@@ -4,6 +4,7 @@ import Darwin
 import os
 import Carbon.HIToolbox
 import PlaybackDuckingClient
+import Shared
 import Sparkle
 import SwiftUI
 import WindowClient
@@ -76,17 +77,10 @@ private final class SingleInstanceLock {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private(set) lazy var model = AppModel(
         isPreviewMode: ProcessInfo.processInfo.environment["XCODE_RUNNING_FOR_PREVIEWS"] == "1"
-    ) { [windowClient] appModel in
-        NSApp.setActivationPolicy(.regular)
-        Task {
-            await windowClient.show(.settings, {
-                let settings = withDependencies(from: appModel) { SettingsViewModel(appModel: appModel) }
-                return NSHostingView(rootView: SettingsView(viewModel: settings))
-            }, {
-                Self.leaveDockIfNoWindowIsOpen()
-            })
-        }
+    ) { [weak self] appModel, tab in
+        self?.showSettings(appModel, tab: tab)
     }
+    private weak var settings: SettingsViewModel?
     private lazy var menuBarViewModel = MenuBarContentViewModel(appModel: model)
     private var statusItem: StatusItemController?
 
@@ -120,6 +114,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             semaphore.signal()
         }
         _ = semaphore.wait(timeout: .now() + 2)
+    }
+
+    private func showSettings(_ appModel: AppModel, tab: SettingsTab?) {
+        NSApp.setActivationPolicy(.regular)
+        let settings = settings ?? withDependencies(from: appModel) { SettingsViewModel(appModel: appModel) }
+        self.settings = settings
+        if let tab { settings.selectedTab = tab }
+        Task {
+            await windowClient.show(.settings, {
+                NSHostingView(rootView: SettingsView(viewModel: settings))
+            }, {
+                Self.leaveDockIfNoWindowIsOpen()
+            })
+        }
+    }
+
+    /// Petal has no Dock icon, so opening it again from Finder or Spotlight shows a window instead of nothing.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        model.reopened()
+        return false
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {

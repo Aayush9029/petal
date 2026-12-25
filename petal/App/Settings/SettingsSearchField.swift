@@ -3,6 +3,7 @@ import SwiftUI
 struct SettingsSearchField: View {
     let prompt: LocalizedStringKey
     @Binding var text: String
+    @FocusState private var isFocused: Bool
 
     var body: some View {
         HStack(spacing: 8) {
@@ -11,6 +12,11 @@ struct SettingsSearchField: View {
                 .accessibilityHidden(true)
             TextField(prompt, text: $text)
                 .textFieldStyle(.plain)
+                .focused($isFocused)
+                .onExitCommand {
+                    text = ""
+                    isFocused = false
+                }
             if !text.isEmpty {
                 Button {
                     text = ""
@@ -26,6 +32,16 @@ struct SettingsSearchField: View {
         .padding(.horizontal, 14)
         .frame(height: 40)
         .settingsGlass(in: .capsule, interactive: true)
+        .background { findShortcut }
         .animation(.snappy(duration: 0.18), value: text.isEmpty)
+    }
+
+    private var findShortcut: some View {
+        Button("Find") { isFocused = true }
+            .keyboardShortcut("f", modifiers: .command)
+            .opacity(0)
+            .allowsHitTesting(false)
+            .focusable(false)
+            .accessibilityHidden(true)
     }
 }

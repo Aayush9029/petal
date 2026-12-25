@@ -9,6 +9,7 @@ struct ModelSelectorCard: View {
     let isSelected: Bool
     var isWarming = false
     let downloadState: SettingsViewModel.DownloadState
+    var canDownload = true
     private var isEnabled: Bool { downloadState != .deleting }
     let onDeleteDownloadedModel: () -> Void
     let onPauseDownload: () -> Void
@@ -32,6 +33,7 @@ struct ModelSelectorCard: View {
                     Spacer(minLength: 8)
                     trailingAccessory
                         .frame(minHeight: 22)
+                        .hidden()
                 }
 
                 VStack(alignment: .leading, spacing: 3) {
@@ -43,7 +45,7 @@ struct ModelSelectorCard: View {
                         if option.isRecommended {
                             Image(systemName: "star.fill")
                                 .font(.caption2)
-                                .foregroundStyle(.yellow)
+                                .foregroundStyle(isSelected ? AnyShapeStyle(.primary) : AnyShapeStyle(.yellow))
                                 .help("Recommended")
                                 .accessibilityLabel("Recommended")
                         }
@@ -57,9 +59,9 @@ struct ModelSelectorCard: View {
                         }
                     }
 
-                    Text(isWarming ? "Warming up" : compactSummary)
+                    Text(statusText ?? compactSummary)
                         .font(.caption)
-                        .foregroundStyle(isWarming ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
+                        .foregroundStyle(statusStyle)
                         .lineLimit(2, reservesSpace: true)
                 }
 
@@ -72,15 +74,21 @@ struct ModelSelectorCard: View {
             }
             .padding(12)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .settingsSelection(isSelected, in: cardShape)
-            .overlay {
-                cardShape
-                    .strokeBorder(borderColor, lineWidth: isSelected || isWarming ? 2 : 1)
-            }
-            .settingsGlass(in: cardShape)
             .contentShape(.rect(cornerRadius: Self.cornerRadius))
         }
         .buttonStyle(.plain)
+        .overlay(alignment: .topTrailing) {
+            trailingAccessory
+                .frame(minHeight: 22)
+                .padding(12)
+        }
+        .settingsSelection(isSelected, in: cardShape)
+        .overlay {
+            cardShape
+                .strokeBorder(borderColor, lineWidth: isSelected || isWarming ? 2 : 1)
+                .allowsHitTesting(false)
+        }
+        .settingsGlass(in: cardShape)
         .opacity(isEnabled ? 1 : 0.55)
         .contextMenu { contextMenuItems }
         .onHover { isHovering = $0 }
@@ -120,6 +128,22 @@ struct ModelSelectorCard: View {
             .font(.caption2.weight(.medium))
             .help(isOnDisk ? "Downloaded" : "Download size")
         }
+    }
+
+    private var statusText: String? {
+        switch downloadState {
+        case .preparing: "Preparing the download…"
+        case let .downloading(progress): progress.summaryText
+        case let .paused(progress): "Paused at \(progress.fraction.formatted(.percent.precision(.fractionLength(0))))"
+        case .failed: "The download failed. Click to try again."
+        case .deleting: "Deleting…"
+        case .ready, .needsDownload: isWarming ? "Warming up" : nil
+        }
+    }
+
+    private var statusStyle: AnyShapeStyle {
+        if case .failed = downloadState { return AnyShapeStyle(.red) }
+        return isWarming ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary)
     }
 
     private var isOnDisk: Bool {
@@ -187,15 +211,23 @@ struct ModelSelectorCard: View {
                 .padding(.horizontal, 10)
                 .frame(height: 22)
                 .background(.primary, in: .capsule)
+                .opacity(canDownload ? 1 : 0.5)
+                .help(canDownload ? "Download this model" : "Wait for the current download to finish")
+                .allowsHitTesting(!canDownload)
         case .deleting, .preparing:
             ProgressView()
                 .controlSize(.small)
         case let .downloading(progress):
-            CircularDownloadProgress(fraction: progress.fraction)
+            HStack(spacing: 6) {
+                ModelDownloadButton(title: "Pause Download", symbol: "pause.fill", action: onPauseDownload)
+                    .overlay { CircularDownloadProgress(fraction: progress.fraction, size: 20, lineWidth: 2) }
+                ModelDownloadButton(title: "Cancel Download", symbol: "xmark", action: onCancelDownload)
+            }
         case .paused:
-            Image(systemName: "pause.circle.fill")
-                .font(.title3)
-                .foregroundStyle(.primary)
+            HStack(spacing: 6) {
+                ModelDownloadButton(title: "Resume Download", symbol: "play.fill", action: onResumeDownload)
+                ModelDownloadButton(title: "Cancel Download", symbol: "xmark", action: onCancelDownload)
+            }
         case .failed:
             Image(systemName: "exclamationmark.circle.fill")
                 .font(.title3)

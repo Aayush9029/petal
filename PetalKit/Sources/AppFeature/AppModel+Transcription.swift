@@ -8,11 +8,17 @@ import TranscriptionClient
 
 extension AppModel {
     public func audioFilesDropped(_ urls: [URL]) async {
-        guard case let .accepted(url) = AudioFileDropValidator.validate(urls) else {
+        switch AudioFileDropValidator.validate(urls) {
+        case let .accepted(url):
+            await transcribeFile(url, origin: .dropped)
+        case .rejected(.noFile):
             menuTransientMessage = nil
-            return
+        case let .rejected(reason):
+            let message = reason == .multipleFiles ? "Drop one file at a time" : "Not an audio file"
+            menuTransientMessage = message
+            guard !isRecordingLifecycleBusy, sessionState != .recording else { return }
+            await showCapsuleError(message)
         }
-        await transcribeFile(url, origin: .dropped)
     }
 
     func reprocessTranscriptHistoryButtonTapped(_ entryID: UUID, cleansUp: Bool) async {
@@ -46,6 +52,7 @@ extension AppModel {
 
         isTranscribingDroppedFile = true
         defer { isTranscribingDroppedFile = false }
+        cancelCapsuleFollowUp()
         guard !(await audioClient.isRecording()) else { return false }
 
         let override = origin.isRecovered ? nil : fileTranscriptionModelOverride
@@ -101,11 +108,11 @@ extension AppModel {
                     : "Copied to clipboard")
                 menuTransientMessage = nil
                 await floatingCapsuleClient.showCopiedToClipboard()
+                dismissCapsule(after: CapsuleHold.copied)
             } else {
                 await noSpeechDetected()
             }
             sessionState = .idle
-            await hideCapsuleAfterDelay()
             return true
         } catch {
             await transcriptionFailed(error, sessionID: sessionID)
@@ -213,11 +220,10 @@ extension AppModel {
                     scheduleCopiedThenAccessibilityPrompt()
                     return
                 case .skipped:
-                    break
+                    await floatingCapsuleClient.hide()
                 }
             }
             sessionState = .idle
-            await hideCapsuleAfterDelay()
         } catch {
             await cancelStreamingTranscription()
             await audioClient.cancelRecording()
@@ -278,15 +284,16 @@ extension AppModel {
 
     private func noSpeechDetected() async {
         await soundClient.play(.transcriptionNoResult)
+        await floatingCapsuleClient.showNoSpeech()
+        dismissCapsule(after: CapsuleHold.noSpeech)
         logClient.debug("AppModel", "Empty transcription result — no speech detected")
     }
 
     private func transcriptionFailed(_ error: Error, sessionID: UUID) async {
         menuTransientMessage = "Transcription failed"
         sessionState = .error(error.localizedDescription)
-        await floatingCapsuleClient.showError("Transcription failed")
+        await showCapsuleError("Transcription failed")
         logClient.error("AppModel", "Transcription failed. sessionID=\(sessionID), error=\(error.localizedDescription)")
-        await hideCapsuleAfterDelay()
     }
 
     private func showProcessingStage(_ stage: ProcessingStage) async {
@@ -300,11 +307,30 @@ extension AppModel {
         }
     }
 
-    func hideCapsuleAfterDelay() async {
-        try? await clock.sleep(for: .milliseconds(300))
+    func showCapsuleError(_ message: String) async {
+        await floatingCapsuleClient.showError(message)
+        dismissCapsule(after: CapsuleHold.error)
+    }
+
+    /// The hold is not awaited, so a new recording can start while the last result is still on screen.
+    private func dismissCapsule(after hold: Duration) {
+        capsuleFollowUpTask?.cancel()
+        capsuleFollowUpTask = Task { [weak self, clock] in
+            do {
+                try await clock.sleep(for: hold)
+            } catch {
+                return
+            }
+            guard !Task.isCancelled, let self else { return }
+            await dismissCapsule()
+            if !Task.isCancelled { capsuleFollowUpTask = nil }
+        }
+    }
+
+    func dismissCapsule() async {
+        if case .error = sessionState { sessionState = .idle }
         stopTranscriptionProgressTracking()
         await floatingCapsuleClient.hide()
-        if case .error = sessionState { sessionState = .idle }
     }
 
     var isProcessing: Bool {
@@ -430,6 +456,12 @@ extension AppModel {
         case nil: 2.2
         }
     }
+}
+
+private enum CapsuleHold {
+    static let error: Duration = .seconds(2.4)
+    static let noSpeech: Duration = .seconds(1.6)
+    static let copied: Duration = .seconds(1.8)
 }
 
 private struct HistoryRecording {

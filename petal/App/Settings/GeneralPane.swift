@@ -9,7 +9,45 @@ struct GeneralPane: View {
 
     var body: some View {
         SettingsPaneLayout {
-            SettingsPanel {
+            if !viewModel.microphoneAuthorized || !viewModel.accessibilityAuthorized {
+                SettingsPanelSection(title: "Permissions") {
+                    if !viewModel.microphoneAuthorized {
+                        permissionRow(
+                            title: "Microphone",
+                            description: "Required to hear and transcribe your voice.",
+                            symbol: "mic.fill",
+                            tint: .pink
+                        ) {
+                            await viewModel.grantMicrophonePermissionButtonTapped()
+                        }
+                    }
+
+                    if !viewModel.microphoneAuthorized && !viewModel.accessibilityAuthorized {
+                        SettingsCardDivider()
+                    }
+
+                    if !viewModel.accessibilityAuthorized {
+                        permissionRow(
+                            title: "Accessibility",
+                            description: "Allows Petal to paste into the app you are using.",
+                            symbol: "accessibility",
+                            tint: .blue
+                        ) {
+                            await viewModel.grantAccessibilityPermissionButtonTapped()
+                        }
+                    }
+
+                    if let message = viewModel.permissionMessage {
+                        Text(message)
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                            .padding(14)
+                    }
+                }
+                .transition(.move(edge: .top).combined(with: .opacity))
+            }
+
+            SettingsPanelSection(title: "Shortcuts") {
                 SettingsControlRow(
                     title: "Recording Shortcut",
                     description: viewModel.shortcutDescription,
@@ -82,7 +120,7 @@ struct GeneralPane: View {
                 }
             }
 
-            SettingsPanel {
+            SettingsPanelSection(title: "Startup") {
                 SettingsControlRow(
                     title: "Launch at Login",
                     description: viewModel.launchAtLoginMessage ?? "Open Petal automatically when you log in.",
@@ -95,7 +133,7 @@ struct GeneralPane: View {
                 }
             }
 
-            SettingsPanel {
+            SettingsPanelSection(title: "Capsule") {
                 CapsuleAppearancePicker(selection: viewModel.floatingCapsuleBackgroundStyle) { style in
                     withAnimation(.snappy(duration: 0.24)) {
                         viewModel.$floatingCapsuleBackgroundStyle.withLock { $0 = style }
@@ -113,44 +151,6 @@ struct GeneralPane: View {
                         viewModel.showLiveTranscriptToggled(value)
                     }
                 }
-            }
-
-            if !viewModel.microphoneAuthorized || !viewModel.accessibilityAuthorized {
-                SettingsPanel {
-                    if !viewModel.microphoneAuthorized {
-                        permissionRow(
-                            title: "Microphone",
-                            description: "Required to hear and transcribe your voice.",
-                            symbol: "mic.fill",
-                            tint: .pink
-                        ) {
-                            await viewModel.grantMicrophonePermissionButtonTapped()
-                        }
-                    }
-
-                    if !viewModel.microphoneAuthorized && !viewModel.accessibilityAuthorized {
-                        SettingsCardDivider()
-                    }
-
-                    if !viewModel.accessibilityAuthorized {
-                        permissionRow(
-                            title: "Accessibility",
-                            description: "Allows Petal to paste into the app you are using.",
-                            symbol: "accessibility",
-                            tint: .blue
-                        ) {
-                            await viewModel.grantAccessibilityPermissionButtonTapped()
-                        }
-                    }
-
-                    if let message = viewModel.permissionMessage {
-                        Text(message)
-                            .font(.caption)
-                            .foregroundStyle(.orange)
-                            .padding(14)
-                    }
-                }
-                .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
         .task {

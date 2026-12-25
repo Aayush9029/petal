@@ -21,12 +21,14 @@ struct FloatingCapsulePhaseContent: View {
             intelligenceProcessing
         case .copiedToClipboard:
             copiedToClipboard
+        case .noSpeech:
+            status(.silence, tint: .secondary, "No speech detected")
         case .accessibilityPrompt:
             accessibilityPrompt
         case .accessibilityEnabled:
-            accessibilityEnabled
-        case .error:
-            error
+            status(.checkmark, tint: .green, "Accessibility Enabled")
+        case let .error(message):
+            status(.warning, tint: .orange, message)
         }
     }
 
@@ -54,15 +56,18 @@ struct FloatingCapsulePhaseContent: View {
             .floatingCapsuleChrome(blur: blur)
     }
 
-    private var error: some View {
+    private func status(_ glyph: DottedStatusGlyph.Kind, tint: Color, _ message: String) -> some View {
         HStack(spacing: 8) {
-            DottedStatusGlyph(kind: .warning, tint: .orange)
+            DottedStatusGlyph(kind: glyph, tint: tint)
 
-            Text("Error")
-                .font(.footnote.weight(.semibold))
+            Text(message)
+                .font(.callout.weight(.semibold))
                 .foregroundStyle(.primary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
         }
         .floatingCapsuleChrome(blur: blur)
+        .accessibilityElement(children: .combine)
     }
 
     private var copiedToClipboard: some View {
@@ -73,16 +78,5 @@ struct FloatingCapsulePhaseContent: View {
         AccessibilityCapsuleButton(blur: blur) {
             state.onAccessibilityTapped?()
         }
-    }
-
-    private var accessibilityEnabled: some View {
-        HStack(spacing: 8) {
-            DottedStatusGlyph(kind: .checkmark, tint: .green)
-
-            Text("Accessibility Enabled")
-                .font(.callout.weight(.semibold))
-                .foregroundStyle(.primary)
-        }
-        .floatingCapsuleChrome(blur: blur)
     }
 }

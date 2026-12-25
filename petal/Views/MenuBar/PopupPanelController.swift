@@ -45,6 +45,7 @@ final class PopupPanelController: NSObject, NSWindowDelegate {
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
         panel.animationBehavior = .utilityWindow
         panel.delegate = self
+        panel.onCancel = { [weak self] in self?.dismiss() }
     }
 
     func windowDidResignKey(_ notification: Notification) {

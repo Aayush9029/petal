@@ -2,7 +2,42 @@ import Shared
 import SwiftUI
 
 struct HistoryEmptyState: View {
+    let isHistoryOff: Bool
+    let onOpenAdvanced: () -> Void
+
     var body: some View {
+        if isHistoryOff {
+            historyOff
+        } else {
+            noRecordings
+        }
+    }
+
+    private var historyOff: some View {
+        VStack(spacing: 18) {
+            VStack(spacing: 6) {
+                Image(systemName: "waveform.slash")
+                    .font(.system(size: 30, weight: .medium))
+                    .foregroundStyle(.tertiary)
+                    .padding(.bottom, 8)
+                    .accessibilityHidden(true)
+                Text("History Is Off")
+                    .font(.title3.weight(.semibold))
+                Text("Petal does not keep your transcripts or audio.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+            .multilineTextAlignment(.center)
+            .accessibilityElement(children: .combine)
+
+            Button("Open Advanced", action: onOpenAdvanced)
+                .settingsGlassButtonStyle()
+                .buttonBorderShape(.capsule)
+                .controlSize(.large)
+        }
+    }
+
+    private var noRecordings: some View {
         VStack(spacing: 14) {
             ZStack {
                 Circle()
@@ -27,6 +62,9 @@ struct HistoryEmptyState: View {
 }
 
 #Preview {
-    HistoryEmptyState()
-        .frame(width: 480, height: 400)
+    HStack {
+        HistoryEmptyState(isHistoryOff: false) {}
+        HistoryEmptyState(isHistoryOff: true) {}
+    }
+    .frame(width: 720, height: 400)
 }

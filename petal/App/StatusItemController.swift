@@ -167,6 +167,7 @@ private final class DropOverlayView: NSView {
     var onDropURLs: (([URL]) -> Void)?
     var onDropTargetedChanged: ((Bool) -> Void)?
     var onClick: (() -> Void)?
+    private var acceptsDrop = false
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -182,13 +183,19 @@ private final class DropOverlayView: NSView {
         onClick?()
     }
 
+    override func rightMouseDown(with event: NSEvent) {
+        onClick?()
+    }
+
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        acceptsDrop = AudioFileDropValidator.validate(Self.fileURLs(in: sender)).is(\.accepted)
+        guard acceptsDrop else { return [] }
         onDropTargetedChanged?(true)
         return .copy
     }
 
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
-        .copy
+        acceptsDrop ? .copy : []
     }
 
     override func draggingExited(_ sender: NSDraggingInfo?) {
@@ -196,16 +203,16 @@ private final class DropOverlayView: NSView {
     }
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        let objects = sender.draggingPasteboard.readObjects(
-            forClasses: [NSURL.self],
-            options: [.urlReadingFileURLsOnly: true]
-        )
-        let urls = objects?.compactMap { object -> URL? in
-            if let url = object as? URL { return url }
-            return (object as? NSURL).map { $0 as URL }
-        } ?? []
+        let urls = Self.fileURLs(in: sender)
         onDropTargetedChanged?(false)
         onDropURLs?(urls)
         return !urls.isEmpty
+    }
+
+    private static func fileURLs(in drag: NSDraggingInfo) -> [URL] {
+        drag.draggingPasteboard.readObjects(
+            forClasses: [NSURL.self],
+            options: [.urlReadingFileURLsOnly: true]
+        ) as? [URL] ?? []
     }
 }

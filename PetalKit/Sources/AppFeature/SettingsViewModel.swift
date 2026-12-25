@@ -237,7 +237,7 @@ public final class SettingsViewModel {
         }
     }
 
-    private var canStartDownload: Bool {
+    public var canStartDownload: Bool {
         !downloadModel.state.isActive && !downloadModel.state.isPaused && !cleanupDownload.state.isActive
     }
 

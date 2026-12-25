@@ -44,7 +44,7 @@ enum CapsuleCue: Equatable, Sendable {
                 self = .processing
             case .refining:
                 self = .refining
-            case .copiedToClipboard, .accessibilityPrompt, .accessibilityEnabled, .error:
+            case .copiedToClipboard, .noSpeech, .accessibilityPrompt, .accessibilityEnabled, .error:
                 self = .status
             }
         }
@@ -71,6 +71,8 @@ extension FloatingCapsuleState.Phase {
             return [0.16, 0.14, 0.30]
         case .refining:
             return [0.24, 0.10, 0.34]
+        case .noSpeech:
+            return [0.14, 0.15, 0.20]
         case .copiedToClipboard, .accessibilityEnabled:
             return [0.08, 0.24, 0.13]
         case .accessibilityPrompt:

@@ -38,7 +38,9 @@ struct SettingsMenuPicker<Value: Hashable>: View {
                     .strokeBorder(Color(nsColor: .separatorColor).opacity(0.65), lineWidth: 1)
             }
         }
-        .menuStyle(.borderlessButton)
+        .menuStyle(.button)
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
         .contentShape(.rect)
         .fixedSize()
         .accessibilityLabel(label)

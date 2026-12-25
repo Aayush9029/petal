@@ -116,7 +116,7 @@ public final class AppModel {
     @ObservationIgnored var cancelConfirmationTimerTask: Task<Void, Never>?
     @ObservationIgnored var isTranscribingDroppedFile = false
     @ObservationIgnored var transcriptionProgressTask: Task<Void, Never>?
-    @ObservationIgnored var accessibilityFollowUpTask: Task<Void, Never>?
+    @ObservationIgnored var capsuleFollowUpTask: Task<Void, Never>?
     @ObservationIgnored var permissionMonitorTask: Task<Void, Never>?
     @ObservationIgnored var warmupTask: Task<Void, Never>?
     @ObservationIgnored var gpuKeepWarmTask: Task<Void, Never>?
@@ -142,11 +142,11 @@ public final class AppModel {
         return UserDefaults.standard.bool(forKey: "unattended_e2e_mode")
     }
 
-    private let showSettings: @MainActor (AppModel) -> Void
+    private let showSettings: @MainActor (AppModel, SettingsTab?) -> Void
 
     public init(
         isPreviewMode: Bool = false,
-        showSettings: @escaping @MainActor (AppModel) -> Void = unimplemented("AppModel.showSettings")
+        showSettings: @escaping @MainActor (AppModel, SettingsTab?) -> Void = unimplemented("AppModel.showSettings")
     ) {
         self.showSettings = showSettings
         self.isPreviewMode = isPreviewMode
@@ -247,9 +247,18 @@ public final class AppModel {
         showOnboardingWindow()
     }
 
-    public func openSettingsWindow() {
+    /// Without a tab, an open Settings window keeps the tab it shows.
+    public func openSettingsWindow(tab: SettingsTab? = nil) {
         if isPreviewMode { return }
-        showSettings(self)
+        showSettings(self, tab)
+    }
+
+    public func reopened() {
+        if onboardingModel != nil {
+            showOnboardingWindow()
+        } else {
+            openSettingsWindow()
+        }
     }
 
     public func appDidLaunch() async {
@@ -532,15 +541,15 @@ public final class AppModel {
     }
 
     func scheduleCopiedThenAccessibilityPrompt() {
-        accessibilityFollowUpTask?.cancel()
-        accessibilityFollowUpTask = Task { [weak self] in
+        capsuleFollowUpTask?.cancel()
+        capsuleFollowUpTask = Task { [weak self] in
             await self?.showCopiedThenAccessibilityPrompt()
         }
     }
 
-    func cancelAccessibilityFollowUp() {
-        accessibilityFollowUpTask?.cancel()
-        accessibilityFollowUpTask = nil
+    func cancelCapsuleFollowUp() {
+        capsuleFollowUpTask?.cancel()
+        capsuleFollowUpTask = nil
     }
 
     func showCopiedThenAccessibilityPrompt() async {
@@ -578,7 +587,7 @@ public final class AppModel {
         guard !Task.isCancelled, case .idle = sessionState else { return }
         stopTranscriptionProgressTracking()
         await floatingCapsuleClient.hide()
-        accessibilityFollowUpTask = nil
+        capsuleFollowUpTask = nil
     }
 
     func prepareCleanupModelIfNeeded() {
@@ -615,7 +624,7 @@ public final class AppModel {
         transcriptionProgressTask?.cancel()
         streamingTask?.cancel()
         cancelConfirmationTimerTask?.cancel()
-        accessibilityFollowUpTask?.cancel()
+        capsuleFollowUpTask?.cancel()
         warmupTask?.cancel()
         gpuKeepWarmTask?.cancel()
         cleanupWarmupTask?.cancel()

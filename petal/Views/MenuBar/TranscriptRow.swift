@@ -2,21 +2,19 @@ import AppFeature
 import SwiftUI
 
 struct TranscriptRow: View {
-    private static let actionsWidth: CGFloat = 54
-    private static let actionsScrimWidth: CGFloat = 106
     private static let iconButtonSize: CGFloat = 26
+    private static let cornerRadius: CGFloat = 6
 
     let entry: MenuBarContentViewModel.HistoryMenuItem
     let copy: () -> Void
     let delete: () -> Void
 
     @State private var isHovering = false
-    @State private var isHoveringCopy = false
-    @State private var isHoveringDelete = false
     @State private var didCopy = false
+    @State private var isConfirmingDelete = false
 
     var body: some View {
-        ZStack(alignment: .trailing) {
+        Button(action: copyTapped) {
             Text(entry.title)
                 .font(.system(size: 13))
                 .lineLimit(2)
@@ -24,17 +22,25 @@ struct TranscriptRow: View {
                 .padding(.horizontal, 8)
                 .padding(.vertical, 5)
                 .contentShape(.rect)
-                .onTapGesture(perform: copyTapped)
-
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Copies this transcript")
+        .accessibilityAction(named: "Delete", delete)
+        .overlay(alignment: .trailing) {
             if actionsAreVisible {
-                actionOverlay
+                actions
                     .transition(.opacity.combined(with: .move(edge: .trailing)))
             }
         }
-        .background(isHovering ? Color.primary.opacity(0.08) : .clear, in: .rect(cornerRadius: 6))
-        .contentShape(.rect(cornerRadius: 6))
+        .background(isHovering ? Color.primary.opacity(0.08) : .clear, in: .rect(cornerRadius: Self.cornerRadius))
+        .clipShape(.rect(cornerRadius: Self.cornerRadius, style: .continuous))
         .animation(.snappy(duration: 0.15), value: actionsAreVisible)
-        .onHover { isHovering = $0 }
+        .animation(.snappy(duration: 0.18), value: isConfirmingDelete)
+        .animation(.snappy(duration: 0.18), value: didCopy)
+        .onHover { isHovering in
+            self.isHovering = isHovering
+            if !isHovering { isConfirmingDelete = false }
+        }
         .task(id: didCopy) {
             guard didCopy else { return }
             try? await Task.sleep(for: .seconds(1))
@@ -52,16 +58,43 @@ struct TranscriptRow: View {
         isHovering || didCopy
     }
 
-    private var actionOverlay: some View {
-        ZStack(alignment: .trailing) {
+    private var actions: some View {
+        HStack(spacing: 2) {
+            if isConfirmingDelete {
+                Button("Delete", role: .destructive, action: delete)
+                    .buttonStyle(.plain)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 10)
+                    .frame(height: 22)
+                    .background(Color.red.gradient, in: .capsule)
+                    .contentShape(.capsule)
+                    .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .trailing)))
+            } else {
+                TranscriptRowIcon(
+                    symbol: didCopy ? "checkmark" : "doc.on.doc",
+                    title: didCopy ? "Copied" : "Copy Transcript",
+                    tint: didCopy ? .green : .primary,
+                    isHighlighted: didCopy,
+                    size: Self.iconButtonSize,
+                    action: copyTapped
+                )
+                TranscriptRowIcon(symbol: "trash", title: "Delete Transcript", tint: .red, size: Self.iconButtonSize) {
+                    isConfirmingDelete = true
+                }
+            }
+        }
+        .padding(.leading, 44)
+        .padding(.trailing, 6)
+        .frame(maxHeight: .infinity)
+        .background {
             Rectangle()
                 .fill(.thinMaterial)
                 .mask {
                     LinearGradient(
                         stops: [
                             .init(color: .clear, location: 0),
-                            .init(color: .white.opacity(0.45), location: 0.35),
-                            .init(color: .white.opacity(0.9), location: 0.68),
+                            .init(color: .white.opacity(0.9), location: 0.4),
                             .init(color: .white, location: 1),
                         ],
                         startPoint: .leading,
@@ -69,42 +102,32 @@ struct TranscriptRow: View {
                     )
                 }
                 .allowsHitTesting(false)
-
-            actionButtons
-                .frame(width: Self.actionsWidth)
-                .padding(.trailing, 6)
         }
-        .frame(width: Self.actionsScrimWidth)
-        .clipShape(.rect(cornerRadius: 6, style: .continuous))
     }
+}
 
-    private var actionButtons: some View {
-        HStack(spacing: 2) {
-            Button(action: copyTapped) {
-                Image(systemName: didCopy ? "checkmark" : (isHoveringCopy ? "doc.on.doc.fill" : "doc.on.doc"))
-                    .contentTransition(.symbolEffect(.replace))
-                    .font(.callout.weight(.semibold))
-                    .frame(width: Self.iconButtonSize, height: Self.iconButtonSize)
-                    .contentShape(.rect(cornerRadius: 5))
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(didCopy ? Color.green : (isHoveringCopy ? .primary : .secondary))
-            .help(didCopy ? "Copied" : "Copy Transcript")
-            .onHover { isHoveringCopy = $0 }
+private struct TranscriptRowIcon: View {
+    let symbol: String
+    let title: String
+    let tint: Color
+    var isHighlighted = false
+    let size: CGFloat
+    let action: () -> Void
 
-            Button(action: delete) {
-                Image(systemName: isHoveringDelete ? "trash.fill" : "trash")
-                    .font(.callout.weight(.semibold))
-                    .frame(width: Self.iconButtonSize, height: Self.iconButtonSize)
-                    .contentShape(.rect(cornerRadius: 5))
-            }
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(title, systemImage: symbol, action: action)
+            .labelStyle(.iconOnly)
+            .symbolVariant(isHovering ? .fill : .none)
+            .contentTransition(.symbolEffect(.replace))
             .buttonStyle(.plain)
-            .foregroundStyle(isHoveringDelete ? Color.red : .secondary)
-            .help("Delete Transcript")
-            .onHover { isHoveringDelete = $0 }
-        }
-        .animation(.snappy(duration: 0.18), value: didCopy)
-        .animation(.snappy(duration: 0.15), value: isHoveringCopy)
-        .animation(.snappy(duration: 0.15), value: isHoveringDelete)
+            .font(.callout.weight(.semibold))
+            .foregroundStyle(isHovering || isHighlighted ? AnyShapeStyle(tint) : AnyShapeStyle(.secondary))
+            .frame(width: size, height: size)
+            .contentShape(.rect)
+            .help(title)
+            .onHover { isHovering = $0 }
+            .animation(.snappy(duration: 0.15), value: isHovering)
     }
 }

@@ -121,7 +121,31 @@ struct AppFeatureRecordingTests {
         await capture.open()
         await rollback.open()
         await start.value
+        await clock.advance(by: .seconds(3))
+        await model.capsuleFollowUpTask?.value
         expectNoDifference(model.sessionState, .idle)
+    }
+
+    @Test
+    func `an error stays on screen without blocking the next recording, and its end does not hide that recording`() async {
+        let clock = TestClock()
+        let log = RecordingLog()
+        let model = makeMeasuredRecordingModel(log: log, recorded: 1) {
+            $0.continuousClock = clock
+            $0.logClient.error = { _, _ in }
+            $0.transcriptionClient.transcribe = { _, _, _ in throw NoAudio() }
+        }
+        await model.pushToTalkKeyDown(at: pressTime)
+        await model.pushToTalkKeyUp(at: pressTime.addingTimeInterval(3))
+        expectNoDifference(model.sessionState, .error(NoAudio().localizedDescription))
+        #expect(!log.entries.contains("hide"))
+
+        await model.pushToTalkKeyDown(at: pressTime.addingTimeInterval(4))
+        await clock.advance(by: .seconds(5))
+
+        expectNoDifference(model.sessionState, .recording)
+        #expect(!log.entries.contains("hide"))
+        await model.discardRecording(because: "test end")
     }
 
     @Test
@@ -144,6 +168,7 @@ struct AppFeatureRecordingTests {
         model.$duckSystemAudioDuringRecording.withLock { $0 = true }
 
         await model.pushToTalkKeyDown(at: pressTime)
+        await model.capsuleFollowUpTask?.value
 
         expectNoDifference(events.withLock { $0 }, ["startDucking", "startRecording", "cancelRecording", "stopDucking"])
         expectNoDifference(model.sessionState, .idle)
@@ -208,6 +233,7 @@ struct AppFeatureRecordingTests {
         await model.pushToTalkKeyUp(at: pressTime.addingTimeInterval(0.05))
         await model.pushToTalkKeyDown(at: pressTime.addingTimeInterval(0.15))
         await model.pushToTalkKeyUp(at: pressTime.addingTimeInterval(0.2))
+        await model.capsuleFollowUpTask?.value
 
         expectNoDifference(log.entries, ["start", "stop", "unduck", "transcribe", "history", "hide"])
         expectNoDifference(model.sessionState, .idle)
@@ -260,6 +286,7 @@ struct AppFeatureRecordingTests {
         time.withValue { $0 += captured }
         await model.pushToTalkKeyDown(at: pressTime.addingTimeInterval(0.15))
         await model.pushToTalkKeyUp(at: pressTime.addingTimeInterval(0.2))
+        await model.capsuleFollowUpTask?.value
 
         expectNoDifference(log.entries, ["start", "stop", "cancel", "unduck", "error", "hide"])
         expectNoDifference(model.menuTransientMessage, "Transcription failed")

@@ -55,10 +55,12 @@ struct HistoryPane: View {
             .frame(maxHeight: .infinity, alignment: .top)
             .padding(.horizontal, SettingsLayout.contentPadding)
 
-            SettingsSearchField(prompt: "Search recordings", text: $viewModel.historySearchText)
-                .frame(maxWidth: 360)
-                .padding(.horizontal, 26)
-                .padding(.bottom, 12)
+            if !days.isEmpty || !viewModel.historySearchText.isEmpty {
+                SettingsSearchField(prompt: "Search recordings", text: $viewModel.historySearchText)
+                    .frame(maxWidth: 360)
+                    .padding(.horizontal, 26)
+                    .padding(.bottom, 12)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { SettingsBackdrop() }
@@ -70,7 +72,10 @@ struct HistoryPane: View {
     @ViewBuilder
     private var emptyState: some View {
         if viewModel.historySearchText.isEmpty {
-            HistoryEmptyState()
+            HistoryEmptyState(
+                isHistoryOff: !viewModel.history.historyRetentionMode.keepsHistory,
+                onOpenAdvanced: { viewModel.selectedTab = .advanced }
+            )
         } else {
             ContentUnavailableView.search(text: viewModel.historySearchText)
         }

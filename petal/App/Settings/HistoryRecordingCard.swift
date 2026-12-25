@@ -66,11 +66,8 @@ struct HistoryRecordingCard: View {
                 }
                 .background(.quaternary.opacity(0.4), in: .rect(cornerRadius: 10, style: .continuous))
             } else {
-                Text(displayTranscript)
-                    .font(.subheadline)
+                HistoryTranscriptText(text: displayTranscript)
                     .foregroundStyle(contents.transcript.isEmpty ? .secondary : .primary)
-                    .lineLimit(4)
-                    .frame(maxWidth: .infinity, alignment: .leading)
             }
 
             if let audioURL {
@@ -199,7 +196,7 @@ struct HistoryRecordingCard: View {
         if !contents.transcript.isEmpty {
             return contents.transcript
         }
-        return isFailed ? "Transcription failed — the recording was saved." : "No speech was detected."
+        return isFailed ? "Transcription failed. Petal saved the recording, so you can try again." : "No speech was detected."
     }
 
     private var durationText: String {

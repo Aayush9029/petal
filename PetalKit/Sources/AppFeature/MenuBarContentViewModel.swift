@@ -45,6 +45,9 @@ public final class MenuBarContentViewModel {
         if let downloadHeadline { return downloadHeadline }
         if let message = appModel.menuTransientMessage { return message }
         if appModel.isWarmingModel { return "Warming up \(appModel.selectedModelOption?.displayName ?? "model")…" }
+        if appModel.sessionState == .idle, shouldShowPermissionsSection {
+            return needsMicrophonePermission ? "Needs microphone access" : "Needs Accessibility access to paste"
+        }
         return appModel.statusTitle
     }
 
@@ -138,5 +141,13 @@ public final class MenuBarContentViewModel {
 
     public func openSettings() {
         appModel.openSettingsWindow()
+    }
+
+    public func openHistory() {
+        appModel.openSettingsWindow(tab: .history)
+    }
+
+    public var recordingShortcutHint: String? {
+        ShortcutAction.dictate.acceptedTrigger(in: appModel.pushToTalkShortcut)?.keyCaps.joined(separator: " ")
     }
 }

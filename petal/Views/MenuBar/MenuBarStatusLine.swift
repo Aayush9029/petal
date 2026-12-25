@@ -23,6 +23,7 @@ struct MenuBarStatusLine: View {
         if let download = viewModel.downloadStatus {
             return download.isPaused ? .yellow : .blue
         }
+        if viewModel.iconState == .idle, viewModel.shouldShowPermissionsSection { return .yellow }
         return switch viewModel.iconState {
         case .recording: .red
         case .working: .orange

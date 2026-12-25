@@ -77,7 +77,7 @@ struct AdvancedPane: View {
                 ) { value in viewModel.$logsEnabled.withLock { $0 = value } }
                 SettingsCardDivider()
                 SettingsToggleRow(
-                    title: "Share anonymous usage data",
+                    title: "Share Anonymous Usage Data",
                     description: "Sends simple, anonymized data, such as the app version, to make the next update better.",
                     symbol: "chart.bar",
                     tint: .green,

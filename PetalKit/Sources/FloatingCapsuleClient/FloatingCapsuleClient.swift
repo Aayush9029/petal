@@ -22,6 +22,7 @@ public struct FloatingCapsuleClient: Sendable {
     public var showRefining: @Sendable () async -> Void = {}
     public var showCancelConfirmation: @Sendable () async -> Void = {}
     public var showCopiedToClipboard: @Sendable () async -> Void = {}
+    public var showNoSpeech: @Sendable () async -> Void = {}
     public var showAccessibilityPrompt: @Sendable (@escaping @Sendable () -> Void) async -> Void = { _ in }
     public var showAccessibilityEnabled: @Sendable () async -> Void = {}
     public var showError: @Sendable (String) async -> Void = { _ in }
@@ -61,6 +62,9 @@ extension FloatingCapsuleClient: DependencyKey {
             showCopiedToClipboard: {
                 await LiveFloatingCapsuleRuntime.shared.show(.copiedToClipboard)
             },
+            showNoSpeech: {
+                await LiveFloatingCapsuleRuntime.shared.show(.noSpeech)
+            },
             showAccessibilityPrompt: { onTap in
                 await LiveFloatingCapsuleRuntime.shared.showAccessibilityPrompt(onTap: onTap)
             },
@@ -90,6 +94,7 @@ extension FloatingCapsuleClient: TestDependencyKey {
             showRefining: {},
             showCancelConfirmation: {},
             showCopiedToClipboard: {},
+            showNoSpeech: {},
             showAccessibilityPrompt: { _ in },
             showAccessibilityEnabled: {},
             showError: { _ in },
@@ -256,7 +261,7 @@ private final class LiveFloatingCapsuleRuntime: NSObject {
         switch (wasProcessing, isProcessing) {
         case (false, true):
             pattern = .levelChange
-        case (true, false) where phase == .hidden || phase == .copiedToClipboard:
+        case (true, false) where phase == .hidden || phase == .copiedToClipboard || phase == .noSpeech:
             pattern = .generic
         default:
             return

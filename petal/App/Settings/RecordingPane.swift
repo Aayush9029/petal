@@ -24,7 +24,7 @@ struct RecordingPane: View {
                     ) { device in
                         viewModel.selectedAudioInput = device
                     }
-                    .frame(maxWidth: 220)
+                    .frame(maxWidth: 220, alignment: .trailing)
                 }
 
                 if viewModel.offersSpokenLanguageChoice {

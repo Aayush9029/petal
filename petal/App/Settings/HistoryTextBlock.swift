@@ -27,12 +27,8 @@ struct HistoryTextBlock: View {
                 .help("Copy \(title.lowercased())")
             }
 
-            Text(text)
-                .font(.subheadline)
+            HistoryTranscriptText(text: text)
                 .foregroundStyle(isCleanup ? .primary : .secondary)
-                .lineLimit(4)
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.horizontal, 11)
         .padding(.vertical, 9)

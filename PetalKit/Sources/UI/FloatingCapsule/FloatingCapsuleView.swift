@@ -65,9 +65,10 @@ private struct FloatingCapsulePreview: View {
         ("Transcribing", .transcribing),
         ("Refining", .refining),
         ("Copied", .copiedToClipboard),
+        ("No Speech", .noSpeech),
         ("Accessibility", .accessibilityPrompt),
         ("AX Enabled", .accessibilityEnabled),
-        ("Error", .error("Preview")),
+        ("Error", .error("Transcription failed")),
     ]
 
     var body: some View {

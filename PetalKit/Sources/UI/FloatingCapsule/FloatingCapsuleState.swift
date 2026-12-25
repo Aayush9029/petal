@@ -15,6 +15,7 @@ public final class FloatingCapsuleState {
         case transcribing
         case refining
         case copiedToClipboard
+        case noSpeech
         case accessibilityPrompt
         case accessibilityEnabled
         case error(String)
@@ -48,6 +49,7 @@ extension FloatingCapsuleState.Phase {
         case .transcribing: "transcribing"
         case .refining: "refining"
         case .copiedToClipboard: "copied"
+        case .noSpeech: "noSpeech"
         case .accessibilityPrompt: "accessibilityPrompt"
         case .accessibilityEnabled: "accessibilityEnabled"
         case .error: "error"

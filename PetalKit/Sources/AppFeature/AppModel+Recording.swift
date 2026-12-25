@@ -127,12 +127,13 @@ extension AppModel {
         case let .shortcut(pressedAt): .pressed(pressedAt)
         case .deepLink: .latched
         }
-        cancelAccessibilityFollowUp()
+        cancelCapsuleFollowUp()
         await prepareAndStartRecording(trigger, model: selectedModelOption)
         guard case let .starting(end) = recordingTransition else { return }
         recordingTransition = nil
         guard sessionState == .recording else {
             recordingShortcut = .idle
+            if capsuleFollowUpTask == nil { await dismissCapsule() }
             return
         }
         if let end { await endRecording(end) }
@@ -154,8 +155,7 @@ extension AppModel {
                     } else {
                         sessionState = .error("Microphone permission denied")
                         menuTransientMessage = "Turn on microphone access"
-                        await floatingCapsuleClient.showError("Microphone denied")
-                        await hideCapsuleAfterDelay()
+                        await showCapsuleError("Microphone denied")
                     }
                     return
                 }
@@ -189,12 +189,11 @@ extension AppModel {
                 sessionState = .error(error.localizedDescription)
                 let prefix = trigger == .deepLink ? "Deep link start failed" : "Recording failed to start"
                 logClient.debug("AppModel", "\(prefix): \(error.localizedDescription)")
-                await floatingCapsuleClient.showError("Recording failed")
+                await showCapsuleError("Recording failed")
             }
             await audioClient.cancelRecording()
             await cancelStreamingTranscription()
             await playbackDuckingClient.stopDucking()
-            if case .error = sessionState { await hideCapsuleAfterDelay() }
         }
     }
 

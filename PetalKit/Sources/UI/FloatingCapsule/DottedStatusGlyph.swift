@@ -6,6 +6,7 @@ struct DottedStatusGlyph: View {
         case clipboard
         case accessibility
         case warning
+        case silence
     }
 
     let kind: Kind
@@ -80,6 +81,14 @@ struct DottedStatusGlyph: View {
                 CGPoint(x: 0.50, y: 0.32),
                 CGPoint(x: 0.50, y: 0.52),
                 CGPoint(x: 0.50, y: 0.84),
+            ]
+        case .silence:
+            [
+                CGPoint(x: 0.10, y: 0.50),
+                CGPoint(x: 0.30, y: 0.50),
+                CGPoint(x: 0.50, y: 0.50),
+                CGPoint(x: 0.70, y: 0.50),
+                CGPoint(x: 0.90, y: 0.50),
             ]
         }
     }
