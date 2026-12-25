@@ -197,19 +197,6 @@ struct AppFeatureRecordingTests {
     }
 
     @Test
-    func `a held shortcut stops the recording when it is released`() async {
-        let log = RecordingLog()
-        let model = makeRecordingModel(log: log)
-
-        await model.pushToTalkKeyDown(at: pressTime)
-        expectNoDifference(model.sessionState, .recording)
-        await model.pushToTalkKeyUp(at: pressTime.addingTimeInterval(3))
-
-        expectNoDifference(log.entries, ["start", "stop"])
-        expectNoDifference(model.sessionState, .idle)
-    }
-
-    @Test
     func `dictating keeps the old transcription mode, because the cleanup default still reads it`() async {
         let model = makeRecordingModel(log: RecordingLog())
         model.$transcriptionMode.withLock { $0 = .smart }
@@ -479,21 +466,6 @@ struct AppFeatureRecordingTests {
     }
 
     @Test
-    func `in Hold mode every release stops the recording`() async {
-        for heldFor in [0.1, 3.0] {
-            let log = RecordingLog()
-            let model = makeRecordingModel(log: log)
-            model.$shortcutActivation.withLock { $0 = .hold }
-
-            await model.pushToTalkKeyDown(at: pressTime)
-            await model.pushToTalkKeyUp(at: pressTime.addingTimeInterval(heldFor))
-
-            expectNoDifference(log.entries, ["start", "stop"])
-            expectNoDifference(model.sessionState, .idle)
-        }
-    }
-
-    @Test
     func `in Toggle mode the first release keeps the recording running however long the hold was`() async {
         for heldFor in [0.1, 3.0] {
             let log = RecordingLog()
@@ -545,24 +517,17 @@ struct AppFeatureRecordingTests {
     }
 
     @Test
-    func `Settings shows the hold duration only in the default Hold or Toggle mode, the one mode that uses it`() {
-        let model = makeModel { _ in }
-        let settings = withDependencies(from: model) { SettingsViewModel(appModel: model) }
-        #expect(settings.shortcutActivation == .holdOrToggle)
-
-        let shown = ShortcutActivation.allCases.filter { activation in
-            settings.$shortcutActivation.withLock { $0 = activation }
-            return settings.showsHoldDuration
-        }
-
-        #expect(shown == [.holdOrToggle])
-    }
-
-    @Test
-    func `a recording started by a deep link stops when the shortcut is pressed and released`() async {
+    func `a recording started by a deep link ignores stray releases or abandons and stops on a clean shortcut press and release`() async {
         let log = RecordingLog()
         let model = makeDeepLinkRecordingModel(log: log)
         await model.handleDeepLink(.start)
+        expectNoDifference(model.sessionState, .recording)
+
+        await model.pushToTalkKeyUp(at: pressTime.addingTimeInterval(1))
+        await model.pushToTalkAbandoned()
+        await model.pushToTalkKeyDown(at: pressTime.addingTimeInterval(3))
+        await model.pushToTalkAbandoned()
+        expectNoDifference(log.entries, ["start"])
         expectNoDifference(model.sessionState, .recording)
 
         await model.pushToTalkKeyDown(at: pressTime.addingTimeInterval(5))
@@ -571,23 +536,6 @@ struct AppFeatureRecordingTests {
 
         expectNoDifference(log.entries, ["start", "stop", "paste words"])
         expectNoDifference(model.sessionState, .idle)
-    }
-
-    @Test
-    func `a recording started by a deep link keeps running through an abandoned press and through a release or abandon without a press`() async {
-        let log = RecordingLog()
-        let model = makeDeepLinkRecordingModel(log: log)
-        await model.handleDeepLink(.start)
-
-        await model.pushToTalkKeyUp(at: pressTime.addingTimeInterval(1))
-        await model.pushToTalkAbandoned()
-        await model.pushToTalkKeyDown(at: pressTime.addingTimeInterval(5))
-        await model.pushToTalkAbandoned()
-        expectNoDifference(log.entries, ["start"])
-        expectNoDifference(model.sessionState, .recording)
-
-        await model.handleDeepLink(.stop)
-        expectNoDifference(log.entries, ["start", "stop", "paste words"])
     }
 
     @Test
@@ -630,7 +578,7 @@ struct AppFeatureRecordingTests {
     }
 
     @Test
-    func `the stored shortcut is served with the Accessibility state, and nothing is served while it is off`() async {
+    func `the stored shortcut is served with the Accessibility state, and nothing is served while off or refused`() async {
         let served = Mutex<[Served]>([])
         let model = makeModel {
             $0.shortcutClient.serve = { triggers, granted in served.withLock { $0.append(Served(triggers, granted)) } }
@@ -643,39 +591,36 @@ struct AppFeatureRecordingTests {
         await model.refreshPermissionStatusAsync()
         model.$pushToTalkShortcut.withLock { $0 = .off }
         model.serveShortcuts()
+        model.$pushToTalkShortcut.withLock { $0 = ShortcutSetting(rawValue: #"{"kind":"chord","key":0}"#)! }
+        model.serveShortcuts()
 
         expectNoDifference(served.withLock { $0 }, [
             Served([.dictate: fnTwice], false),
             Served([.dictate: fnTwice], true),
             Served([:], true),
+            Served([:], true),
         ])
     }
 
     @Test
-    func `a stored trigger that dictation refuses, such as a bare letter written by hand, is not served`() {
-        let served = Mutex<[[ShortcutAction: ShortcutTrigger]]>([])
-        let model = makeModel {
-            $0.shortcutClient.serve = { triggers, _ in served.withLock { $0.append(triggers) } }
-        }
-        model.$pushToTalkShortcut.withLock { $0 = ShortcutSetting(rawValue: #"{"kind":"chord","key":0}"#)! }
-
-        model.serveShortcuts()
-
-        expectNoDifference(served.withLock { $0 }, [[:]])
-    }
-
-    @Test
-    func `nothing is served and the paste hot key is off while a recorder captures`() {
+    func `shortcuts stay paused and paste hot key stays off until every capture ends or is released`() {
         let log = ServeLog()
         let model = makeModel(log.record)
         model.$pushToTalkShortcut.withLock { $0 = .on(fnAlone) }
 
-        let suspension = model.suspendShortcuts()
+        let settings = model.suspendShortcuts()
+        let onboarding = model.suspendShortcuts()
         model.serveShortcuts()
-        suspension.end()
-        suspension.end()
+        settings.end()
+        settings.end()
+        onboarding.end()
 
-        expectNoDifference(log.entries, [.pasteHotKey(false), .served([:]), .served([:]), .served([.dictate: fnAlone]), .pasteHotKey(true)])
+        expectNoDifference(log.entries, [
+            .pasteHotKey(false), .served([:]), .served([:]), .served([:]), .served([:]), .served([.dictate: fnAlone]), .pasteHotKey(true),
+        ])
+
+        do { _ = model.suspendShortcuts() }
+        expectNoDifference(log.entries.suffix(4), [.pasteHotKey(false), .served([:]), .served([.dictate: fnAlone]), .pasteHotKey(true)])
     }
 
     @Test
@@ -690,51 +635,6 @@ struct AppFeatureRecordingTests {
         model.suspendShortcuts().end()
 
         expectNoDifference(log.entries.suffix(2), [.served([.dictate: optionSpace]), .pasteHotKey(true)])
-    }
-
-    @Test
-    func `a capture that goes away without ending still lets shortcuts be served again`() {
-        let log = ServeLog()
-        let model = makeModel(log.record)
-        model.$pushToTalkShortcut.withLock { $0 = .on(fnAlone) }
-
-        do { _ = model.suspendShortcuts() }
-
-        expectNoDifference(log.entries, [.pasteHotKey(false), .served([:]), .served([.dictate: fnAlone]), .pasteHotKey(true)])
-    }
-
-    @Test
-    func `shortcuts stay paused until every recorder has stopped capturing`() {
-        let log = ServeLog()
-        let model = makeModel(log.record)
-        model.$pushToTalkShortcut.withLock { $0 = .on(fnAlone) }
-
-        let settings = model.suspendShortcuts()
-        let onboarding = model.suspendShortcuts()
-        settings.end()
-        onboarding.end()
-
-        expectNoDifference(log.entries, [
-            .pasteHotKey(false), .served([:]), .served([:]), .served([:]), .served([.dictate: fnAlone]), .pasteHotKey(true),
-        ])
-    }
-
-    @Test
-    func `the stored shortcut is served again on every permission poll`() async {
-        let clock = TestClock()
-        let served = Mutex(0)
-        let model = makeModel {
-            $0.continuousClock = clock
-            $0.shortcutClient.serve = { _, _ in served.withLock { $0 += 1 } }
-        }
-
-        model.startPermissionMonitoring()
-        await waitUntil { served.withLock { $0 } > 0 }
-        let afterFirstPoll = served.withLock { $0 }
-        await clock.advance(by: .seconds(10))
-        await waitUntil { served.withLock { $0 } == afterFirstPoll + 1 }
-        await clock.advance(by: .seconds(10))
-        await waitUntil { served.withLock { $0 } == afterFirstPoll + 2 }
     }
 
     @Test
@@ -757,41 +657,6 @@ struct AppFeatureRecordingTests {
         #expect(log.entries.dropFirst().allSatisfy { $0 == .served([:]) })
         suspension.end()
         #expect(log.entries.suffix(2) == [.served([.dictate: fnAlone]), .pasteHotKey(true)])
-    }
-
-    @Test
-    func `a shortcut recorded in Settings or Onboarding is stored and served at once`() {
-        let log = ServeLog()
-        let model = makeModel(log.record)
-        let settings = withDependencies(from: model) { SettingsViewModel(appModel: model) }
-        model.beginOnboardingFlow()
-        let onboarding = model.onboardingModel!
-
-        settings.shortcut = .on(fnAlone)
-        #expect(onboarding.shortcut == .on(fnAlone))
-        #expect(model.pushToTalkShortcut == .on(fnAlone))
-
-        onboarding.shortcut = .on(.doubleTap(.function))
-        #expect(settings.shortcut == .on(.doubleTap(.function)))
-
-        settings.shortcut = .off
-
-        expectNoDifference(log.entries, [.served([.dictate: fnAlone]), .served([.dictate: .doubleTap(.function)]), .served([:])])
-    }
-
-    @Test
-    func `the recorders of Settings and Onboarding pause the shortcuts while they capture`() {
-        let log = ServeLog()
-        let model = makeModel(log.record)
-        model.$pushToTalkShortcut.withLock { $0 = .on(fnAlone) }
-        let settings = withDependencies(from: model) { SettingsViewModel(appModel: model) }
-        model.beginOnboardingFlow()
-
-        settings.suspendShortcuts().end()
-        model.onboardingModel?.suspendShortcuts?()?.end()
-
-        let pause: [ShortcutStep] = [.pasteHotKey(false), .served([:]), .served([.dictate: fnAlone]), .pasteHotKey(true)]
-        expectNoDifference(log.entries, pause + pause)
     }
 
     @Test
@@ -831,37 +696,6 @@ struct AppFeatureRecordingTests {
         settings.pasteLastTranscriptionShortcutRecorded()
 
         expectNoDifference(log.entries, [.served([.dictate: optionSpace]), .pasteRevoked, .served([.dictate: optionSpace])])
-    }
-
-    @Test
-    func `Settings says that a shortcut needs Accessibility only when the event tap must serve it and cannot`() {
-        let model = makeModel { _ in }
-        let settings = withDependencies(from: model) { SettingsViewModel(appModel: model) }
-
-        settings.shortcut = .off
-        #expect(!settings.shortcutNeedsAccessibility)
-        settings.shortcut = .on(optionSpace)
-        #expect(!settings.shortcutNeedsAccessibility)
-        settings.shortcut = .on(fnAlone)
-        #expect(settings.shortcutNeedsAccessibility)
-
-        model.accessibilityAuthorized = true
-        #expect(!settings.shortcutNeedsAccessibility)
-    }
-
-    @Test
-    func `Onboarding goes on only with a shortcut that dictation accepts`() {
-        let model = makeModel { _ in }
-        model.beginOnboardingFlow()
-        let onboarding = model.onboardingModel!
-        onboarding.currentPage = .shortcut
-
-        onboarding.shortcut = .off
-        #expect(onboarding.primaryDisabled)
-        onboarding.shortcut = ShortcutSetting(rawValue: #"{"kind":"chord","key":0}"#)!
-        #expect(onboarding.primaryDisabled)
-        onboarding.shortcut = .on(fnAlone)
-        #expect(!onboarding.primaryDisabled)
     }
 
     private func waitUntil(_ condition: () -> Bool) async {

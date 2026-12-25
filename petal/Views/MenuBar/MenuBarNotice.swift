@@ -70,10 +70,11 @@ private struct MenuBarDownload: View {
                 .frame(width: 16, height: 16)
                 .clipShape(.rect(cornerRadius: 5, style: .continuous))
                 .accessibilityHidden(true)
-            Text(download.model.nameBesideLogo)
+            Text(download.model.shortName)
                 .fontWeight(.semibold)
-            Spacer(minLength: 0)
+                .truncationMode(.tail)
             progress
+                .layoutPriority(1)
         }
         .lineLimit(1)
     }
@@ -81,6 +82,7 @@ private struct MenuBarDownload: View {
     @ViewBuilder
     private var progress: some View {
         if let fraction = download.fraction {
+            Text("·").foregroundStyle(.secondary)
             Text(fraction, format: .percent.precision(.fractionLength(0)))
                 .fontWeight(.bold)
                 .monospacedDigit()

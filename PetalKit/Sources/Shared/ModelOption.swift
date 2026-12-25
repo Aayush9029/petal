@@ -21,6 +21,8 @@ public struct ModelDescriptor: Sendable, Equatable {
 
     public let repoID: String
     public let name: String
+    /// For a narrow line that shows the logo of the provider.
+    public let shortName: String
     public let summary: String
     public let size: String?
     public let provider: ModelProvider
@@ -78,6 +80,7 @@ public enum ModelOption: String, CaseIterable, Identifiable, Sendable {
             return ModelDescriptor(
                 repoID: "apple/speech-transcriber",
                 name: "Apple Speech",
+                shortName: "Speech",
                 summary: "Uses Apple's on-device Speech framework. No model download required.",
                 size: nil,
                 provider: .appleSpeech,
@@ -91,6 +94,7 @@ public enum ModelOption: String, CaseIterable, Identifiable, Sendable {
             return ModelDescriptor(
                 repoID: "Aayush9029/cohere-transcribe-2.0-nano-metal",
                 name: "Cohere Transcribe 2.0 Nano",
+                shortName: "Transcribe Nano",
                 summary: "Ultra-fast 14-language dictation with automatic language detection on hand-written Metal 4 kernels.",
                 size: "~845 MB",
                 provider: .cohere,
@@ -104,6 +108,7 @@ public enum ModelOption: String, CaseIterable, Identifiable, Sendable {
             return ModelDescriptor(
                 repoID: "FluidInference/cohere-transcribe-03-2026-coreml",
                 name: "Cohere Transcribe 2B",
+                shortName: "Transcribe 2B",
                 summary: "High-accuracy multilingual dictation in 14 languages, running on Apple's Neural Engine.",
                 size: "~2.2 GB",
                 provider: .cohere,
@@ -117,6 +122,7 @@ public enum ModelOption: String, CaseIterable, Identifiable, Sendable {
             return ModelDescriptor(
                 repoID: "mlx-community/Qwen3-ASR-1.7B-8bit",
                 name: "Qwen3 ASR 1.7B",
+                shortName: "Qwen3 1.7B",
                 summary: "The most accurate open model on the Open ASR Leaderboard, with 30 languages and automatic language detection.",
                 size: "~2.5 GB",
                 provider: .mlxAudio,
@@ -130,6 +136,7 @@ public enum ModelOption: String, CaseIterable, Identifiable, Sendable {
             return ModelDescriptor(
                 repoID: "oruk/oruk-fourier-2b",
                 name: "Oruk Fourier 2B",
+                shortName: "Fourier 2B",
                 summary: "High-accuracy English speech recognition (noncommercial, CC BY-NC 4.0).",
                 size: "~2.5 GB",
                 provider: .mlxAudio,
@@ -143,6 +150,7 @@ public enum ModelOption: String, CaseIterable, Identifiable, Sendable {
             return ModelDescriptor(
                 repoID: "FluidInference/parakeet-unified-en-0.6b-coreml",
                 name: "Parakeet Unified 0.6B",
+                shortName: "Parakeet Unified",
                 summary: "Live English transcription as you speak, running locally on Apple Silicon.",
                 size: "~625 MB",
                 provider: .nvidia,
@@ -156,6 +164,7 @@ public enum ModelOption: String, CaseIterable, Identifiable, Sendable {
             return ModelDescriptor(
                 repoID: "FluidInference/nemotron-labs-unified-asr-0.6b-coreml",
                 name: "Nemotron Unified 0.6B",
+                shortName: "Nemotron",
                 summary: "NVIDIA's newest live model. It transcribes as you speak in 25 European languages, with automatic language detection.",
                 size: "~1.2 GB",
                 provider: .nvidia,
@@ -169,6 +178,7 @@ public enum ModelOption: String, CaseIterable, Identifiable, Sendable {
             return ModelDescriptor(
                 repoID: "FluidInference/parakeet-tdt-0.6b-v3-coreml",
                 name: "Parakeet 0.6B V3",
+                shortName: "Parakeet V3",
                 summary: "Fast multilingual transcription in 25 European languages, such as German, French, and Spanish, with automatic language detection.",
                 size: "~485 MB",
                 provider: .nvidia,
@@ -182,6 +192,7 @@ public enum ModelOption: String, CaseIterable, Identifiable, Sendable {
             return ModelDescriptor(
                 repoID: "FluidInference/parakeet-tdt-ctc-110m-coreml",
                 name: "Parakeet 110M",
+                shortName: "Parakeet 110M",
                 summary: "Ultra-light hybrid TDT-CTC model with a fused encoder for near-instant English dictation.",
                 size: "~455 MB",
                 provider: .nvidia,
@@ -195,6 +206,7 @@ public enum ModelOption: String, CaseIterable, Identifiable, Sendable {
             return ModelDescriptor(
                 repoID: "argmaxinc/whisperkit-coreml",
                 name: "Whisper Large V3 Turbo",
+                shortName: "V3 Turbo",
                 summary: "OpenAI's speed-optimized Whisper with near-large accuracy across 99 languages.",
                 size: "~1.1 GB",
                 provider: .whisperKit,
@@ -208,6 +220,7 @@ public enum ModelOption: String, CaseIterable, Identifiable, Sendable {
             return ModelDescriptor(
                 repoID: "mlx-community/Voxtral-Mini-4B-Realtime-2602-4bit",
                 name: "Voxtral Realtime 4B",
+                shortName: "Voxtral 4B",
                 summary: "Mistral's latest streaming transcription model with 13-language support and sub-second delay.",
                 size: "~3.2 GB",
                 provider: .voxtralCore,
@@ -224,9 +237,8 @@ public enum ModelOption: String, CaseIterable, Identifiable, Sendable {
         descriptor.name
     }
 
-    /// The name next to the provider's logo, which already says "Whisper".
-    public var nameBesideLogo: String {
-        self == .whisperLargeV3Turbo ? "V3 Turbo" : displayName
+    public var shortName: String {
+        descriptor.shortName
     }
 
     public var summary: String {

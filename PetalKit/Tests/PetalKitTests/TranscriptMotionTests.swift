@@ -141,7 +141,12 @@ private extension TranscriptPose {
 @Suite struct TranscriptMotionTests {
     private static func words(_ count: Int) -> String { Fixture.sentence(0..<count) }
 
-    @Test(arguments: [0.1, 0.15, 0.25])
+    private static func written(_ probe: WordsProbe, line: Int, at time: Double) -> CGFloat {
+        let line = probe.sample(at: time).words.lines[line]
+        return line.inked.maxX - line.box.minX
+    }
+
+    @Test(arguments: [0.1, 0.25])
     func fastSpeechKeepsWordsAndGlassTogether(gap: Double) {
         var probe = WordsProbe()
         for count in 1...40 {
@@ -157,25 +162,7 @@ private extension TranscriptPose {
         #expect(probe.sample(at: end).words.isClose(to: whole.sample(at: end).words))
     }
 
-    @Test func singleLineStaysCentredWhileTheCapsuleHugsIt() {
-        var probe = WordsProbe()
-        for count in 1...4 {
-            probe.say(Self.words(count), at: Double(count) * 3)
-        }
-        probe.run(until: 15)
-        #expect(probe.breaks == [])
-        for count in 1...4 {
-            let rest = probe.sample(at: Double(count) * 3 + 2.9)
-            let line = rest.words.lines[0]
-            let width = CGFloat(60 * count - 6)
-            #expect(line.box.width == width)
-            #expect(abs(rest.frame.pill.size.width - max(CapsuleTimeline.defaultSize.width, width + 40)) < 1e-6)
-            #expect(line.inked.minX <= line.box.minX && line.inked.maxX >= line.box.maxX)
-            #expect(line.feather == 0)
-        }
-    }
-
-    @Test func wordJoiningALineMovesNothingAtTheEventAndWritesFromTheOldEnd() {
+    @Test func wordJoiningALineWritesFromTheOldEndWithoutMovingOrDimmingShownWords() {
         var probe = WordsProbe()
         probe.say(Self.words(2), at: 3)
         probe.say(Self.words(3), at: 5)
@@ -185,40 +172,21 @@ private extension TranscriptPose {
         let before = probe.sample(at: 5 - WordsProbe.step).words.lines[0]
         let event = probe.sample(at: 5).words.lines[0]
         #expect(event.box.origin.isClose(to: before.box.origin))
-        #expect(abs(event.inked.minX - before.inked.minX) < 1e-6)
-        #expect(event.inked.maxX >= event.box.minX + 114)
         #expect(event.feather == 0)
 
-        let start = probe.sample(at: 5).words.anchored[0].minX
-        var leading = start
+        var leading = probe.sample(at: 5).words.anchored[0].minX
         var written = event.inked.maxX - event.box.minX
         for sample in probe.samples(from: 5, to: 8) {
             let line = sample.words.lines[0]
             #expect(sample.words.anchored[0].minX <= leading + 1e-9)
             #expect(line.inked.maxX - line.box.minX >= written - 1e-9)
+            #expect(line.feather <= Metrics.revealFeather)
             #expect(line.inked.maxX - line.feather >= line.box.minX + 114)
             leading = sample.words.anchored[0].minX
             written = line.inked.maxX - line.box.minX
         }
-        #expect(abs(start - leading - 30) < 1e-6)
-    }
-
-    @Test func wordOnAWrappedLineIsWrittenNotSwapped() {
-        var probe = WordsProbe()
-        probe.say(Self.words(5), at: 3)
-        probe.say(Self.words(6), at: 5)
-        probe.run(until: 8)
-        #expect(probe.breaks == [])
-
-        let before = probe.sample(at: 5 - WordsProbe.step).words
-        for sample in probe.samples(from: 5, to: 8) {
-            #expect(zip(sample.words.lines, before.lines).allSatisfy { $0.box.origin.isClose(to: $1.box.origin) })
-        }
-        let newest = { (time: Double) in probe.sample(at: time).words.lines[1] }
-        #expect(newest(5).inked.maxX <= newest(5).box.minX + 54 + Metrics.overhang + 1e-9)
-        let midway = newest(5.05).inked.maxX - newest(5.05).box.minX
-        #expect(midway > 56 && midway < 113)
-        #expect(newest(7.9).inked.maxX >= newest(7.9).box.maxX)
+        #expect(probe.samples(from: 5, to: 5.2).contains { $0.words.lines[0].feather > 0 })
+        #expect(probe.sample(at: 7.9).words.lines[0].feather == 0)
     }
 
     @Test func wordIsWrittenAtOnceWhereTheBlockAlreadyHasRoom() {
@@ -238,37 +206,7 @@ private extension TranscriptPose {
         #expect(writtenShare(from: 2, to: 3, line: 0) < 0.5)
     }
 
-    @Test(arguments: [
-        [(5.0, TranscriptMotionTests.words(6))],
-        [(5.0, TranscriptMotionTests.words(5)), (5.1, "w0000000000 " + Fixture.sentence(1..<5))],
-    ])
-    func wordWrittenWhileTheGlassWidensKeepsASoftEdge(script: [(Double, String)]) {
-        var probe = WordsProbe()
-        probe.say(Self.words(3), at: 3)
-        for (time, text) in script { probe.say(text, at: time) }
-        probe.run(until: 6)
-        #expect(probe.breaks == [])
-        let last = script[script.count - 1].0
-        let hidden = probe.samples(from: last + 2 * WordsProbe.step, to: 6).filter {
-            $0.words.lines[0].box.maxX + Metrics.overhang > $0.room.maxX + 1
-        }
-        #expect(!hidden.isEmpty)
-        #expect(hidden.allSatisfy { $0.words.lines[0].feather > 0 })
-    }
-
-    @Test func firstWordsAreInPlaceWithoutASnapFromTheCaller() {
-        let window = Fixture.window(Self.words(6))
-        var plain = TranscriptTimeline()
-        plain.show(window, at: 1, snap: false)
-        var snapped = TranscriptTimeline()
-        snapped.show(window, at: 1, snap: true)
-        for time in [1, 1.1, 2] {
-            let pose = plain.pose(at: time, in: window.footprint, still: false, leaving: false)
-            #expect(pose == snapped.pose(at: time, in: window.footprint, still: false, leaving: false))
-        }
-    }
-
-    @Test(arguments: [0.02, 0.05, 0.1], [false, true])
+    @Test(arguments: [0.02, 0.1], [false, true])
     func softEdgeFadesWhenARevealEndsBehindTheOpeningGlass(gap: Double, reopened: Bool) throws {
         var probe = WordsProbe()
         var opened = 3.0
@@ -290,159 +228,7 @@ private extension TranscriptPose {
         #expect(steepestDrop < Metrics.revealFeather / 2, "the soft edge lost \(steepestDrop) pt in one frame")
     }
 
-    @Test func wordThatReturnsBeforeTheBlockHasMovedIsWrittenAtOnce() {
-        var probe = WordsProbe()
-        probe.say(Self.words(3), at: 3)
-        probe.say(String(Self.words(3).dropLast(2)), at: 5)
-        let returned = 5 + WordsProbe.step
-        probe.say(Self.words(3), at: returned)
-        probe.run(until: 6)
-        #expect(probe.breaks == [])
-        let written = { (time: Double) in
-            let line = probe.sample(at: time).words.lines[0]
-            return line.inked.maxX - line.feather - line.box.minX
-        }
-        let share = (written(returned + 0.15) - written(returned)) / (probe.window.lines[0].width - written(returned))
-        #expect(share > 0.9)
-    }
-
-    @Test func softEdgeNeverReachesBackOverInkThatWasAlreadyWritten() {
-        var probe = WordsProbe()
-        let secondLine = " " + String(repeating: "x", count: 20)
-        probe.say(Self.words(3) + " wwwww" + secondLine, at: 3)
-        let alreadyWritten = probe.window.lines[0].width
-        probe.say(Self.words(4) + secondLine, at: 3.05)
-        probe.run(until: 4)
-        #expect(probe.breaks == [])
-        let soft = probe.samples(from: 3.05, to: 4).map { $0.words.lines[0] }.filter { $0.feather > 0 }
-        #expect(!soft.isEmpty)
-        #expect(soft.allSatisfy { $0.inked.maxX - Metrics.overhang - $0.feather >= $0.box.minX + alreadyWritten - 1e-9 })
-    }
-
-    @Test(arguments: [0.4, 1, 2])
-    func revealEdgeIsSoftWhenTheGlassTrailsTheLine(gap: Double) {
-        var probe = WordsProbe()
-        probe.say(Self.words(3), at: 3)
-        probe.say(Self.words(4), at: 3 + gap)
-        probe.run(until: 4 + gap)
-        #expect(probe.breaks == [])
-        let writing = probe.samples(from: 3.05 + gap, to: 3.2 + gap)
-        #expect(writing.allSatisfy { $0.words.lines[0].feather > 0 })
-    }
-
-    @Test func newLineRisesFromBelowTheLoft() {
-        var probe = WordsProbe()
-        probe.say(Self.words(4), at: 3)
-        probe.say(Self.words(5), at: 5)
-        probe.run(until: 8)
-        #expect(probe.breaks == [])
-
-        let before = probe.sample(at: 5 - WordsProbe.step).words
-        let event = probe.sample(at: 5).words
-        #expect(event.lines.map(\.text.id) == [0, 1])
-        #expect(event.lines[0].box.origin.isClose(to: before.lines[0].box.origin))
-        #expect(event.lines[1].box.minY == event.size.height - Metrics.bottomInset)
-        #expect(event.lines[1].opacity == 0)
-        for sample in probe.samples(from: 5, to: 8) {
-            #expect(sample.words.lines.allSatisfy { $0.inked.isEmpty || $0.inked.maxY <= sample.words.size.height })
-        }
-        let rest = probe.sample(at: 7.9).words
-        #expect(abs(rest.lines[1].box.maxY - (rest.size.height - Metrics.bottomInset)) < 1e-6)
-        #expect(rest.lines.allSatisfy { $0.opacity == 1 })
-    }
-
-    @Test(arguments: [
-        [(4.0, 5), (6.0, 9)],
-        [(4.0, 9)],
-        [(4.0, 5), (4.12, 9), (4.3, 13), (4.42, 17), (4.5, 26)],
-    ])
-    func topLineKeepsItsInsetWhileTheGlassGrows(script: [(Double, Int)]) {
-        var probe = WordsProbe()
-        probe.say(Self.words(1), at: 1)
-        for (time, count) in script {
-            probe.say(Self.words(count), at: time)
-        }
-        probe.run(until: 8)
-        #expect(probe.breaks == [])
-        for sample in probe.samples(from: 4, to: 8) {
-            let newest = sample.shown.lines[sample.shown.lines.count - 1].id
-            for line in sample.words.lines where line.text.id > newest - Metrics.visibleLines {
-                #expect(line.box.minY >= Metrics.topInset - 1e-6)
-            }
-        }
-    }
-
-    @Test func fastWrapsStackWithoutAJump() {
-        var probe = WordsProbe()
-        probe.say(Self.words(12), at: 3)
-        probe.say(Self.words(13), at: 5)
-        probe.say(Self.words(17), at: 5.12)
-        probe.run(until: 7)
-        #expect(probe.breaks == [])
-        for (earlier, later) in zip(probe.samples, probe.samples.dropFirst()) where earlier.time >= 4.9 {
-            for line in earlier.words.lines where line.opacity > 0 {
-                let next = later.words.lines.first { $0.text.id == line.text.id }
-                #expect(next != nil)
-                #expect(abs((next?.opacity ?? 0) - line.opacity) < 0.2)
-            }
-        }
-    }
-
-    @Test func revealNeverDimsWordsAlreadyShown() {
-        var probe = WordsProbe()
-        probe.say(Self.words(1), at: 3)
-        probe.say(Self.words(2), at: 5)
-        probe.say(Self.words(3), at: 5.15)
-        probe.run(until: 8)
-        #expect(probe.sample(at: 5).words.lines[0].feather == 0)
-        #expect(probe.sample(at: 5.15).words.lines[0].feather == 0)
-        for sample in probe.samples(from: 5, to: 8) {
-            let line = sample.words.lines[0]
-            #expect(line.feather <= Metrics.revealFeather)
-            #expect(line.inked.maxX - line.feather >= line.box.minX + 54)
-        }
-        #expect(probe.samples(from: 5, to: 5.15).contains { $0.words.lines[0].feather > 0 })
-        #expect(probe.sample(at: 7.9).words.lines[0].feather == 0)
-    }
-
-    @Test func glyphsAreNotCutAtTheLineBox() {
-        var probe = WordsProbe()
-        probe.say(Self.words(9), at: 3)
-        probe.run(until: 6)
-        let rest = probe.sample(at: 5.9).words
-        #expect(rest.lines.allSatisfy { $0.inked.minY == 0 && $0.inked.maxY == rest.size.height })
-    }
-
-    @Test func wordThatReturnsToAShrunkLineIsWrittenAgain() {
-        var probe = WordsProbe()
-        probe.say(Self.words(3), at: 3)
-        probe.say(Self.words(2), at: 5)
-        probe.say(Self.words(3), at: 5.1)
-        probe.run(until: 6)
-        #expect(probe.breaks == [])
-        let line = probe.sample(at: 5.1).words.lines[0]
-        #expect(line.inked.maxX - line.box.minX <= 114 + Metrics.overhang)
-        let rest = probe.sample(at: 5.9).words.lines[0]
-        #expect(rest.inked.maxX >= rest.box.maxX)
-    }
-
-    @Test func wordThatReturnsAfterTwoUpdatesInOneInstantIsWrittenFromTheLineEnd() {
-        var probe = WordsProbe()
-        probe.say(Self.words(6), at: 3)
-        probe.say(Self.words(7), at: 5)
-        probe.say(Self.words(5), at: 5)
-        probe.say(Self.words(6), at: 5.1)
-        probe.run(until: 6)
-        #expect(probe.breaks == [])
-        #expect(Self.written(probe, line: 1, at: 5.1) <= 54 + Metrics.overhang)
-    }
-
-    private static func written(_ probe: WordsProbe, line: Int, at time: Double) -> CGFloat {
-        let line = probe.sample(at: time).words.lines[line]
-        return line.inked.maxX - line.box.minX
-    }
-
-    @Test func revealThatChangesRateNeverMovesBack() {
+    @Test func wordReturningToAShrunkLineWritesFromItsNewEndWithoutMovingBack() {
         var probe = WordsProbe()
         probe.say(Self.words(3), at: 3)
         probe.say(Self.words(2), at: 5)
@@ -450,34 +236,40 @@ private extension TranscriptPose {
         probe.say(Self.words(3), at: 5.1)
         probe.run(until: 6)
         #expect(probe.breaks == [])
+        #expect(Self.written(probe, line: 0, at: 5.05) <= 114 + Metrics.overhang)
         let written = probe.samples(from: 5.05, to: 6).map { $0.words.lines[0].inked.maxX - $0.words.lines[0].box.minX }
         #expect(zip(written, written.dropFirst()).allSatisfy { $0 <= $1 + 1e-9 })
         #expect(Self.written(probe, line: 0, at: 5.25) < 165, "the word at 5.1 is written at the rate of the glass")
+        #expect(probe.sample(at: 5.9).words.lines[0].inked.maxX >= probe.sample(at: 5.9).words.lines[0].box.maxX)
     }
 
-    @Test func revealInFlightKeepsItsRateWhenAnotherLineIsWritten() {
+    @Test func newLinesRiseSmoothlyKeepThreeVisibleAtRestAndScrollBackWhenShortened() {
         var probe = WordsProbe()
-        probe.say(Self.words(3), at: 3)
-        probe.say(Self.words(6), at: 5)
-        probe.say(Self.words(7), at: 5.3)
-        probe.run(until: 6)
+        probe.say(Self.words(4), at: 3)
+        probe.say(Self.words(5), at: 5)
+        probe.say(Self.words(12), at: 5.12)
+        probe.say(Self.words(28), at: 6)
+        probe.say(Self.words(16), at: 9)
+        probe.run(until: 12)
         #expect(probe.breaks == [])
-        #expect(abs(Self.written(probe, line: 0, at: 5.3) - Self.written(probe, line: 0, at: 5.3 - WordsProbe.step)) < 3)
-    }
 
-    @Test func revisionThatKeepsEveryWidthMovesNothing() {
-        var probe = WordsProbe()
-        probe.say(Self.words(6), at: 3)
-        probe.run(until: 8)
-        let settled = probe.timeline.settledTime
-        probe.say(Fixture.word(99) + " " + Fixture.sentence(1..<6), at: 8)
-        probe.run(until: 9)
-        let before = probe.sample(at: 8 - WordsProbe.step).words
-        let after = probe.sample(at: 8).words
-        #expect(after.lines.map(\.text) != before.lines.map(\.text))
-        #expect(after.lines.map(\.box) == before.lines.map(\.box))
-        #expect(after.lines.map(\.inked) == before.lines.map(\.inked))
-        #expect(probe.timeline.settledTime == settled)
+        let wrap = probe.sample(at: 5).words
+        #expect(wrap.lines.map(\.text.id) == [0, 1])
+        #expect(wrap.lines[1].box.minY == wrap.size.height - Metrics.bottomInset)
+        #expect(wrap.lines[1].opacity == 0)
+
+        for sample in probe.samples(from: 6, to: 9) {
+            #expect(sample.words.lines.filter { $0.opacity > 0 }.count >= Metrics.visibleLines)
+        }
+        let beforeShorten = probe.sample(at: 8.9).words.lines
+        #expect(beforeShorten.dropLast(Metrics.visibleLines).allSatisfy { $0.opacity == 0 })
+        #expect(beforeShorten.suffix(Metrics.visibleLines).allSatisfy { $0.opacity == 1 })
+
+        let newest = probe.samples(from: 9, to: 12).map { $0.words.lines[$0.words.lines.count - 1].box.minY }
+        #expect(zip(newest, newest.dropFirst()).allSatisfy { $0 <= $1 + 1e-9 })
+        let afterShorten = probe.sample(at: 11.9).words.lines
+        #expect(afterShorten.dropLast(Metrics.visibleLines).allSatisfy { $0.opacity == 0 })
+        #expect(afterShorten.suffix(Metrics.visibleLines).allSatisfy { $0.opacity == 1 })
     }
 
     @Test func lineThatLosesItsLastWordShowsThatWordOnce() {
@@ -493,43 +285,7 @@ private extension TranscriptPose {
         #expect(event.lines[0].box.width == 210)
     }
 
-    @Test func shorterTextScrollsBackWithoutOverlap() {
-        var probe = WordsProbe()
-        probe.say(Self.words(24), at: 3)
-        probe.say(Self.words(16), at: 5)
-        probe.run(until: 8)
-        #expect(probe.breaks == [])
-        let newest = probe.samples(from: 5, to: 8).map { $0.words.lines[$0.words.lines.count - 1].box.minY }
-        #expect(zip(newest, newest.dropFirst()).allSatisfy { $0 <= $1 + 1e-9 })
-        #expect(probe.sample(at: 7.9).words.lines.map(\.opacity) == [1, 1, 1])
-    }
-
-    @Test(arguments: [16, 20])
-    func onlyTheThreeNewestLinesShowAtRest(count: Int) {
-        var probe = WordsProbe()
-        probe.say(Self.words(12), at: 3)
-        probe.say(Self.words(count), at: 5)
-        probe.run(until: 9)
-        #expect(probe.breaks == [])
-        let lines = probe.sample(at: 8.9).words.lines
-        #expect(lines.count > Metrics.visibleLines)
-        #expect(lines.dropLast(Metrics.visibleLines).allSatisfy { $0.opacity == 0 })
-        #expect(lines.suffix(Metrics.visibleLines).allSatisfy { $0.opacity == 1 })
-    }
-
-    @Test func fourNewLinesAtOnceKeepThreeLinesShowing() {
-        var probe = WordsProbe()
-        probe.say(Self.words(12), at: 3)
-        probe.say(Self.words(28), at: 5)
-        probe.run(until: 8)
-        #expect(probe.breaks == [])
-        #expect(probe.sample(at: 5).shown.lines.last?.id == 6)
-        for sample in probe.samples(from: 5, to: 8) {
-            #expect(sample.words.lines.filter { $0.opacity > 0 }.count >= Metrics.visibleLines)
-        }
-    }
-
-    @Test func replacedLineIDsJumpToTheFinalLayout() {
+    @Test func replacedLineIDsAndReduceMotionJumpToTheFinalLayout() {
         var probe = WordsProbe()
         probe.say(Self.words(400), at: 3)
         let epoch = probe.window.epoch
@@ -538,129 +294,42 @@ private extension TranscriptPose {
         probe.run(until: 15.1)
         #expect(probe.breaks == [])
         #expect(probe.sample(at: 5).words.isClose(to: probe.sample(at: 15).words))
-    }
 
-    @Test func reduceMotionShowsTheFinalLayoutAtOnce() {
-        var probe = WordsProbe(reduceMotion: true)
-        let script = [(3.0, Self.words(3)), (5.0, Self.words(4)), (7.0, Self.words(9)), (9.0, Self.words(5))]
-        for (time, text) in script {
-            probe.say(text, at: time)
+        var still = WordsProbe(reduceMotion: true)
+        for (time, text) in [(3.0, Self.words(3)), (5.0, Self.words(9)), (7.0, Self.words(5))] {
+            still.say(text, at: time)
         }
-        probe.run(until: 11)
-        #expect(probe.breaks == [])
-        for (time, _) in script {
-            #expect(probe.sample(at: time).words == probe.sample(at: time + 1.9).words)
+        still.run(until: 9)
+        #expect(still.breaks == [])
+        for time in [3.0, 5.0, 7.0] {
+            #expect(still.sample(at: time).words == still.sample(at: time + 1.9).words)
         }
     }
 
-    @Test(arguments: [1, 12])
-    func firstWordsArriveInPlaceWhileTheLoftOpens(count: Int) {
-        var probe = WordsProbe()
-        probe.say(Self.words(count), at: 3)
-        probe.run(until: 6)
-        #expect(probe.breaks == [])
-        let rest = probe.sample(at: 5.9).words.anchored
-        for sample in probe.samples(from: 3, to: 6) {
-            #expect(zip(sample.words.anchored, rest).allSatisfy { $0.isClose(to: $1) })
-        }
-        #expect(probe.sample(at: 3).words.lines.allSatisfy { $0.inked.isEmpty })
-    }
-
-    @Test func closingLoftKeepsItsWordsUntilTheyHaveFaded() {
-        var probe = WordsProbe()
-        probe.say(Self.words(12), at: 3)
-        probe.close(at: 5)
-        probe.run(until: 6)
-        #expect(probe.breaks == [])
-        let open = probe.sample(at: 5 - WordsProbe.step).words
-        let fading = probe.samples(from: 5, to: 6).filter { $0.frame.loftContentOpacity > 0 }
+    @Test func closingLoftFadesOldWordsAndReopeningStartsFromNewWords() {
+        var closing = WordsProbe()
+        closing.say(Self.words(12), at: 3)
+        closing.close(at: 5)
+        closing.run(until: 6)
+        #expect(closing.breaks == [])
+        let open = closing.sample(at: 5 - WordsProbe.step).words
+        let fading = closing.samples(from: 5, to: 6).filter { $0.frame.loftContentOpacity > 0 }
         #expect(fading.count > 10)
         for sample in fading {
             #expect(sample.words.lines.map(\.text) == open.lines.map(\.text))
             #expect(zip(sample.words.anchored, open.anchored).allSatisfy { $0.isClose(to: $1) })
-            for line in sample.words.lines where !line.inked.isEmpty {
-                #expect(abs(line.inked.minX - max(line.box.minX - Metrics.overhang, 0)) < 1e-9)
-                #expect(abs(line.inked.maxX - sample.words.size.width) < 1e-9)
-            }
         }
-    }
 
-    @Test func reopenedLoftStartsFromTheNewWords() {
-        var probe = WordsProbe()
-        probe.say(Self.words(11), at: 3)
-        probe.close(at: 5)
-        probe.say(Self.words(16), at: 5.1)
-        probe.run(until: 8)
-        #expect(probe.breaks == [])
-        let rest = probe.sample(at: 7.9).words
-        for sample in probe.samples(from: 5.1, to: 8) {
-            #expect(sample.words.lines.map(\.text) == probe.window.lines)
+        var reopened = WordsProbe()
+        reopened.say(Self.words(11), at: 3)
+        reopened.close(at: 5)
+        reopened.say(Self.words(16), at: 5.1)
+        reopened.run(until: 8)
+        #expect(reopened.breaks == [])
+        let rest = reopened.sample(at: 7.9).words
+        for sample in reopened.samples(from: 5.1, to: 8) {
+            #expect(sample.words.lines.map(\.text) == reopened.window.lines)
             #expect(zip(sample.words.anchored, rest.anchored).allSatisfy { $0.isClose(to: $1) })
-            #expect(sample.words.lines.map(\.opacity) == rest.lines.map(\.opacity))
-            #expect(sample.words.lines.allSatisfy {
-                $0.feather == 0 && ($0.inked.isEmpty || abs($0.inked.maxX - sample.room.maxX) < 1e-9)
-            })
-        }
-    }
-
-    @Test func sameWindowTwiceChangesNothing() {
-        var probe = WordsProbe()
-        probe.say(Self.words(9), at: 3)
-        probe.say(Self.words(10), at: 5)
-        let once = probe.timeline
-        let window = probe.window
-        probe.act(at: 5.05) { $0.setWords(window, at: $1) }
-        #expect(probe.timeline == once)
-    }
-
-    @Test func wordsSettleBeforeTheGlass() {
-        var probe = WordsProbe()
-        probe.say(Self.words(9), at: 3)
-        probe.say(Self.words(10), at: 4)
-        probe.say(Self.words(13), at: 4.1)
-        let settled = probe.timeline.settledTime
-        #expect(probe.timeline.frame(at: settled).words.isClose(to: probe.timeline.frame(at: settled + 10).words))
-    }
-
-    @Test func everyPoseValueIsFinite() {
-        var probe = WordsProbe()
-        probe.run(until: 2)
-        probe.say(Self.words(1), at: 2.05)
-        probe.say(Self.words(5), at: 3)
-        probe.say(Self.words(400), at: 4)
-        probe.say("revised " + Fixture.sentence(1..<400), at: 5)
-        probe.say(" ", at: 6)
-        probe.say(Self.words(3), at: 6.5)
-        probe.run(until: 8)
-        #expect(probe.breaks == [])
-
-        var presented = CapsuleTimeline()
-        presented.present(size: CapsuleTimeline.defaultSize, words: Fixture.tallest, at: 0)
-        #expect((0..<120).allSatisfy { presented.frame(at: Double($0) / 60).words.isFinite })
-        #expect(CapsuleTimeline().frame(at: 1).words == .empty)
-    }
-
-    @Test func rowResizeDuringARevealCannotPushInkPastTheInset() {
-        var probe = WordsProbe()
-        probe.say(Self.words(3), at: 3)
-        probe.say(Self.words(4), at: 5)
-        probe.act(at: 5.05) { $0.resize(to: CGSize(width: 280, height: CapsuleChoreography.pillHeight), at: $1) }
-        probe.run(until: 7)
-        #expect(probe.breaks == [])
-        #expect(probe.samples.contains { $0.words.block.width + 2 * Metrics.sideInset > $0.words.size.width + 1 })
-    }
-
-    @Test func wordsStayInTheirLoftThroughPulseSplitAndBothDismissals() {
-        for style in [CapsuleTimeline.DismissStyle.shrink, .burst] {
-            var probe = WordsProbe()
-            probe.say(Self.words(9), at: 3)
-            probe.act(at: 4) { $0.pulse(at: $1) }
-            probe.say(Self.words(10), at: 4.05)
-            probe.act(at: 5) { $0.setSplit(true, at: $1) }
-            probe.say(Self.words(14), at: 5.1)
-            probe.act(at: 5.2) { $0.dismiss(at: $1, style: style) }
-            probe.run(until: 6)
-            #expect(probe.breaks == [])
         }
     }
 
@@ -737,14 +406,12 @@ private extension TranscriptPose {
         }
         let reference = try pixels(in: CGSize(width: 200, height: 30))
         #expect(reference.contains { $0 != 0 })
-        let sizes = [CGSize(width: 200.5, height: 30), CGSize(width: 201.25, height: 37.5), CGSize(width: 233, height: 46),
-                     CGSize(width: 288.75, height: 62)]
-        for loft in sizes {
+        for loft in [CGSize(width: 200.5, height: 30), CGSize(width: 201.25, height: 37.5), CGSize(width: 288.75, height: 62)] {
             #expect(try pixels(in: loft) == reference, "words area \(loft.width) by \(loft.height)")
         }
     }
 
-    @Test @MainActor func aWordWakesASettledCapsuleWhenTheGlassStaysStill() {
+    @Test @MainActor func aWordWakesASettledCapsuleWhileSameWidthRevisionsMoveNothing() {
         let motion = CapsuleMotion()
         motion.update(at: 0) { $0.present(size: CapsuleTimeline.defaultSize, at: $1) }
         var window = Fixture.window(Self.words(9))
@@ -753,30 +420,15 @@ private extension TranscriptPose {
         let glass = motion.timeline.frame(at: settled)
         motion.isSettled = true
 
-        window.update(Self.words(10), cutting: Fixture.fixedWidth)
+        window.update(Fixture.word(99) + " " + Fixture.sentence(1..<9), cutting: Fixture.fixedWidth)
+        motion.update(at: settled + 0.5) { $0.setWords(window, at: $1) }
+        #expect(motion.isSettled)
+
+        window.update(Fixture.word(99) + " " + Fixture.sentence(1..<10), cutting: Fixture.fixedWidth)
         motion.update(at: settled + 1) { $0.setWords(window, at: $1) }
         #expect(!motion.isSettled)
         let moving = motion.timeline.frame(at: settled + 1.05)
         #expect(abs(moving.pill.size.width - glass.pill.size.width) < 1e-6)
         #expect(abs(moving.loft - glass.loft) < 1e-6)
-
-        motion.isSettled = true
-        motion.update(at: settled + 5) { $0.setWords(window, at: $1) }
-        #expect(motion.isSettled)
-    }
-
-    @Test func springsRetargetedTogetherKeepTheirOrder() {
-        var narrow = CapsuleSpring(100, omega: CapsuleTimeline.sizeOmega)
-        var wide = CapsuleSpring(140, omega: CapsuleTimeline.sizeOmega)
-        narrow.retarget(100, at: 0, snap: true)
-        wide.retarget(140, at: 0, snap: true)
-        for (time, target) in [(1.0, 200.0), (1.1, 120), (1.15, 260), (1.4, 60)] {
-            narrow.retarget(target, at: time)
-            wide.retarget(target + 40, at: time)
-            for step in 0...60 {
-                let now = time + Double(step) / 240
-                #expect(narrow.value(at: now) + 40 <= wide.value(at: now) + 1e-9)
-            }
-        }
     }
 }

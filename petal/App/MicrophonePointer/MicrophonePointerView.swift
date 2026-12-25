@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// A white glass capsule that jumps out of the menu bar icon, then draws an arrow back to it.
+/// Draws an arrow to the menu bar icon, then a white glass capsule jumps out at its tail.
 struct MicrophonePointerView: View {
     static let size = CGSize(width: 280, height: 132)
     private static let arrowHeight: CGFloat = 60
@@ -27,7 +27,7 @@ struct MicrophonePointerView: View {
                     content.offset(y: -lift)
                 } keyframes: { _ in
                     KeyframeTrack {
-                        LinearKeyframe(0, duration: 1.7)
+                        LinearKeyframe(0, duration: 2.2)
                         CubicKeyframe(Self.hopHeight, duration: 0.14)
                         CubicKeyframe(0, duration: 0.16)
                         CubicKeyframe(Self.hopHeight * 0.6, duration: 0.12)
@@ -35,17 +35,12 @@ struct MicrophonePointerView: View {
                     }
                 }
                 .frame(maxWidth: .infinity)
-                .scaleEffect(isOut || reduceMotion ? 1 : 0.1, anchor: iconAnchor)
+                .scaleEffect(isOut || reduceMotion ? 1 : 0.1, anchor: .top)
                 .opacity(isOut ? 1 : 0)
-                .animation(reduceMotion ? .easeOut(duration: 0.2) : .spring(duration: 0.5, bounce: 0.42), value: isOut)
+                .animation(reduceMotion ? .easeOut(duration: 0.2) : .spring(duration: 0.5, bounce: 0.42).delay(0.9), value: isOut)
         }
         .frame(width: Self.size.width, height: Self.size.height, alignment: .top)
         .onAppear { isOut = true }
-    }
-
-    /// The icon, as seen from the capsule.
-    private var iconAnchor: UnitPoint {
-        UnitPoint(x: tipX / Self.size.width, y: -(Self.arrowHeight + Self.gap) / Self.capsuleHeight)
     }
 
     private var arrow: some View {
@@ -64,11 +59,11 @@ struct MicrophonePointerView: View {
             PointerArrow(tipX: tipX, part: .curve)
                 .trim(from: 0, to: end)
                 .stroke(color, style: style)
-                .animation(reduceMotion ? nil : .timingCurve(0.5, 0.05, 0.35, 1, duration: 0.6).delay(0.4), value: isOut)
+                .animation(reduceMotion ? nil : .timingCurve(0.5, 0.05, 0.35, 1, duration: 0.6).delay(0.1), value: isOut)
             PointerArrow(tipX: tipX, part: .head)
                 .trim(from: 0, to: end)
                 .stroke(color, style: style)
-                .animation(reduceMotion ? nil : .easeInOut(duration: 0.26).delay(1.08), value: isOut)
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.22).delay(0.74), value: isOut)
         }
     }
 

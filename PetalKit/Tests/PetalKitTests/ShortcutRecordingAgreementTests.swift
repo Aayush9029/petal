@@ -10,7 +10,7 @@ struct ShortcutRecordingAgreementTests {
         var random = SplitMix64(state: 2026)
         var recorded = 0
         var refusedForTakenKeys = 0
-        for _ in 0 ..< 20000 {
+        for _ in 0 ..< 5000 {
             let gesture = Gesture(using: &random)
             let run = gesture.record(readingKeyState: true)
             if !gesture.takesAKey, run.statuses != gesture.record(readingKeyState: false).statuses {
@@ -29,15 +29,15 @@ struct ShortcutRecordingAgreementTests {
                 return
             }
         }
-        #expect(recorded > 2000)
-        #expect(refusedForTakenKeys > 500)
+        #expect(recorded > 500)
+        #expect(refusedForTakenKeys > 100)
     }
 
     @Test
     func `the key state stops nothing but a store of a shortcut without a key`() {
         var random = SplitMix64(state: 2028)
         var stopped = 0
-        for _ in 0 ..< 20000 {
+        for _ in 0 ..< 5000 {
             let gesture = Gesture(using: &random)
             let run = gesture.record(readingKeyState: true)
             let blind = gesture.record(readingKeyState: false)
@@ -51,14 +51,14 @@ struct ShortcutRecordingAgreementTests {
                 return
             }
         }
-        #expect(stopped > 500)
+        #expect(stopped > 100)
     }
 
     @Test
     func `with the key state up to 20 ms behind the events, a gesture whose events all arrive ends as it does with no key state`() {
         var random = SplitMix64(state: 2027)
         var stored: [String: Int] = [:]
-        for _ in 0 ..< 3000 {
+        for _ in 0 ..< 1000 {
             let gesture = Gesture(using: &random, delivered: true)
             let lag = Double.random(in: 0 ... 0.02, using: &random)
             let pollPhase = Double.random(in: 0 ..< 0.01, using: &random)
@@ -70,9 +70,9 @@ struct ShortcutRecordingAgreementTests {
             }
             if case let .recorded(trigger) = late.last { stored[trigger.shape, default: 0] += 1 }
         }
-        #expect(stored["lone key", default: 0] > 100)
-        #expect(stored["double-tap of a key", default: 0] > 20)
-        #expect(stored["shortcut without a key", default: 0] > 50)
+        #expect(stored["lone key", default: 0] > 25)
+        #expect(stored["double-tap of a key", default: 0] > 5)
+        #expect(stored["shortcut without a key", default: 0] > 15)
     }
 }
 

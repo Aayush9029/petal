@@ -5,26 +5,7 @@ import Testing
 
 struct PlaybackDuckingClientTests {
     @Test
-    func duckingAndRestoringPreservesStereoBalanceWhenCoreAudioDrifts() async throws {
-        let hardware = FakeOutputHardware(
-            defaultDeviceID: 42,
-            devices: [
-                42: .init(uid: "airpods-out", alive: true, volume: 0.8, balance: 0.5, driftBalanceOnVolumeSet: 0.72)
-            ]
-        )
-        let runtime = LivePlaybackDuckingRuntime(hardware: hardware)
-
-        try await runtime.startDucking()
-        #expect(abs(hardware.volume(for: 42) - 0.4) < 0.001)
-        #expect(abs((hardware.balance(for: 42) ?? -1) - 0.5) < 0.001)
-
-        await runtime.stopDucking()
-        #expect(abs(hardware.volume(for: 42) - 0.8) < 0.001)
-        #expect(abs((hardware.balance(for: 42) ?? -1) - 0.5) < 0.001)
-    }
-
-    @Test
-    func duckingPreservesCustomUserBalanceAndResolvesReconnectedDeviceByUID() async throws {
+    func duckingPreservesCustomUserBalanceWhenCoreAudioDriftsAndResolvesReconnectedDeviceByUID() async throws {
         let hardware = FakeOutputHardware(
             defaultDeviceID: 10,
             devices: [

@@ -96,6 +96,7 @@ struct MenuBarPopover: View {
             }
             .font(.caption.weight(.semibold))
             .padding(.horizontal, 8)
+            .padding(.top, 6)
 
             transcriptList
                 .frame(height: Self.transcriptListHeight)

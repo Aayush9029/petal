@@ -28,13 +28,19 @@ func shortDictationsSkipCleanup(transcript: String, minimum: CleanupMinimumWords
 }
 
 @Test
-func wordCountIgnoresPunctuation() {
+func wordCountAndFillerOnlyDetectionIgnorePunctuation() {
     #expect(CleanupMinimumWords.wordCount("  Wait — what?!  ") == 2)
     #expect(CleanupMinimumWords.wordCount("") == 0)
+    #expect(FillerWords.isFillerOnly("um"))
+    #expect(FillerWords.isFillerOnly("Uh, hmm... um."))
+    #expect(!FillerWords.isFillerOnly("um yes"))
+    #expect(!FillerWords.isFillerOnly(""))
 }
 
 @Test
-func retiredS1MiniSettingsAreRemoved() {
+func retiredS1MiniSettingsAreRemovedAndSelectionMovesToPetalW1() {
+    #expect(CleanupModel(rawValue: "s1-mini") == .petalW1)
+
     let suite = UUID().uuidString
     let store = UserDefaults(suiteName: suite)!
     defer { store.removePersistentDomain(forName: suite) }
@@ -49,11 +55,6 @@ func retiredS1MiniSettingsAreRemoved() {
     #expect(store.string(forKey: "s1_mini_styling") == nil)
     #expect(store.string(forKey: "s1_mini_system_prompt") == nil)
     #expect(store.string(forKey: "cleanup_model") == "cloud")
-}
-
-@Test
-func retiredS1MiniSelectionMovesToPetalW1() {
-    #expect(CleanupModel(rawValue: "s1-mini") == .petalW1)
 }
 
 @Test(arguments: [
@@ -76,46 +77,28 @@ func legacyAppleIntelligenceSettingMigrates(appleIntelligence: Bool, mode: Strin
     }
 }
 
-@Test
-func fillerOnlyDetection() {
-    #expect(FillerWords.isFillerOnly("um"))
-    #expect(FillerWords.isFillerOnly("Uh, hmm... um."))
-    #expect(!FillerWords.isFillerOnly("um yes"))
-    #expect(!FillerWords.isFillerOnly(""))
-}
-
 private func wordCount(_ text: String) -> Int { text.split(whereSeparator: \.isWhitespace).count }
 
 @Test
-func shortTranscriptIsOneChunk() {
+func chunkerSplitsBySentenceOrWordJoinsByLayoutAndGuardsEmptyOutput() {
     #expect(CleanupChunker(maxTokens: 10).chunks("  one two three  ", tokenCount: wordCount) == ["one two three"])
     #expect(CleanupChunker(maxTokens: 10).chunks("   ", tokenCount: wordCount).isEmpty)
-}
 
-@Test
-func longTranscriptSplitsAtSentenceEnds() {
-    let text = "One two three four. Five six seven eight. Nine ten eleven twelve."
-    let chunks = CleanupChunker(maxTokens: 8).chunks(text, tokenCount: wordCount)
-    #expect(chunks == ["One two three four. Five six seven eight.", "Nine ten eleven twelve."])
-}
+    let sentences = "One two three four. Five six seven eight. Nine ten eleven twelve."
+    #expect(CleanupChunker(maxTokens: 8).chunks(sentences, tokenCount: wordCount) == [
+        "One two three four. Five six seven eight.",
+        "Nine ten eleven twelve.",
+    ])
 
-@Test
-func unpunctuatedTranscriptSplitsAtWords() {
     let words = (1 ... 25).map { "w\($0)" }
-    let chunks = CleanupChunker(maxTokens: 10).chunks(words.joined(separator: " "), tokenCount: wordCount)
-    #expect(chunks.count == 3)
-    #expect(chunks.allSatisfy { wordCount($0) <= 10 })
-    #expect(chunks.joined(separator: " ") == words.joined(separator: " "))
-}
+    let wordChunks = CleanupChunker(maxTokens: 10).chunks(words.joined(separator: " "), tokenCount: wordCount)
+    #expect(wordChunks.count == 3)
+    #expect(wordChunks.allSatisfy { wordCount($0) <= 10 })
+    #expect(wordChunks.joined(separator: " ") == words.joined(separator: " "))
 
-@Test
-func chunkOutputsJoinByLayout() {
     #expect(CleanupChunker.join(["First.", "", "Second."]) == "First. Second.")
     #expect(CleanupChunker.join(["Hi Sam,\n\nBody.", "Thanks,\nJo"]) == "Hi Sam,\n\nBody.\n\nThanks,\nJo")
-}
 
-@Test
-func emptyOutputIsTrustedOnlyForShortChunks() {
     #expect(CleanupChunker.canBeFillerOnly("um uh"))
     #expect(!CleanupChunker.canBeFillerOnly(String(repeating: "word ", count: 20)))
 }

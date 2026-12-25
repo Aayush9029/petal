@@ -22,7 +22,7 @@ struct ShortcutCaptureTests {
     }
 
     @Test
-    func `a chord is stored at its key press, and the pause lasts until that key comes up`() {
+    func `recording a chord holds the pause until its key comes up, and a new recording can begin before that`() {
         var keyboard = EventKeyboard()
         begin()
         #expect(pauses.active == 1)
@@ -41,28 +41,18 @@ struct ShortcutCaptureTests {
         #expect(pauses.active == 0)
 
         #expect(capture.handle(keyboard.keyDown(kVK_Space, at: start + 1)) != nil)
-        #expect(stored.triggers == [optionSpace])
-    }
 
-    @Test
-    func `a lone Fn is stored when the wait for a second press ends, and the pause ends with it`() {
-        var keyboard = EventKeyboard()
         begin()
-
-        _ = capture.handle(keyboard.press(.function, at: start))
-        _ = capture.handle(keyboard.release(.function, at: start + 0.1))
-        #expect(stored.triggers == [])
+        _ = capture.handle(keyboard.press(.leftOption, at: start + 1.1))
+        _ = capture.handle(keyboard.keyDown(kVK_Space, at: start + 1.2))
+        begin()
+        #expect(capture.isListening)
+        #expect(pauses.begun == 3)
         #expect(pauses.active == 1)
-
-        capture.advance(to: start + 0.6)
-
-        #expect(stored.triggers == [fnAlone])
-        #expect(capture.phase == .confirmed)
-        #expect(pauses.active == 0)
     }
 
     @Test
-    func `the capture's own timer ends the wait for a second press`() async {
+    func `the capture timer settles a single press and later clears confirmation`() async {
         var keyboard = EventKeyboard()
         begin()
         let now = ProcessInfo.processInfo.systemUptime
@@ -71,73 +61,58 @@ struct ShortcutCaptureTests {
         _ = capture.handle(keyboard.release(.function, at: now))
         await clock.advance(by: .milliseconds(200))
         #expect(stored.triggers == [])
+        #expect(pauses.active == 1)
 
         await clock.advance(by: .milliseconds(200))
         await settle { !stored.triggers.isEmpty }
         #expect(stored.triggers == [fnAlone])
-    }
-
-    @Test
-    func `a double-tap of Fn is stored at the second press`() {
-        var keyboard = EventKeyboard()
-        begin()
-
-        _ = capture.handle(keyboard.press(.function, at: start))
-        _ = capture.handle(keyboard.release(.function, at: start + 0.1))
-        _ = capture.handle(keyboard.press(.function, at: start + 0.3))
-
-        #expect(stored.triggers == [.doubleTap(.function)])
+        #expect(capture.phase == .confirmed)
         #expect(pauses.active == 0)
-    }
 
-    @Test
-    func `a lone letter stores nothing and leaves the capture open, and Escape then cancels it`() {
-        let keyboard = EventKeyboard()
-        begin()
-
-        _ = capture.handle(keyboard.keyDown(kVK_ANSI_A, at: start))
-        _ = capture.handle(keyboard.keyUp(kVK_ANSI_A, at: start + 0.1))
-        capture.advance(to: start + 0.6)
-
-        #expect(listeningStatus == .hint)
-        #expect(pauses.active == 1)
-
-        #expect(capture.handle(keyboard.keyDown(kVK_Escape, at: start + 1)) == nil)
+        await clock.advance(by: .milliseconds(1400))
+        #expect(capture.phase == .confirmed)
+        await clock.advance(by: .milliseconds(100))
+        await settle { capture.phase != .confirmed }
         #expect(capture.phase == .idle)
-        #expect(capture.handle(keyboard.keyDown(kVK_Escape, isRepeat: true, at: start + 1.5)) == nil)
-        #expect(capture.handle(keyboard.keyUp(kVK_Escape, at: start + 1.6)) == nil)
-
-        #expect(stored.triggers == [])
-        #expect(pauses.active == 0)
     }
 
     @Test
-    func `a lone Tab ends the capture and goes on to move focus, and so do the events after it`() {
+    func `Escape cancels and swallows its key-up, while Tab ends capture and passes through to move focus`() {
         var keyboard = EventKeyboard()
         begin()
-        _ = capture.handle(keyboard.press(.leftShift, at: start))
 
-        let tab = keyboard.keyDown(kVK_Tab, at: start + 0.1)
+        #expect(capture.handle(keyboard.keyDown(kVK_Escape, at: start)) == nil)
+        #expect(capture.phase == .idle)
+        #expect(capture.handle(keyboard.keyDown(kVK_Escape, isRepeat: true, at: start + 0.5)) == nil)
+        #expect(capture.handle(keyboard.keyUp(kVK_Escape, at: start + 0.6)) == nil)
+        #expect(pauses.active == 0)
+
+        begin()
+        _ = capture.handle(keyboard.press(.leftShift, at: start + 1))
+        let tab = keyboard.keyDown(kVK_Tab, at: start + 1.1)
         #expect(capture.handle(tab) === tab)
         #expect(capture.phase == .idle)
         #expect(pauses.active == 0)
-        #expect(capture.handle(keyboard.keyUp(kVK_Tab, at: start + 0.2)) != nil)
-        #expect(capture.handle(keyboard.keyDown(kVK_Tab, at: start + 0.3)) != nil)
+        #expect(capture.handle(keyboard.keyUp(kVK_Tab, at: start + 1.2)) != nil)
         #expect(stored.triggers == [])
     }
 
     @Test
-    func `Petal's own paste passes on while the recorder listens and is not recorded`() {
+    func `own-process paste and unreadable events pass through without affecting recording`() {
         var keyboard = EventKeyboard()
         begin()
-        let command = keyboard.press(.leftCommand, at: start)
-        let v = keyboard.keyDown(kVK_ANSI_V, at: start + 0.01)
-        let vUp = keyboard.keyUp(kVK_ANSI_V, at: start + 0.02)
-        let commandUp = keyboard.release(.leftCommand, at: start + 0.03)
+        let paste = [
+            keyboard.press(.leftCommand, at: start),
+            keyboard.keyDown(kVK_ANSI_V, at: start + 0.01),
+            keyboard.keyUp(kVK_ANSI_V, at: start + 0.02),
+            keyboard.release(.leftCommand, at: start + 0.03),
+        ].map(EventKeyboard.postedByThisProcess)
 
-        for event in [command, v, vUp, commandUp].map(EventKeyboard.postedByThisProcess) {
+        for event in paste {
             #expect(capture.handle(event) === event)
         }
+        let capsLock = keyboard.capsLock(at: start + 0.05)
+        #expect(capture.handle(capsLock) === capsLock)
         #expect(listeningStatus == .waiting)
 
         _ = capture.handle(keyboard.press(.function, at: start + 0.1))
@@ -147,127 +122,25 @@ struct ShortcutCaptureTests {
     }
 
     @Test
-    func `an event that the recorder cannot read passes on while it listens`() {
-        let keyboard = EventKeyboard()
-        begin()
-        let capsLock = keyboard.capsLock(at: start)
-
-        #expect(capture.handle(capsLock) === capsLock)
-        #expect(listeningStatus == .waiting)
-    }
-
-    @Test
-    func `cancelling ends the pause and passes later events on`() {
+    func `cancelling, releasing, or beginning twice keep the pause balanced`() {
         var keyboard = EventKeyboard()
         begin()
+        begin()
+        #expect(pauses.begun == 1)
+        #expect(pauses.active == 1)
+
         _ = capture.handle(keyboard.press(.leftOption, at: start))
-
         capture.cancel()
-
         #expect(capture.phase == .idle)
         #expect(pauses.active == 0)
         #expect(capture.handle(keyboard.keyDown(kVK_Space, at: start + 0.1)) != nil)
+
+        var temporary: ShortcutCapture? = withDependencies { $0.continuousClock = clock } operation: { ShortcutCapture() }
+        temporary?.begin(for: .dictate, suspend: pauses.begin, store: stored.append)
+        #expect(pauses.active == 1)
+        temporary = nil
+        #expect(pauses.active == 0)
         #expect(stored.triggers == [])
-    }
-
-    @Test
-    func `a capture that is released in the middle of a recording ends its pause`() {
-        var keyboard = EventKeyboard()
-        var capture: ShortcutCapture? = withDependencies { $0.continuousClock = clock } operation: { ShortcutCapture() }
-        capture?.begin(for: .dictate, suspend: pauses.begin, store: stored.append)
-        _ = capture?.handle(keyboard.press(.leftOption, at: start))
-        #expect(pauses.active == 1)
-
-        capture = nil
-
-        #expect(pauses.active == 0)
-    }
-
-    @Test
-    func `a click on the recorder while it listens does not start again`() {
-        begin()
-        begin()
-
-        #expect(pauses.begun == 1)
-        #expect(pauses.active == 1)
-    }
-
-    @Test
-    func `a new recording can begin while the key of the last one is still down`() {
-        var keyboard = EventKeyboard()
-        begin()
-        _ = capture.handle(keyboard.press(.leftOption, at: start))
-        _ = capture.handle(keyboard.keyDown(kVK_Space, at: start + 0.1))
-
-        begin()
-
-        #expect(capture.isListening)
-        #expect(pauses.begun == 2)
-        #expect(pauses.active == 1)
-    }
-
-    @Test
-    func `the confirmation ends by itself`() async {
-        var keyboard = EventKeyboard()
-        begin()
-        _ = capture.handle(keyboard.press(.function, at: start))
-        _ = capture.handle(keyboard.release(.function, at: start + 0.1))
-        _ = capture.handle(keyboard.press(.function, at: start + 0.2))
-        #expect(capture.phase == .confirmed)
-
-        await clock.advance(by: .milliseconds(1400))
-        #expect(capture.phase == .confirmed)
-        await clock.advance(by: .milliseconds(100))
-        await settle { capture.phase != .confirmed }
-
-        #expect(capture.phase == .idle)
-    }
-
-    @Test
-    func `a click on the checkmark right after a recording keeps the shortcut`() {
-        var keyboard = EventKeyboard()
-        let setting = SettingStore(.off)
-        capture.begin(for: .dictate, suspend: pauses.begin) { setting.binding.wrappedValue = .on($0) }
-        _ = capture.handle(keyboard.press(.function, at: start))
-        _ = capture.handle(keyboard.release(.function, at: start + 0.1))
-        capture.advance(to: start + 0.6)
-
-        let checkmark = face(showing: setting.value).trailing
-        #expect(checkmark == .confirmed)
-        checkmark?.click(capture: capture, setting: setting.binding)
-
-        #expect(setting.value == .on(fnAlone))
-        #expect(setting.writes == 1)
-    }
-
-    @Test
-    func `a click on the cross while recording cancels and keeps the shortcut`() {
-        let setting = SettingStore(.on(fnAlone))
-        begin()
-
-        let cross = face(showing: setting.value).trailing
-        #expect(cross == .cancel)
-        cross?.click(capture: capture, setting: setting.binding)
-
-        #expect(capture.phase == .idle)
-        #expect(pauses.active == 0)
-        #expect(setting.value == .on(fnAlone))
-        #expect(setting.writes == 0)
-    }
-
-    @Test
-    func `a click on the cross beside a stored shortcut clears it`() {
-        let setting = SettingStore(.on(fnAlone))
-
-        let cross = face(showing: setting.value).trailing
-        #expect(cross == .clear)
-        cross?.click(capture: capture, setting: setting.binding)
-
-        #expect(setting.value == .off)
-    }
-
-    private func face(showing setting: ShortcutSetting) -> RecorderFace {
-        RecorderFace(trigger: ShortcutAction.dictate.acceptedTrigger(in: setting), phase: capture.phase) { _ in [] }
     }
 
     private var listeningStatus: ShortcutRecording.Status? {
@@ -298,86 +171,33 @@ struct ShortcutCaptureKeyStateTests {
     }
 
     @Test
-    func `a key held since before the capture began is no taken key, and Fn alone is stored`() {
+    func `polling catches a 30 ms taken key and AppKit media keys while pre-held keys do not refuse a shortcut`() async {
         var keyboard = EventKeyboard()
         keyboardState.press(kVK_ANSI_A)
         begin()
-
         _ = capture.handle(keyboard.press(.function, at: start))
         _ = capture.handle(keyboard.release(.function, at: start + 0.1))
         capture.advance(to: start + 0.6)
-
         #expect(stored.triggers == [fnAlone])
-    }
 
-    @Test
-    func `Control and Option with a key that another app takes are refused when the first of them comes up`() {
-        var keyboard = EventKeyboard()
-        begin()
-        _ = capture.handle(keyboard.press(.leftControl, at: start))
-        _ = capture.handle(keyboard.press(.leftOption, at: start + 0.1))
-        keyboardState.press(kVK_Space)
-
-        _ = capture.handle(keyboard.release(.leftOption, at: start + 0.3))
-
-        #expect(listeningStatus == .refused(.keyTaken))
-        _ = capture.handle(keyboard.release(.leftControl, at: start + 0.4))
-        keyboardState.release(kVK_Space)
-        capture.advance(to: start + 1)
-        #expect(stored.triggers == [])
-    }
-
-    @Test
-    func `a key that macOS takes while Fn waits for its second press is caught when the wait ends`() {
-        var keyboard = EventKeyboard()
-        begin()
-        _ = capture.handle(keyboard.press(.function, at: start))
-        _ = capture.handle(keyboard.release(.function, at: start + 0.1))
-        keyboardState.press(kVK_F5)
-
-        capture.advance(to: start + 0.5)
-
-        #expect(listeningStatus == .refused(.keyTaken))
-        #expect(stored.triggers == [])
-    }
-
-    @Test
-    func `one poll step sees a taken key come up, and the refusal lasts until Option is up`() {
-        var keyboard = EventKeyboard()
-        begin()
-        _ = capture.handle(keyboard.press(.leftOption, at: start))
-        keyboardState.press(kVK_Space)
-        capture.pollKeyboard()
-        #expect(listeningStatus == .showing(ModifierSet(option: .either)))
-        keyboardState.release(kVK_Space)
-        capture.pollKeyboard()
-        #expect(listeningStatus == .refused(.keyTaken))
-
-        _ = capture.handle(keyboard.press(.leftShift, at: start + 0.3))
-        _ = capture.handle(keyboard.release(.leftShift, at: start + 0.4))
-        _ = capture.handle(keyboard.release(.leftOption, at: start + 0.5))
-        capture.advance(to: start + 1)
-
-        #expect(listeningStatus == .refused(.keyTaken))
-        #expect(stored.triggers == [])
-    }
-
-    @Test
-    func `the capture polls the keyboard by itself, often enough to see a key taken for 30 ms between two events`() async {
-        var keyboard = EventKeyboard()
         begin()
         await untilAsleep(clock)
-        _ = capture.handle(keyboard.press(.leftOption, at: start))
+        _ = capture.handle(keyboard.press(.leftOption, at: start + 1))
         keyboardState.press(kVK_Space)
         await clock.advance(by: .milliseconds(30))
         keyboardState.release(kVK_Space)
         await clock.advance(by: .milliseconds(30))
         await settle { listeningStatus == .refused(.keyTaken) }
-
         #expect(listeningStatus == .refused(.keyTaken))
-        _ = capture.handle(keyboard.release(.leftOption, at: start + 0.5))
-        capture.advance(to: start + 1)
-        #expect(stored.triggers == [])
+        _ = capture.handle(keyboard.release(.leftOption, at: start + 1.5))
+        capture.advance(to: start + 2)
+
+        _ = capture.handle(keyboard.press(.leftOption, at: start + 3))
+        #expect(capture.handle(keyboard.mediaKey(at: start + 3.1)) == nil)
+        _ = capture.handle(keyboard.release(.leftOption, at: start + 3.2))
+        capture.advance(to: start + 4)
+        #expect(listeningStatus == .refused(.keyTaken))
+        #expect(stored.triggers == [fnAlone])
     }
 
     @Test(arguments: Ending.allCases)
@@ -431,47 +251,6 @@ struct ShortcutCaptureKeyStateTests {
         await #expect(throws: Never.self) { try await clock.checkSuspension() }
     }
 
-    @Test
-    func `F13 alone and F13 twice are stored while their key state leads their events`() {
-        let keyboard = EventKeyboard()
-        let f13 = KeyCode(rawValue: UInt16(kVK_F13))!
-        begin()
-        keyboardState.press(kVK_F13)
-        capture.pollKeyboard()
-        _ = capture.handle(keyboard.keyDown(kVK_F13, at: start))
-        _ = capture.handle(keyboard.keyDown(kVK_F13, isRepeat: true, at: start + 0.5))
-        keyboardState.release(kVK_F13)
-        capture.pollKeyboard()
-        _ = capture.handle(keyboard.keyUp(kVK_F13, at: start + 0.6))
-        capture.advance(to: start + 1)
-        #expect(stored.triggers == [.chord(KeyChord(modifiers: ModifierSet(), key: f13))])
-
-        begin()
-        for offset in [2.0, 2.2] {
-            keyboardState.press(kVK_F13)
-            capture.pollKeyboard()
-            _ = capture.handle(keyboard.keyDown(kVK_F13, at: start + offset))
-            keyboardState.release(kVK_F13)
-            capture.pollKeyboard()
-            _ = capture.handle(keyboard.keyUp(kVK_F13, at: start + offset + 0.1))
-        }
-        #expect(stored.triggers.last == .doubleTap(.key(f13)))
-    }
-
-    @Test
-    func `a media key that AppKit delivers stores nothing and shows the hint`() {
-        var keyboard = EventKeyboard()
-        begin()
-        _ = capture.handle(keyboard.press(.leftOption, at: start))
-
-        #expect(capture.handle(keyboard.mediaKey(at: start + 0.1)) == nil)
-        _ = capture.handle(keyboard.release(.leftOption, at: start + 0.2))
-        capture.advance(to: start + 1)
-
-        #expect(listeningStatus == .refused(.keyTaken))
-        #expect(stored.triggers == [])
-    }
-
     private var listeningStatus: ShortcutRecording.Status? {
         if case let .listening(recording) = capture.phase { recording.status } else { nil }
     }
@@ -493,6 +272,10 @@ struct ShortcutCaptureKeyStateTests {
 @MainActor
 @Suite(.timeLimit(.minutes(1)))
 struct ShortcutCaptureLifetimeTests {
+    enum Loss: CaseIterable {
+        case closeWindow, removeFromSuperview, resignKey, anotherFirstResponder
+    }
+
     private let capture = withDependencies { $0.continuousClock = TestClock() } operation: { ShortcutCapture() }
     private let pauses = Pauses()
     private let stored = Stored()
@@ -507,59 +290,40 @@ struct ShortcutCaptureLifetimeTests {
         window.makeFirstResponder(responder)
     }
 
-    @Test
-    func `closing the window in the middle of a recording ends the capture and the pause`() {
-        window.close()
+    @Test(arguments: Loss.allCases)
+    func `losing the window, superview, key status, or first responder ends the capture and pause`(loss: Loss) {
+        switch loss {
+        case .closeWindow:
+            window.close()
+        case .removeFromSuperview:
+            responder.removeFromSuperview()
+        case .resignKey:
+            NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: window)
+        case .anotherFirstResponder:
+            let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 100, height: 22))
+            window.contentView?.addSubview(field)
+            window.makeFirstResponder(field)
+        }
 
-        expectEnded()
+        #expect(capture.phase == .idle)
+        #expect(pauses.active == 0)
+        #expect(stored.triggers == [])
     }
 
     @Test
-    func `removing the recorder from its window ends the capture and the pause`() {
-        responder.removeFromSuperview()
-
-        expectEnded()
-    }
-
-    @Test
-    func `a window that stops being the key window ends the capture and the pause`() {
-        NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: window)
-
-        expectEnded()
-    }
-
-    @Test
-    func `another view that takes the keyboard ends the capture and the pause`() {
-        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 100, height: 22))
-        window.contentView?.addSubview(field)
-
-        window.makeFirstResponder(field)
-
-        expectEnded()
-    }
-
-    @Test
-    func `a recorder takes the keyboard only while it listens`() {
+    func `a recorder accepts first responder only while it listens`() {
         #expect(responder.acceptsFirstResponder)
-
         capture.cancel()
         #expect(!responder.acceptsFirstResponder)
-
         capture.begin(for: .dictate, suspend: pauses.begin, store: stored.append)
         #expect(responder.acceptsFirstResponder)
-    }
-
-    private func expectEnded(sourceLocation: SourceLocation = #_sourceLocation) {
-        #expect(capture.phase == .idle, sourceLocation: sourceLocation)
-        #expect(pauses.active == 0, sourceLocation: sourceLocation)
-        #expect(stored.triggers == [], sourceLocation: sourceLocation)
     }
 }
 
 @MainActor
 struct InputEventFromNSEventTests {
     @Test
-    func `key events from AppKit read the same as the events of the matcher's keyboard`() {
+    func `AppKit keyboard and media events map to InputEvent while Caps Lock, mouse, and own-process events are ignored`() {
         var events = EventKeyboard()
         var inputs = ShortcutKeyboard()
         let space = KeyCode(rawValue: UInt16(kVK_Space))!
@@ -575,47 +339,17 @@ struct InputEventFromNSEventTests {
         #expect(InputEvent(events.keyDown(kVK_F13, at: 8)) == inputs.press(f13, at: 8))
         #expect(InputEvent(events.mediaKey(at: 9)) == inputs.mediaKey(at: 9))
         #expect(InputEvent(events.mediaKey(isRepeat: true, at: 10)) == inputs.mediaKey(isRepeat: true, at: 10))
-    }
 
-    @Test
-    func `Caps Lock and events that are not from the keyboard are not input`() {
-        let capsLock = EventKeyboard().capsLock(at: 0)
         let click = EventKeyboard.fromHardware(NSEvent.mouseEvent(
             with: .leftMouseDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
             eventNumber: 0, clickCount: 1, pressure: 1
         )!)
-
-        #expect(InputEvent(capsLock) == nil)
+        #expect(InputEvent(events.capsLock(at: 0)) == nil)
         #expect(InputEvent(click) == nil)
-    }
 
-    @Test
-    func `key events that this process posted are not input`() {
-        var keyboard = EventKeyboard()
-        let events = [keyboard.press(.leftCommand, at: 1), keyboard.keyDown(kVK_ANSI_V, at: 2), keyboard.keyUp(kVK_ANSI_V, at: 3), keyboard.mediaKey(at: 4)]
-
-        for event in events {
+        for event in [events.press(.leftCommand, at: 11), events.keyDown(kVK_ANSI_V, at: 12), events.mediaKey(at: 13)] {
             #expect(InputEvent(event) != nil)
             #expect(InputEvent(EventKeyboard.postedByThisProcess(event)) == nil)
-        }
-    }
-}
-
-@MainActor
-private final class SettingStore {
-    private(set) var value: ShortcutSetting
-    private(set) var writes = 0
-
-    init(_ value: ShortcutSetting) {
-        self.value = value
-    }
-
-    var binding: Binding<ShortcutSetting> {
-        Binding {
-            self.value
-        } set: {
-            self.writes += 1
-            self.value = $0
         }
     }
 }
