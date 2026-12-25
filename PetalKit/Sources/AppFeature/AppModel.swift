@@ -199,8 +199,7 @@ public final class AppModel {
     }
 
     public var isIdle: Bool {
-        sessionState == .idle && menuBarIconState == .idle
-            && !isRecordingLifecycleBusy
+        menuBarIconState == .idle && !isRecordingLifecycleBusy
     }
 
     var recentTranscriptHistoryEntries: [TranscriptHistoryEntry] {
@@ -220,7 +219,7 @@ public final class AppModel {
         if transcriptionMode != normalizedMode {
             $transcriptionMode.withLock { $0 = normalizedMode }
         }
-        guard hasCompletedSetup, isSelectedModelDownloaded, !isRecordingLifecycleBusy, sessionState != .recording else { return }
+        guard hasCompletedSetup, isSelectedModelDownloaded, !isRecordingLifecycleBusy else { return }
         scheduleWarmup()
     }
 
@@ -255,7 +254,7 @@ public final class AppModel {
             refreshModelCatalog()
             guard option == selectedModelOption else { return }
             expandFromMiniDownload()
-            if hasCompletedSetup, !isRecordingLifecycleBusy, sessionState != .recording { scheduleWarmup() }
+            if hasCompletedSetup, !isRecordingLifecycleBusy { scheduleWarmup() }
         }
         listenForShortcutEvents()
         listenForAudioInterruptions()

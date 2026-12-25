@@ -37,16 +37,22 @@ extension AppModel {
     }
 
     var isRecordingLifecycleBusy: Bool {
-        recordingTransition != nil || isTranscribingDroppedFile || isProcessing
+        sessionState == .recording || recordingTransition != nil || isTranscribingDroppedFile || isProcessing
     }
 
-    private var isStartingRecording: Bool {
-        if case .starting = recordingTransition { return true }
-        return false
+    private var capturingSession: RecordingSession? {
+        sessionState == .recording && recordingTransition != .ending ? recordingSession : nil
     }
+
+    private var canStopRecording: Bool {
+        if case .starting = recordingTransition { return true }
+        return sessionState == .recording
+    }
+
+    private var isConfirmingCancel: Bool { cancelConfirmationTimerTask != nil }
 
     func pushToTalkKeyDown(at time: Date) async {
-        if cancelConfirmationTimerTask != nil {
+        if isConfirmingCancel {
             dismissCancelRecordingConfirmation()
         }
         guard hasCompletedSetup else {
@@ -69,7 +75,7 @@ extension AppModel {
         switch recordingShortcut {
         case .idle, .latched:
             break
-        case _ where cancelConfirmationTimerTask != nil:
+        case _ where isConfirmingCancel:
             recordingShortcut = .latched
         case let .pressed(start) where shortcutActivation.keepsRecordingRunning(
             afterHolding: time.timeIntervalSince(start),
@@ -98,7 +104,7 @@ extension AppModel {
     }
 
     func stopRecordingFromDeepLink() async {
-        guard sessionState == .recording || isStartingRecording else {
+        guard canStopRecording else {
             logClient.debug("AppModel", "Deep link stop ignored: no active recording")
             return
         }
@@ -107,7 +113,7 @@ extension AppModel {
     }
 
     func toggleRecordingFromDeepLink() async {
-        if sessionState == .recording || isStartingRecording {
+        if canStopRecording {
             await stopRecordingFromDeepLink()
         } else {
             await startRecordingFromDeepLink()
@@ -115,7 +121,7 @@ extension AppModel {
     }
 
     private func startRecording(_ trigger: RecordingTrigger) async {
-        guard !isRecordingLifecycleBusy, sessionState != .recording else {
+        guard !isRecordingLifecycleBusy else {
             if trigger == .deepLink {
                 logClient.debug("AppModel", "Deep link start ignored: recording lifecycle busy")
             }
@@ -231,7 +237,7 @@ extension AppModel {
         try Task.checkCancellation()
         let levelHandler: @Sendable (Double) -> Void = { [weak self] level in
             Task { @MainActor [weak self] in
-                guard let self, recordingSession?.id == session.id, sessionState == .recording, recordingTransition != .ending else { return }
+                guard let self, capturingSession?.id == session.id else { return }
                 currentLevel = level
                 await floatingCapsuleClient.updateLevel(level)
             }
@@ -275,7 +281,7 @@ extension AppModel {
     }
 
     private func streamingTranscriptDidUpdate(_ text: String, sessionID: UUID) async {
-        guard recordingSession?.id == sessionID, sessionState == .recording, recordingTransition != .ending, !Task.isCancelled else { return }
+        guard capturingSession?.id == sessionID, !Task.isCancelled else { return }
         await floatingCapsuleClient.updateLiveTranscript(showLiveTranscript ? text : "")
     }
 
@@ -387,7 +393,7 @@ extension AppModel {
     }
 
     func audioInputInterrupted() async {
-        guard recordingSession != nil, sessionState == .recording, recordingTransition != .ending else { return }
+        guard capturingSession != nil else { return }
         logClient.error("AppModel", "The microphone stopped during a recording")
         await endRecording(.transcribe)
     }
@@ -413,7 +419,7 @@ extension AppModel {
     }
 
     private func pasteLastTranscriptionKeyDown() async {
-        guard sessionState != .recording, !isRecordingLifecycleBusy, let lastTranscript else { return }
+        guard !isRecordingLifecycleBusy, let lastTranscript else { return }
         if await pasteClient.paste(lastTranscript, restoreClipboardAfterPaste) == .copiedOnly {
             await postPasteFallbackNotification()
         }
@@ -426,8 +432,8 @@ extension AppModel {
     }
 
     private func shouldConsumeKeyPress(_ keyPress: KeyPress) -> Bool {
-        guard sessionState == .recording, recordingTransition != .ending else { return false }
-        if cancelConfirmationTimerTask != nil {
+        guard capturingSession != nil else { return false }
+        if isConfirmingCancel {
             guard keyPress == .character("y") else { return false }
             recordingEndHandler(.cancel)()
             return true
@@ -469,10 +475,9 @@ extension AppModel {
 
     private func dismissCancelRecordingConfirmation() {
         clearCancelRecordingConfirmation()
-        guard sessionState == .recording, recordingTransition != .ending else { return }
-        let sessionID = recordingSession?.id
+        guard let session = capturingSession else { return }
         Task {
-            guard sessionState == .recording, recordingTransition != .ending, recordingSession?.id == sessionID else { return }
+            guard capturingSession?.id == session.id else { return }
             await showRecordingCapsule()
         }
     }
