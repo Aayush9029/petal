@@ -301,27 +301,28 @@ public final class AppModel {
         logClient.debug("AppModel", "Microphone permission request resolved. granted=\(granted), authorized=\(self.microphoneAuthorized)")
 
         guard !granted, !microphoneAuthorized else { return }
-
-        if microphonePermissionState == .denied {
-            await permissionsClient.openMicrophonePrivacySettings()
-        }
+        await permissionsClient.openMicrophonePrivacySettings()
     }
 
     func accessibilityPermissionButtonTapped() {
         Task {
-            _ = await permissionsClient.requestAccessibilityPermission()
-            await refreshPermissionStatusAsync()
-            logClient.debug("AppModel", "Accessibility request ended. authorized=\(self.accessibilityAuthorized)")
-
+            await requestAccessibilityPermission()
             if !accessibilityAuthorized {
                 menuTransientMessage = "Turn on Accessibility access"
             }
         }
     }
 
+    func requestAccessibilityPermission() async {
+        _ = await permissionsClient.requestAccessibilityPermission()
+        await refreshPermissionStatusAsync()
+        logClient.debug("AppModel", "Accessibility request ended. authorized=\(self.accessibilityAuthorized)")
+    }
+
     func copyTranscriptHistoryButtonTapped(_ entryID: UUID) {
-        guard let entry = transcriptHistoryDays.lazy.compactMap({ $0.entries[id: entryID] }).first else { return }
-        guard let transcript = historyClient.transcriptText(entry.preferredTranscriptRelativePath) else { return }
+        guard let entry = transcriptHistoryDays.lazy.compactMap({ $0.entries[id: entryID] }).first,
+              let transcript = historyClient.transcriptText(entry.preferredTranscriptRelativePath)
+        else { return }
         guard transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false else { return }
         pasteClient.copy(transcript)
         menuTransientMessage = nil

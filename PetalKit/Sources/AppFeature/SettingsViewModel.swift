@@ -221,17 +221,14 @@ public final class SettingsViewModel {
     }
 
     public func grantMicrophonePermissionButtonTapped() async {
-        let granted = await permissionsClient.requestMicrophonePermission()
-        await appModel.refreshPermissionStatusAsync()
-        if !granted {
+        await appModel.microphonePermissionButtonTapped()
+        if !microphoneAuthorized {
             permissionMessage = "Open System Settings to grant microphone access."
-            await permissionsClient.openMicrophonePrivacySettings()
         }
     }
 
     public func grantAccessibilityPermissionButtonTapped() async {
-        _ = await permissionsClient.requestAccessibilityPermission()
-        await appModel.refreshPermissionStatusAsync()
+        await appModel.requestAccessibilityPermission()
         if !accessibilityAuthorized {
             permissionMessage = "Open System Settings to grant accessibility access."
         }
