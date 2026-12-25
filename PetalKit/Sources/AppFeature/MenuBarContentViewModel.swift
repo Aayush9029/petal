@@ -13,21 +13,24 @@ public final class MenuBarContentViewModel {
         public let title: String
     }
 
-    public struct Notice: Equatable, Sendable {
-        public var text: String
-        public var progress: Double?
-        public var isProblem: Bool
-
-        public init(text: String, progress: Double? = nil, isProblem: Bool = false) {
-            self.text = text
-            self.progress = progress
-            self.isProblem = isProblem
-        }
+    public enum Notice: Equatable, Sendable {
+        case problem(String)
+        case activity(String)
+        case download(Download)
     }
 
-    public struct DownloadStatus: Equatable {
+    public struct Download: Equatable, Sendable {
+        public var model: ModelOption
         public var fraction: Double?
+        public var speed: String?
         public var isPaused: Bool
+
+        public init(model: ModelOption, fraction: Double? = nil, speed: String? = nil, isPaused: Bool = false) {
+            self.model = model
+            self.fraction = fraction
+            self.speed = speed
+            self.isPaused = isPaused
+        }
     }
 
     // The hosting view survives orderOut, so the panel reports its visibility explicitly.
@@ -53,15 +56,13 @@ public final class MenuBarContentViewModel {
 
     /// Something the menu has to say. A permission that is missing has its own button.
     public var notice: Notice? {
-        if case let .error(message) = appModel.sessionState { return Notice(text: message, isProblem: true) }
+        if case let .error(message) = appModel.sessionState { return .problem(message) }
         if isRecording { return nil }
-        if let downloadHeadline { return Notice(text: downloadHeadline, progress: downloadStatus?.fraction) }
-        if appModel.isProcessing { return Notice(text: "\(appModel.statusTitle)…") }
-        if !shouldShowPermissionsSection, let message = appModel.menuTransientMessage {
-            return Notice(text: message, isProblem: true)
-        }
+        if let download { return .download(download) }
+        if appModel.isProcessing { return .activity("\(appModel.statusTitle)…") }
+        if !shouldShowPermissionsSection, let message = appModel.menuTransientMessage { return .problem(message) }
         if appModel.isWarmingModel {
-            return Notice(text: "Warming up \(appModel.selectedModelOption?.displayName ?? "model")…")
+            return .activity("Warming up \(appModel.selectedModelOption?.displayName ?? "model")…")
         }
         return nil
     }
@@ -69,30 +70,15 @@ public final class MenuBarContentViewModel {
     /// Grows each time the user should learn that Petal cannot hear them.
     public var microphoneReminders: Int { appModel.microphoneReminders }
 
-    public var downloadStatus: DownloadStatus? {
-        switch appModel.modelDownloadViewModel.state {
-        case .preparing:
-            DownloadStatus(fraction: nil, isPaused: false)
-        case let .downloading(progress):
-            DownloadStatus(fraction: progress.fraction, isPaused: false)
-        case let .paused(progress):
-            DownloadStatus(fraction: progress.fraction, isPaused: true)
-        case .notDownloaded, .downloaded, .failed:
-            nil
-        }
-    }
-
-    private var downloadHeadline: String? {
-        guard let downloadStatus else { return nil }
+    private var download: Download? {
         let downloads = appModel.modelDownloadViewModel
-        let name = (downloads.downloadingModelOption ?? appModel.selectedModelOption)?.displayName ?? "model"
-        guard let fraction = downloadStatus.fraction else { return "Preparing \(name)…" }
-        let percent = fraction.formatted(.percent.precision(.fractionLength(0)))
-        if downloadStatus.isPaused { return "Download paused at \(percent)" }
-        if let speed = downloads.state.progress?.speedText {
-            return "Downloading \(name), \(percent) at \(speed)"
+        guard let model = downloads.downloadingModelOption ?? appModel.selectedModelOption else { return nil }
+        return switch downloads.state {
+        case .preparing: Download(model: model)
+        case let .downloading(progress): Download(model: model, fraction: progress.fraction, speed: progress.speedText)
+        case let .paused(progress): Download(model: model, fraction: progress.fraction, isPaused: true)
+        case .notDownloaded, .downloaded, .failed: nil
         }
-        return "Downloading \(name), \(percent)"
     }
 
     public var shouldShowPermissionsSection: Bool { needsMicrophonePermission || needsAccessibilityPermission }

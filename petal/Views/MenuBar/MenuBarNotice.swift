@@ -1,48 +1,114 @@
 import AppFeature
+import Shared
 import SwiftUI
 import UI
 
-/// The recording bar's glass, drawn once and without motion.
 struct MenuBarNotice: View {
     let notice: MenuBarContentViewModel.Notice
 
     var body: some View {
-        FutureCapsuleSwatch {
-            HStack(spacing: 10) {
-                indicator
-                Text(notice.text)
-                    .font(.system(size: 12, weight: .semibold))
-                    .monospacedDigit()
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 0)
-            }
-            .foregroundStyle(.white)
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-            .frame(maxWidth: .infinity, minHeight: 42)
-        }
-        .accessibilityElement(children: .combine)
+        content
+            .font(.system(size: 12, weight: .medium))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 9)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .settingsGlass(in: .rect(cornerRadius: 10, style: .continuous), tint: tint)
+            .accessibilityElement(children: .combine)
     }
 
     @ViewBuilder
-    private var indicator: some View {
-        if let progress = notice.progress {
-            CircularProgressRing(progress: progress, size: 16, lineWidth: 2.5)
-        } else {
-            Image(systemName: notice.isProblem ? "exclamationmark.triangle.fill" : "ellipsis")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(notice.isProblem ? .orange : .white)
-                .frame(width: 16)
+    private var content: some View {
+        switch notice {
+        case let .problem(message):
+            row(message, systemImage: "exclamationmark.triangle.fill", iconStyle: .orange)
+        case let .activity(message):
+            row(message, systemImage: "ellipsis", iconStyle: .secondary)
+        case let .download(download):
+            MenuBarDownload(download: download)
         }
+    }
+
+    private var tint: Color? {
+        if case .problem = notice { return .orange.opacity(0.14) }
+        return nil
+    }
+
+    private func row(_ message: String, systemImage: String, iconStyle: some ShapeStyle) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: systemImage)
+                .foregroundStyle(iconStyle)
+            Text(message)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+private struct MenuBarDownload: View {
+    let download: MenuBarContentViewModel.Download
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ViewThatFits(in: .horizontal) {
+                headline(showsVerb: true)
+                headline(showsVerb: false)
+            }
+            DottedProgressBar(fraction: download.fraction ?? 0)
+                .opacity(download.isPaused ? 0.5 : 1)
+        }
+        .animation(.snappy(duration: 0.25), value: download)
+    }
+
+    private func headline(showsVerb: Bool) -> some View {
+        HStack(spacing: 4) {
+            if showsVerb {
+                Text(verb).foregroundStyle(.secondary)
+            }
+            download.model.provider.icon
+                .resizable()
+                .scaledToFit()
+                .frame(width: 16, height: 16)
+                .clipShape(.rect(cornerRadius: 5, style: .continuous))
+                .accessibilityHidden(true)
+            Text(download.model.nameBesideLogo)
+                .fontWeight(.semibold)
+            Spacer(minLength: 0)
+            progress
+        }
+        .lineLimit(1)
+    }
+
+    @ViewBuilder
+    private var progress: some View {
+        if let fraction = download.fraction {
+            Text(fraction, format: .percent.precision(.fractionLength(0)))
+                .fontWeight(.bold)
+                .monospacedDigit()
+                .contentTransition(.numericText(value: fraction))
+            if let speed = download.speed {
+                Text("at").foregroundStyle(.secondary)
+                Text(speed)
+                    .fontWeight(.bold)
+                    .monospacedDigit()
+                    .contentTransition(.numericText())
+            }
+        }
+    }
+
+    private var verb: String {
+        if download.isPaused { return "Paused" }
+        return download.fraction == nil ? "Preparing" : "Downloading"
     }
 }
 
 #Preview {
     VStack(spacing: 10) {
-        MenuBarNotice(notice: .init(text: "Transcription failed", isProblem: true))
-        MenuBarNotice(notice: .init(text: "Downloading Whisper Large V3 Turbo, 42% at 18.2 MB/s", progress: 0.42))
-        MenuBarNotice(notice: .init(text: "Transcribing…"))
+        MenuBarNotice(notice: .problem("Transcription failed"))
+        MenuBarNotice(notice: .activity("Transcribing…"))
+        MenuBarNotice(notice: .download(.init(model: .whisperLargeV3Turbo, fraction: 0.42, speed: "18.2 MB/s")))
+        MenuBarNotice(notice: .download(.init(model: .parakeetTDT06BV3, fraction: 0.8, speed: "104.6 MB/s")))
+        MenuBarNotice(notice: .download(.init(model: .whisperLargeV3Turbo, fraction: 0.42, isPaused: true)))
+        MenuBarNotice(notice: .download(.init(model: .whisperLargeV3Turbo)))
     }
     .padding()
     .frame(width: 312)

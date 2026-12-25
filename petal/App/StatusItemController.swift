@@ -73,9 +73,9 @@ final class StatusItemController: NSObject {
             microphonePointer.hide()
             return
         }
-        guard reminders != seenMicrophoneReminders, let anchor = buttonFrame else { return }
+        guard reminders != seenMicrophoneReminders, let button = statusItem.button else { return }
         seenMicrophoneReminders = reminders
-        microphonePointer.show(below: anchor)
+        microphonePointer.show(under: button)
     }
 
     @objc private func statusItemClicked() {
@@ -84,15 +84,10 @@ final class StatusItemController: NSObject {
             popup.dismiss()
             return
         }
-        guard let anchor = buttonFrame else { return }
+        guard let anchor = statusItem.button?.frameOnScreen else { return }
         viewModel.isPopupVisible = true
         popup.show(below: anchor)
         statusItem.button?.highlight(true)
-    }
-
-    private var buttonFrame: NSRect? {
-        guard let button = statusItem.button, let window = button.window else { return nil }
-        return window.convertToScreen(button.convert(button.bounds, to: nil))
     }
 
     private func observeViewModel() {

@@ -224,6 +224,11 @@ public enum ModelOption: String, CaseIterable, Identifiable, Sendable {
         descriptor.name
     }
 
+    /// The name next to the provider's logo, which already says "Whisper".
+    public var nameBesideLogo: String {
+        self == .whisperLargeV3Turbo ? "V3 Turbo" : displayName
+    }
+
     public var summary: String {
         descriptor.summary
     }

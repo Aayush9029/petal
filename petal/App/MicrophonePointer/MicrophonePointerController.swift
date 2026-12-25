@@ -9,44 +9,90 @@ final class MicrophonePointerController {
     private let onClick: () -> Void
     private var panel: NSPanel?
     private var hideTask: Task<Void, Never>?
+    private var iconObservers: [NSObjectProtocol] = []
 
     init(onClick: @escaping () -> Void) {
         self.onClick = onClick
     }
 
-    func show(below anchor: NSRect) {
+    /// Follows the icon, because macOS places it only after launch and moves it when other icons come and go.
+    func show(under icon: NSStatusBarButton) {
         hide()
-        // Without a screen, the menu bar has no room for the icon, so there is nothing to point at.
-        guard let screen = NSScreen.screens.first(where: { $0.frame.intersects(anchor) }) else { return }
+        guard let window = icon.window else { return }
+        iconObservers = [NSWindow.didMoveNotification, NSWindow.didResizeNotification].map { name in
+            NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self, weak icon] _ in
+                MainActor.assumeIsolated {
+                    guard let self, let icon else { return }
+                    self.point(at: icon)
+                }
+            }
+        }
+        hideTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(Self.visibleSeconds))
+            guard !Task.isCancelled else { return }
+            self?.hide()
+        }
+        point(at: icon)
+    }
+
+    func hide() {
+        hideTask?.cancel()
+        hideTask = nil
+        iconObservers.forEach(NotificationCenter.default.removeObserver)
+        iconObservers = []
+        panel?.orderOut(nil)
+        panel = nil
+    }
+
+    private func point(at icon: NSStatusBarButton) {
+        guard let anchor = icon.frameOnScreen,
+              let screen = NSScreen.screens.first(where: { $0.menuBarContains(anchor) })
+        else {
+            panel?.orderOut(nil)
+            return
+        }
         let size = MicrophonePointerView.size
         let limits = screen.visibleFrame.insetBy(dx: Self.screenEdgeInset, dy: 0)
         let x = min(max(anchor.midX - size.width / 2, limits.minX), limits.maxX - size.width)
-        let frame = NSRect(x: x, y: anchor.minY - size.height - 2, width: size.width, height: size.height)
+        let y = min(anchor.minY, screen.visibleFrame.maxY) - size.height
+        let view = MicrophonePointerView(tipX: anchor.midX - x) { [weak self] in
+            self?.hide()
+            self?.onClick()
+        }
 
-        let panel = NSPanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        let panel = panel ?? makePanel()
+        if let hostingView = panel.contentView as? NSHostingView<MicrophonePointerView> {
+            hostingView.rootView = view
+        } else {
+            panel.contentView = NSHostingView(rootView: view)
+        }
+        panel.setFrame(NSRect(origin: CGPoint(x: x, y: y), size: size), display: true)
+        panel.orderFrontRegardless()
+        self.panel = panel
+    }
+
+    private func makePanel() -> NSPanel {
+        let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.isReleasedWhenClosed = false
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = false
         panel.level = .statusBar
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
-        panel.contentView = NSHostingView(rootView: MicrophonePointerView(tipX: anchor.midX - x) { [weak self] in
-            self?.hide()
-            self?.onClick()
-        })
-        panel.orderFrontRegardless()
-        self.panel = panel
-        hideTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(Self.visibleSeconds))
-            guard !Task.isCancelled else { return }
-            self?.hide()
-        }
+        return panel
     }
+}
 
-    func hide() {
-        hideTask?.cancel()
-        hideTask = nil
-        panel?.orderOut(nil)
-        panel = nil
+extension NSStatusBarButton {
+    var frameOnScreen: NSRect? {
+        window?.convertToScreen(convert(bounds, to: nil))
+    }
+}
+
+private extension NSScreen {
+    func menuBarContains(_ rect: NSRect) -> Bool {
+        let menuBarHeight = max(NSStatusBar.system.thickness, frame.maxY - visibleFrame.maxY)
+        let menuBar = NSRect(x: frame.minX, y: frame.maxY - menuBarHeight, width: frame.width, height: menuBarHeight)
+        return menuBar.contains(CGPoint(x: rect.midX, y: rect.midY))
     }
 }
