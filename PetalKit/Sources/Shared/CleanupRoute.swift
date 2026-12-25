@@ -52,7 +52,11 @@ public struct CleanupRoute: Codable, Equatable, Identifiable, Sendable {
             text = "https://\(text)"
         }
         guard let host = URL(string: text)?.host(), host.contains(".") || host == "localhost" else { return nil }
-        return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+        return domain(ofHost: host)
+    }
+
+    public static func domain(ofHost host: String) -> String {
+        host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
     }
 
     public static func host(_ host: String, isOn domain: String) -> Bool {

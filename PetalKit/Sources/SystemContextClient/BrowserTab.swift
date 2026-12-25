@@ -1,5 +1,6 @@
 import ApplicationServices
 import Foundation
+import Shared
 
 enum BrowserTab {
     static let bundleIDs: Set<String> = [
@@ -36,6 +37,6 @@ enum BrowserTab {
 
     private static func host(from address: String) -> String? {
         guard let url = URL(string: address), ["http", "https"].contains(url.scheme), let host = url.host() else { return nil }
-        return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+        return CleanupRoute.domain(ofHost: host)
     }
 }
