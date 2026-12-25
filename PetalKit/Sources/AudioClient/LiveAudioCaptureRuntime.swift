@@ -128,7 +128,7 @@ final class LiveAudioCaptureRuntime: @unchecked Sendable {
 
     private func startRecordingLocked(
         levelHandler: @escaping LevelHandler,
-        sampleProducer: AudioSampleProducer? = nil
+        sampleProducer: AudioSampleProducer?
     ) throws {
         guard activeRecording == nil else { throw AudioClientError.failedToStart }
         self.levelHandler = levelHandler
@@ -167,7 +167,9 @@ final class LiveAudioCaptureRuntime: @unchecked Sendable {
     }
 
     private func makeRecording(device: AVCaptureDevice?, streaming: Bool) throws -> any AudioRecording {
-        let url = RecordingFiles.newURL(extension: device == nil ? "wav" : "m4a")
+        let url = RecordingFiles.newURL(
+            extension: device == nil ? DefaultInputAudioRecording.fileExtension : SelectedInputAudioRecording.fileExtension
+        )
         do {
             if let device {
                 return try SelectedInputAudioRecording(device: device, url: url, streaming: streaming)

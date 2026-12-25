@@ -24,17 +24,18 @@ enum RecordingFiles {
 
     static func unfinished(in directory: URL = directory, excluding active: Set<URL>) -> [URL] {
         let manager = FileManager.default
+        let extensions = [DefaultInputAudioRecording.fileExtension, SelectedInputAudioRecording.fileExtension]
         let keys: [URLResourceKey] = [.fileSizeKey, .creationDateKey]
         let files = (try? manager.contentsOfDirectory(at: directory, includingPropertiesForKeys: keys)) ?? []
         return files
-            .filter { ["wav", "m4a"].contains($0.pathExtension.lowercased()) && !active.contains($0.standardizedFileURL) }
+            .filter { extensions.contains($0.pathExtension.lowercased()) && !active.contains($0.standardizedFileURL) }
             .compactMap { url -> (URL, Date)? in
                 let values = try? url.resourceValues(forKeys: Set(keys))
                 guard (values?.fileSize ?? 0) >= minimumUsefulBytes else {
                     try? manager.removeItem(at: url)
                     return nil
                 }
-                if url.pathExtension.lowercased() == "wav" {
+                if url.pathExtension.lowercased() == DefaultInputAudioRecording.fileExtension {
                     try? WAVHeaderRepair.repair(url)
                 }
                 return (url, values?.creationDate ?? .distantPast)

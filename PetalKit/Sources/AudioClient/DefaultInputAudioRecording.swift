@@ -2,6 +2,8 @@
 import Foundation
 
 final class DefaultInputAudioRecording: AudioRecording {
+    static let fileExtension = "wav"
+
     let url: URL
     private let recorder: AVAudioRecorder
     private let queue: DispatchQueue

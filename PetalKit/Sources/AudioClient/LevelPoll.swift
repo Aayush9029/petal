@@ -24,7 +24,6 @@ final class LevelPoll: @unchecked Sendable {
 
     private func poll() {
         guard let level = readLevel() else { return }
-        let smoothed = processor.process(level)
-        DispatchQueue.main.async { [levelHandler] in levelHandler(smoothed) }
+        levelHandler(processor.process(level))
     }
 }

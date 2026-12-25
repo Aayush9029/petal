@@ -85,10 +85,11 @@ extension AudioInputDevice {
 
 private extension AudioInputCandidate {
     init(_ device: AVCaptureDevice) {
+        let hardware = AudioHardware.device(uid: device.uniqueID).flatMap { AudioHardware.isAlive($0) ? $0 : nil }
         self.init(
             uid: device.uniqueID,
             name: device.localizedName,
-            transport: AudioHardware.device(uid: device.uniqueID).flatMap(AudioInputRouting.transportKind(of:)) ?? .other,
+            transport: hardware.flatMap(AudioInputRouting.transportKind(of:)) ?? .other,
             isConnected: device.isConnected
         )
     }

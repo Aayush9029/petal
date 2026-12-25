@@ -4,6 +4,8 @@ import OSLog
 import Shared
 
 final class SelectedInputAudioRecording: NSObject, AudioRecording, AVCaptureAudioDataOutputSampleBufferDelegate, @unchecked Sendable {
+    static let fileExtension = "m4a"
+
     let url: URL
     let captureDevice: AVCaptureDevice?
     private let streaming: Bool
@@ -181,12 +183,7 @@ final class SelectedInputAudioRecording: NSObject, AudioRecording, AVCaptureAudi
         drainPendingWrites()
 
         if let channel = connection.audioChannels.first {
-            let normalized = LevelProcessor.normalizePower(channel.averagePowerLevel)
-            let smoothed = levelProcessor.process(normalized)
-            let handler = levelHandler
-            DispatchQueue.main.async {
-                handler(smoothed)
-            }
+            levelHandler(levelProcessor.process(LevelProcessor.normalizePower(channel.averagePowerLevel)))
         }
     }
 
