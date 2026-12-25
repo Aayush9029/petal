@@ -15,6 +15,7 @@ public final class ModelDownloadModel {
 
     public private(set) var downloadingModelOption: ModelOption?
     public private(set) var deletingModelOptions: Set<ModelOption> = []
+    private var installedModels: Set<ModelOption>?
 
     @ObservationIgnored @Dependency(\.downloadClient) private var downloadClient
 
@@ -24,6 +25,7 @@ public final class ModelDownloadModel {
 
     public func task() {
         $selectedModelID.withLock { $0 = ModelOption.from(modelID: $0).rawValue }
+        refreshInstalledModels()
         refreshDownloadStateForSelectedModel()
     }
 
@@ -34,11 +36,6 @@ public final class ModelDownloadModel {
     public var isSelectedModelDownloaded: Bool {
         guard let selectedModelOption else { return false }
         return isModelDownloaded(selectedModelOption)
-    }
-
-    public var modelDirectoryURL: URL? {
-        guard let option = selectedModelOption else { return nil }
-        return downloadClient.modelDirectoryURL(option)
     }
 
     public func downloadButtonTapped() async {
@@ -64,12 +61,13 @@ public final class ModelDownloadModel {
         guard state.isActive || state.isPaused else { return }
         attempt += 1
         downloadClient.cancelDownload()
+        refreshInstalledModels()
         resetToIdle()
     }
 
     public func isModelDownloaded(_ option: ModelOption) -> Bool {
         guard !deletingModelOptions.contains(option) else { return false }
-        return downloadClient.isModelDownloaded(option)
+        return installedModels?.contains(option) ?? downloadClient.isModelDownloaded(option)
     }
 
     public func isDeletingModel(_ option: ModelOption) -> Bool {
@@ -81,30 +79,26 @@ public final class ModelDownloadModel {
         guard !deletingModelOptions.contains(option) else { return }
 
         deletingModelOptions.insert(option)
-        if option.rawValue == selectedModelID {
-            state = .notDownloaded
-        }
+        if option == selectedModelOption { refreshIdleState() }
 
         do {
             try await downloadClient.deleteModel(option)
-            deletingModelOptions.remove(option)
-            if option.rawValue == selectedModelID {
-                state = .notDownloaded
-            }
             lastError = nil
         } catch {
-            deletingModelOptions.remove(option)
-            if option.rawValue == selectedModelID {
-                refreshDownloadStateForSelectedModel()
-            }
             lastError = "Failed to delete model: \(error.localizedDescription)"
         }
+        refreshInstalledModels()
+        deletingModelOptions.remove(option)
+        if option == selectedModelOption { refreshIdleState() }
     }
 
     public func selectedModelChanged() {
         lastError = nil
+        refreshIdleState()
+    }
 
-        if state.isActive || state.isPaused { return }
+    private func refreshIdleState() {
+        guard !state.isActive, !state.isPaused else { return }
         refreshDownloadStateForSelectedModel()
     }
 
@@ -133,6 +127,7 @@ public final class ModelDownloadModel {
                 }
             }
 
+            refreshInstalledModels()
             guard attempt == current else { return }
             downloadingModelOption = nil
             if option == selectedModelOption {
@@ -143,6 +138,7 @@ public final class ModelDownloadModel {
             onDownloadCompleted?(option)
             lastError = nil
         } catch {
+            refreshInstalledModels()
             guard attempt == current else { return }
             if error is CancellationError {
                 resetToIdle()
@@ -167,12 +163,17 @@ public final class ModelDownloadModel {
         }
     }
 
+    /// The check reads each model folder, and views ask for every model on each redraw, so the result stays in memory.
+    private func refreshInstalledModels() {
+        installedModels = Set(ModelOption.allCases.filter(downloadClient.isModelDownloaded))
+    }
+
     private func refreshDownloadStateForSelectedModel() {
+        downloadingModelOption = nil
         state = isSelectedModelDownloaded ? .downloaded : .notDownloaded
     }
 
     private func resetToIdle() {
-        downloadingModelOption = nil
         refreshDownloadStateForSelectedModel()
         lastError = nil
     }
