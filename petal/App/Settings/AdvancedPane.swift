@@ -16,6 +16,7 @@ struct AdvancedPane: View {
                     tint: .brown
                 ) {
                     SettingsMenuPicker(
+                        label: "Save History",
                         values: HistoryRetentionMode.allCases,
                         selection: viewModel.history.historyRetentionMode,
                         title: \.displayName

@@ -17,6 +17,7 @@ struct RecordingPane: View {
                     tint: .pink
                 ) {
                     SettingsMenuPicker(
+                        label: "Microphone",
                         values: viewModel.audioInputDevices,
                         selection: viewModel.selectedAudioInput,
                         title: \.name
@@ -36,6 +37,7 @@ struct RecordingPane: View {
                         tint: .blue
                     ) {
                         SettingsMenuPicker(
+                            label: "Spoken Language",
                             values: [nil] + SpokenLanguage.allCases.map(Optional.some),
                             selection: viewModel.spokenLanguage,
                             title: { $0?.name ?? "Automatic" }

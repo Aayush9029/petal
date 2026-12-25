@@ -83,7 +83,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let settings = withDependencies(from: appModel) { SettingsViewModel(appModel: appModel) }
                 return NSHostingView(rootView: SettingsView(viewModel: settings))
             }, {
-                NSApp.setActivationPolicy(.accessory)
+                Self.leaveDockIfNoWindowIsOpen()
             })
         }
     }
@@ -139,8 +139,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             await windowClient.show(.about, {
                 NSHostingView(rootView: AboutView(updatesModel: updatesModel))
             }, {
-                NSApp.setActivationPolicy(.accessory)
+                Self.leaveDockIfNoWindowIsOpen()
             })
+        }
+    }
+
+    /// The closing window still counts as visible here, so the check runs on the next turn.
+    private static func leaveDockIfNoWindowIsOpen() {
+        Task {
+            let hasOpenWindow = NSApp.windows.contains { ($0.isVisible || $0.isMiniaturized) && $0.styleMask.contains(.closable) }
+            if !hasOpenWindow { NSApp.setActivationPolicy(.accessory) }
         }
     }
 

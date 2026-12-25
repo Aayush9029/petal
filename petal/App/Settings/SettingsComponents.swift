@@ -183,7 +183,7 @@ struct SettingsToggleRow: View {
 
     var body: some View {
         SettingsControlRow(title: title, description: description, symbol: symbol, tint: tint) {
-            SettingsSwitch(isOn: isOn, onChange: onChange)
+            SettingsSwitch(title: title, isOn: isOn, onChange: onChange)
         }
     }
 }

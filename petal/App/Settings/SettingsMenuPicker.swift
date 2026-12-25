@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct SettingsMenuPicker<Value: Hashable>: View {
+    let label: String
     let values: [Value]
     let selection: Value
     let title: (Value) -> String
@@ -40,5 +41,7 @@ struct SettingsMenuPicker<Value: Hashable>: View {
         .menuStyle(.borderlessButton)
         .contentShape(.rect)
         .fixedSize()
+        .accessibilityLabel(label)
+        .accessibilityValue(title(selection))
     }
 }

@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct SettingsSwitch: View {
+    let title: String
     let isOn: Bool
     let onChange: (Bool) -> Void
 
@@ -30,6 +31,7 @@ struct SettingsSwitch: View {
         }
         .buttonStyle(.plain)
         .animation(.snappy(duration: 0.2, extraBounce: 0.08), value: isOn)
+        .accessibilityLabel(title)
         .accessibilityAddTraits(.isToggle)
         .accessibilityValue(isOn ? "On" : "Off")
     }
@@ -37,8 +39,8 @@ struct SettingsSwitch: View {
 
 #Preview {
     HStack {
-        SettingsSwitch(isOn: false) { _ in }
-        SettingsSwitch(isOn: true) { _ in }
+        SettingsSwitch(title: "Off", isOn: false) { _ in }
+        SettingsSwitch(title: "On", isOn: true) { _ in }
     }
     .padding()
 }

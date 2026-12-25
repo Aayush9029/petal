@@ -35,6 +35,7 @@ struct GeneralPane: View {
                     tint: .teal
                 ) {
                     SettingsMenuPicker(
+                        label: "Activation",
                         values: ShortcutActivation.allCases,
                         selection: viewModel.shortcutActivation,
                         title: \.displayName
@@ -88,7 +89,7 @@ struct GeneralPane: View {
                     symbol: "power",
                     tint: .gray
                 ) {
-                    SettingsSwitch(isOn: viewModel.launchAtLoginEnabled) { value in
+                    SettingsSwitch(title: "Launch at Login", isOn: viewModel.launchAtLoginEnabled) { value in
                         Task { await viewModel.launchAtLoginToggled(value) }
                     }
                 }
@@ -108,7 +109,7 @@ struct GeneralPane: View {
                     title: "Show Live Transcript",
                     description: "Show your words above the capsule as you speak. Works with models that transcribe live."
                 ) {
-                    SettingsSwitch(isOn: viewModel.showLiveTranscript) { value in
+                    SettingsSwitch(title: "Show Live Transcript", isOn: viewModel.showLiveTranscript) { value in
                         viewModel.showLiveTranscriptToggled(value)
                     }
                 }
