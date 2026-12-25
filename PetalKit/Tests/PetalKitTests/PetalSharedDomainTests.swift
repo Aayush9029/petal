@@ -58,7 +58,7 @@ func whisperModelIDsMapToLargeV3Turbo() {
 
 @Test
 func cohereNanoModelIDsAndMetadata() {
-    let expected: ModelOption = ModelOption.isCohereNanoMetalSupportedOnCurrentDevice
+    let expected: ModelOption = ModelOption.cohereTranscribe2Nano.isSupportedOnCurrentDevice
         ? .cohereTranscribe2Nano
         : .cohereTranscribe
     #expect(ModelOption.from(modelID: "cohere-transcribe-2.0-nano") == expected)
