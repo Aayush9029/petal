@@ -46,7 +46,6 @@ public final class AppModel {
     @ObservationIgnored @Shared(.smartPrompt) var smartPrompt
     @ObservationIgnored @Shared(.cleanupModel) var cleanupModel: CleanupModel
     @ObservationIgnored @Shared(.cleanupMinimumWords) var cleanupMinimumWords: CleanupMinimumWords
-    @ObservationIgnored @Shared(.compressHistoryAudio) var compressHistoryAudio
     @ObservationIgnored @Shared(.historyRetentionMode) var historyRetentionMode: HistoryRetentionMode
     @ObservationIgnored @Shared(.pushToTalkThreshold) var pushToTalkThreshold: PushToTalkThreshold
     @ObservationIgnored @Shared(.shortcutActivation) var shortcutActivation: ShortcutActivation
@@ -271,7 +270,7 @@ public final class AppModel {
         listenForPasteLastTranscriptionShortcut()
         registerKeyboardMonitor()
         startPermissionMonitoring()
-        Task { await bootstrapHistory() }
+        Task { await historyClient.applyRetention() }
         Task { await cleanupDownload.updateIfOutdated() }
 
         logClient.debug("AppModel", "App did launch. setupCompleted=\(self.hasCompletedSetup), modelDownloaded=\(self.isSelectedModelDownloaded)")
@@ -348,8 +347,7 @@ public final class AppModel {
     }
 
     func deleteTranscriptHistoryButtonTapped(_ entryID: UUID) {
-        let updatedDays = historyClient.deleteEntry(transcriptHistoryDays, entryID)
-        $transcriptHistoryDays.withLock { $0 = updatedDays }
+        historyClient.deleteEntry(entryID)
         menuTransientMessage = nil
     }
 
@@ -365,22 +363,6 @@ public final class AppModel {
         case .petalW1: localCleanupClient.isDownloaded()
         case .cloud: cloudCleanup.configuration != nil
         }
-    }
-
-    func bootstrapHistory() async {
-        let days = transcriptHistoryDays
-        let healed = await Self.bootstrapHistory(days, retentionMode: historyRetentionMode, historyClient: historyClient)
-        guard healed != days, transcriptHistoryDays == days else { return }
-        $transcriptHistoryDays.withLock { $0 = healed }
-    }
-
-    @concurrent
-    nonisolated static func bootstrapHistory(
-        _ days: [TranscriptHistoryDay],
-        retentionMode: HistoryRetentionMode,
-        historyClient: HistoryClient
-    ) async -> [TranscriptHistoryDay] {
-        historyClient.applyRetention(retentionMode, days)
     }
 
     func refreshModelCatalog() {

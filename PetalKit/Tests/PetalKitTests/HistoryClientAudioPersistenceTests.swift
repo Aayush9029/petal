@@ -1,92 +1,64 @@
 import AVFoundation
+import DependenciesTestSupport
 import Foundation
 import Shared
 import Testing
 @testable import HistoryClient
 
 extension HistoryFolderSuite {
-    @Suite("History audio persistence")
+    @MainActor
+    @Suite("History audio persistence", .dependencies)
     struct HistoryAudioPersistenceTests {
-        @Test
-        func historyAudioDefaultProfileExportsAACM4A() async throws {
-            let inputURL = try writeAudioFixture(durationSeconds: 6)
-            defer { try? FileManager.default.removeItem(at: inputURL) }
+        @Shared(.transcriptHistoryDays) var days
+        @Shared(.historyRetentionMode) var retentionMode
+        @Shared(.compressHistoryAudio) var compressesAudio
+        let history = HistoryClient.liveValue
 
-            let historyClient = HistoryClient.liveValue
-            let outputURL = try await persistHistoryAudio(
-                historyClient: historyClient,
-                audioURL: inputURL,
-                compressAudio: false
-            )
-            defer { try? FileManager.default.removeItem(at: outputURL) }
-
-            #expect(outputURL.pathExtension.lowercased() == "m4a")
-            let file = try AVAudioFile(forReading: outputURL)
-            #expect(file.fileFormat.streamDescription.pointee.mFormatID == kAudioFormatMPEG4AAC)
-            #expect(file.length > 0)
-        }
+        var entries: [TranscriptHistoryEntry] { days.flatMap(\.entries) }
 
         @Test
-        func historyAudioAggressiveProfileProducesSmallerFile() async throws {
-            let inputURL = try writeAudioFixture(durationSeconds: 20)
-            defer { try? FileManager.default.removeItem(at: inputURL) }
+        func compressionMakesASmallerAACFile() async throws {
+            let input = try writeAudioFixture(durationSeconds: 20)
+            defer {
+                try? FileManager.default.removeItem(at: input)
+                history.deleteAll()
+            }
 
-            let historyClient = HistoryClient.liveValue
+            var files: [URL] = []
+            for isCompressed in [false, true] {
+                $compressesAudio.withLock { $0 = isCompressed }
+                let recording = recording(audioURL: input)
+                #expect(await history.save(recording, [.verbatim("words")], nil))
+                let entry = try #require(entries.first { $0.id == recording.id })
+                files.append(try #require(history.historyAudioURL(entry.audioRelativePath)))
+            }
 
-            let standardOutputURL = try await persistHistoryAudio(
-                historyClient: historyClient,
-                audioURL: inputURL,
-                compressAudio: false
-            )
-            defer { try? FileManager.default.removeItem(at: standardOutputURL) }
-
-            let compressedOutputURL = try await persistHistoryAudio(
-                historyClient: historyClient,
-                audioURL: inputURL,
-                compressAudio: true
-            )
-            defer { try? FileManager.default.removeItem(at: compressedOutputURL) }
-
-            let standardSize = try fileSize(of: standardOutputURL)
-            let compressedSize = try fileSize(of: compressedOutputURL)
-
-            #expect(compressedSize < standardSize)
+            for file in files {
+                #expect(file.pathExtension == "m4a")
+                let audio = try AVAudioFile(forReading: file)
+                #expect(audio.fileFormat.streamDescription.pointee.mFormatID == kAudioFormatMPEG4AAC)
+                #expect(audio.length > 0)
+            }
+            #expect(try fileSize(of: files[1]) < fileSize(of: files[0]))
         }
 
         @Test
         func sessionsThatFinishInTheSameSecondKeepIndependentArtifacts() async throws {
             let input = try writeAudioFixture(durationSeconds: 2)
-            defer { try? FileManager.default.removeItem(at: input) }
-            let history = HistoryClient.liveValue
-            let timestamp = Date()
-            let modelID = UUID().uuidString
-            var days: [TranscriptHistoryDay] = []
             defer {
-                for id in days.flatMap(\.entries).map(\.id) {
-                    days = history.deleteEntry(days, id)
-                }
+                try? FileManager.default.removeItem(at: input)
+                history.deleteAll()
             }
-
+            let timestamp = Date()
             for text in ["first take", "second take"] {
-                let saved = await history.persistArtifacts(.init(
-                    audioURL: input, transcript: text, timestamp: timestamp, mode: "verbatim",
-                    modelID: modelID, retentionMode: .both
-                ))
-                let artifacts = try #require(saved)
-                days = history.appendEntry(.init(
-                    currentDays: days, transcript: text, modelID: modelID, mode: "verbatim",
-                    audioDuration: 2, transcriptionElapsed: 1, pasteResult: "copied",
-                    audioRelativePath: artifacts.audioRelativePath, transcriptRelativePath: artifacts.transcriptRelativePath,
-                    retentionMode: .both, timestamp: timestamp, sessionID: UUID()
-                ))
+                #expect(await history.save(recording(audioURL: input, timestamp: timestamp), [.verbatim(text)], nil))
             }
 
-            let entries = days.flatMap(\.entries)
             let first = try #require(entries.first { history.transcriptText($0.preferredTranscriptRelativePath) == "first take" })
             let second = try #require(entries.first { history.transcriptText($0.preferredTranscriptRelativePath) == "second take" })
             #expect(history.historyAudioURL(first.audioRelativePath) != nil)
-            days = history.deleteEntry(days, first.id)
-            #expect(days.flatMap(\.entries).map(\.id) == [second.id])
+            history.deleteEntry(first.id)
+            #expect(entries.map(\.id) == [second.id])
             #expect(history.historyAudioURL(first.audioRelativePath) == nil)
             #expect(history.transcriptText(first.preferredTranscriptRelativePath) == nil)
             #expect(history.historyAudioURL(second.audioRelativePath) != nil)
@@ -96,97 +68,106 @@ extension HistoryFolderSuite {
         @Test
         func enablingTranscriptsKeepsExistingAudioOnlyRecordingsAndTheirSharedFiles() async throws {
             let input = try writeAudioFixture(durationSeconds: 2)
-            defer { try? FileManager.default.removeItem(at: input) }
-            let history = HistoryClient.liveValue
-            let saved = await history.persistArtifacts(.init(
-                audioURL: input, transcript: "", timestamp: Date(), mode: "verbatim",
-                modelID: "fixture", retentionMode: .audio
-            ))
-            let path = try #require(saved?.audioRelativePath)
-            let audio = try #require(history.historyAudioURL(path))
-            defer { try? FileManager.default.removeItem(at: audio) }
-            let first = UUID()
-            let second = UUID()
-            var days: [TranscriptHistoryDay] = []
-            for id in [first, second] {
-                days = history.appendEntry(.init(
-                    currentDays: days, transcript: "", modelID: "fixture", mode: "verbatim",
-                    audioDuration: 2, transcriptionElapsed: 1, pasteResult: "skipped",
-                    audioRelativePath: path, transcriptRelativePath: nil,
-                    retentionMode: .audio, timestamp: Date(), sessionID: id
-                ))
+            defer {
+                try? FileManager.default.removeItem(at: input)
+                history.deleteAll()
             }
+            $retentionMode.withLock { $0 = .audio }
+            #expect(await history.save(recording(audioURL: input), [.verbatim("")], nil))
+            let first = try #require(entries.first)
+            let audio = try #require(history.historyAudioURL(first.audioRelativePath))
+            var second = first
+            second.id = UUID()
+            $days.withLock { _ = $0[0].entries.append(second) }
 
-            days = history.applyRetention(.both, days)
-            #expect(Set(days.flatMap(\.entries).map(\.id)) == [first, second])
-            days = history.deleteEntry(days, first)
-            let remaining = try #require(days.flatMap(\.entries).first)
-            #expect(remaining.id == second)
-            #expect(history.historyAudioURL(remaining.audioRelativePath) == audio)
-            #expect(history.deleteEntry(days, second).isEmpty)
-            #expect(history.historyAudioURL(path) == nil)
+            $retentionMode.withLock { $0 = .both }
+            await history.applyRetention()
+            #expect(Set(entries.map(\.id)) == [first.id, second.id])
+            history.deleteEntry(first.id)
+            #expect(entries.map(\.id) == [second.id])
+            #expect(history.historyAudioURL(second.audioRelativePath) == audio)
+            history.deleteEntry(second.id)
+            #expect(days.isEmpty)
+            #expect(!FileManager.default.fileExists(atPath: audio.path))
         }
 
         @Test
-        func historyDoesNotCapEntriesWithinADay() throws {
-            let historyClient = HistoryClient.liveValue
-            let timestamp = try #require(Calendar.current.date(from: DateComponents(year: 2024, month: 6, day: 1, hour: 12)))
-            var days: [TranscriptHistoryDay] = []
+        func transcribingAgainReplacesTheTextsAndKeepsTheAudio() async throws {
+            let input = try writeAudioFixture(durationSeconds: 2)
+            defer {
+                try? FileManager.default.removeItem(at: input)
+                history.deleteAll()
+            }
+            var recording = recording(audioURL: input)
+            recording.app = FocusedApp(app: .mail)
+            let cleaned = HistoryText(mode: "smart", text: "Clean.", pasteResult: "pasted")
+            let original = HistoryText(mode: TranscriptHistoryVariant.originalMode, text: "um clean", pasteResult: "skipped")
+            #expect(await history.save(recording, [cleaned, original], nil))
+            let before = try #require(entries.first)
 
+            #expect(await history.save(recording, [.verbatim("again")], before))
+
+            let after = try #require(entries.first)
+            #expect(entries.count == 1)
+            #expect(after.variants.ids.elements == ["verbatim"])
+            #expect(after.app == FocusedApp(app: .mail))
+            #expect(after.audioRelativePath == before.audioRelativePath)
+            #expect(history.historyAudioURL(after.audioRelativePath) != nil)
+            #expect(try storedFiles(in: "transcripts").count == 1)
+        }
+
+        @Test
+        func aSaveThatCannotFinishLeavesTheHistoryAndNoFiles() async throws {
+            let unwritable = HistoryText(mode: String(repeating: "x", count: 300), text: "raw", pasteResult: "skipped")
+            defer { history.deleteAll() }
+            $retentionMode.withLock { $0 = .transcripts }
+            let recording = recording(audioURL: URL.temporaryDirectory)
+            #expect(await history.save(recording, [.verbatim("first")], nil))
+            let saved = try #require(entries.first)
+
+            #expect(await !history.save(recording, [.verbatim("second"), unwritable], saved))
+            #expect(entries == [saved])
+            #expect(try storedFiles(in: "transcripts").count == 1)
+
+            history.deleteEntry(saved.id)
+            #expect(await !history.save(recording, [.verbatim("late")], saved))
+            #expect(days.isEmpty)
+            #expect(try storedFiles(in: "transcripts").isEmpty)
+        }
+
+        @Test
+        func historyDoesNotCapEntriesWithinADay() async throws {
+            defer { history.deleteAll() }
+            $retentionMode.withLock { $0 = .transcripts }
+            let noon = try #require(Calendar.current.date(from: DateComponents(year: 2024, month: 6, day: 1, hour: 12)))
             for index in 0 ..< 250 {
-                days = historyClient.appendEntry(
-                    AppendEntryRequest(
-                        currentDays: days,
-                        transcript: "Transcript \(index)",
-                        modelID: "test-model",
-                        mode: "verbatim",
-                        audioDuration: 1,
-                        transcriptionElapsed: 1,
-                        pasteResult: "skipped",
-                        audioRelativePath: nil,
-                        transcriptRelativePath: nil,
-                        retentionMode: .both,
-                        timestamp: timestamp.addingTimeInterval(Double(index)),
-                        sessionID: UUID()
-                    )
-                )
+                let recording = recording(audioURL: URL.temporaryDirectory, timestamp: noon.addingTimeInterval(Double(index)))
+                #expect(await history.save(recording, [.verbatim("Transcript \(index)")], nil))
             }
 
             #expect(days.count == 1)
             #expect(days.first?.entries.count == 250)
         }
+
+        private func recording(audioURL: URL, timestamp: Date = Date()) -> HistoryRecording {
+            HistoryRecording(
+                id: UUID(), audioURL: audioURL, modelID: "test-model", timestamp: timestamp,
+                duration: 2, elapsed: 1, app: nil
+            )
+        }
+
+        private func storedFiles(in folder: String) throws -> [String] {
+            try FileManager.default.contentsOfDirectory(
+                atPath: URL(filePath: history.historyDirectoryPath()).appending(path: folder).path
+            )
+        }
     }
 }
 
-private func persistHistoryAudio(
-    historyClient: HistoryClient,
-    audioURL: URL,
-    compressAudio: Bool
-) async throws -> URL {
-    guard let artifacts = await historyClient.persistArtifacts(
-        PersistArtifactsRequest(
-            audioURL: audioURL,
-            transcript: "fixture transcript",
-            timestamp: Date(),
-            mode: "verbatim",
-            modelID: "history-test-\(UUID().uuidString)",
-            retentionMode: .audio,
-            compressAudio: compressAudio,
-            persistAudio: true
-        )
-    ) else {
-        throw HistoryAudioPersistenceTestError.persistFailed
+private extension HistoryText {
+    static func verbatim(_ text: String) -> Self {
+        Self(mode: "verbatim", text: text, pasteResult: "pasted")
     }
-
-    guard let relativePath = artifacts.audioRelativePath else {
-        throw HistoryAudioPersistenceTestError.missingRelativePath
-    }
-
-    guard let outputURL = historyClient.historyAudioURL(relativePath) else {
-        throw HistoryAudioPersistenceTestError.missingOutputURL
-    }
-
-    return outputURL
 }
 
 private func writeAudioFixture(durationSeconds: Double) throws -> URL {
@@ -258,9 +239,6 @@ private func fileSize(of url: URL) throws -> Int64 {
 }
 
 private enum HistoryAudioPersistenceTestError: Error {
-    case persistFailed
-    case missingRelativePath
-    case missingOutputURL
     case invalidFormat
     case bufferCreationFailed
 }

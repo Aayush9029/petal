@@ -1,15 +1,15 @@
+import DependenciesTestSupport
 import Foundation
 import Shared
 import Testing
 @testable import HistoryClient
 
 extension HistoryFolderSuite {
-    @Suite("History entry contents")
+    @Suite("History entry contents", .dependencies)
     struct HistoryEntryContentsTests {
         @Test
         func readsTranscriptCleanupAndAudioForEachEntry() async throws {
             let historyClient = HistoryClient.liveValue
-            _ = historyClient.applyRetention(.both, [])
             let prefix = UUID().uuidString
             let original = try writeHistoryFile("transcripts/\(prefix)-original.txt", contents: "um so the plan is ready")
             let cleaned = try writeHistoryFile("transcripts/\(prefix)-smart.txt", contents: "The plan is ready.")
@@ -69,7 +69,6 @@ extension HistoryFolderSuite {
         @Test
         func loadsEveryEntryAcrossBatches() async throws {
             let historyClient = HistoryClient.liveValue
-            _ = historyClient.applyRetention(.both, [])
             let prefix = UUID().uuidString
             var files: [URL] = []
             defer {

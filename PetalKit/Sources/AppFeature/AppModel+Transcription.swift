@@ -355,43 +355,13 @@ extension AppModel {
         pasteResult: PasteResult,
         replacing entry: TranscriptHistoryEntry? = nil
     ) async -> Bool {
-        let retention = historyRetentionMode
-        guard retention.keepsHistory else { return true }
-        let compress = compressHistoryAudio
-        var variants = [(text: text, mode: mode, paste: pasteResult)]
+        var texts = [HistoryText(mode: mode, text: text, pasteResult: pasteResult.rawValue)]
         if let original {
-            variants.append((original, TranscriptHistoryVariant.originalMode, .skipped))
+            texts.append(HistoryText(
+                mode: TranscriptHistoryVariant.originalMode, text: original, pasteResult: PasteResult.skipped.rawValue
+            ))
         }
-        var staged: [PersistedArtifacts] = []
-        defer { staged.forEach(historyClient.discardArtifacts) }
-
-        for variant in variants {
-            let request = PersistArtifactsRequest(
-                audioURL: recording.audioURL, transcript: variant.text, timestamp: recording.timestamp,
-                mode: variant.mode, modelID: recording.modelID, retentionMode: retention,
-                compressAudio: compress, persistAudio: entry == nil && staged.isEmpty
-            )
-            guard let paths = await historyClient.persistArtifacts(request) else { return false }
-            staged.append(paths)
-            guard historyRetentionMode == retention else { return !historyRetentionMode.keepsHistory }
-        }
-        let committed = $transcriptHistoryDays.withLock { days in
-            if let entry, !days.contains(where: { $0.entries[id: entry.id] == entry }) { return false }
-            for (index, variant) in variants.enumerated() {
-                let paths = staged[index]
-                days = historyClient.appendEntry(AppendEntryRequest(
-                    currentDays: days, transcript: variant.text, modelID: recording.modelID, mode: variant.mode,
-                    audioDuration: recording.duration, transcriptionElapsed: recording.elapsed,
-                    pasteResult: variant.paste.rawValue, audioRelativePath: paths.audioRelativePath,
-                    transcriptRelativePath: paths.transcriptRelativePath, retentionMode: retention,
-                    timestamp: recording.timestamp, sessionID: recording.id, app: recording.app,
-                    replacesVariants: entry != nil && index == 0
-                ))
-            }
-            return true
-        }
-        if committed { staged.removeAll() }
-        return committed
+        return await historyClient.save(recording, texts, entry)
     }
 
     func postPasteFallbackNotification() async {
@@ -430,16 +400,6 @@ extension AppModel {
         case nil: 2.2
         }
     }
-}
-
-private struct HistoryRecording {
-    let id: UUID
-    let audioURL: URL
-    let modelID: String
-    let timestamp: Date
-    let duration: TimeInterval
-    let elapsed: TimeInterval
-    let app: FocusedApp?
 }
 
 private enum AudioFileOrigin {
