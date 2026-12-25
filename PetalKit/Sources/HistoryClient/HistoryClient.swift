@@ -7,106 +7,59 @@ import Shared
 
 @DependencyClient
 public struct HistoryClient: Sendable {
-    public var applyRetention: @Sendable (HistoryRetentionMode, [TranscriptHistoryDay]) -> [TranscriptHistoryDay] = { _, days in days }
-    public var appendEntry: @Sendable (AppendEntryRequest) -> [TranscriptHistoryDay] = { _ in [] }
-    public var discardArtifacts: @Sendable (PersistedArtifacts) -> Void = { _ in }
-    public var persistArtifacts: @Sendable (PersistArtifactsRequest) async -> PersistedArtifacts? = { _ in nil }
-    public var openHistoryFolder: @Sendable (HistoryRetentionMode) -> Bool = { _ in false }
+    /// Returns `false` while the recording file is still the only copy.
+    public var save: @Sendable (
+        _ recording: HistoryRecording, _ texts: [HistoryText], _ replacing: TranscriptHistoryEntry?
+    ) async -> Bool = { _, _, _ in false }
+    public var deleteEntry: @MainActor @Sendable (UUID) -> Void
+    public var deleteMediaOnly: @MainActor @Sendable () -> Void
+    public var deleteAll: @MainActor @Sendable () -> Void
+    /// Makes the saved files and the index match the retention setting.
+    public var applyRetention: @Sendable () async -> Void
+    public var openHistoryFolder: @Sendable () -> Void
     public var historyAudioURL: @Sendable (String?) -> URL? = { _ in nil }
     public var transcriptText: @Sendable (String?) -> String? = { _ in nil }
     public var entryContents: @Sendable ([TranscriptHistoryEntry]) async -> [UUID: HistoryEntryContents] = { _ in [:] }
     public var historyDirectoryPath: @Sendable () -> String = { "" }
-    public var deleteEntry: @Sendable ([TranscriptHistoryDay], UUID) -> [TranscriptHistoryDay] = { days, _ in days }
-    public var deleteMediaOnly: @Sendable ([TranscriptHistoryDay]) -> [TranscriptHistoryDay] = { days in days }
 }
 
-public struct AppendEntryRequest: Sendable {
-    public var currentDays: [TranscriptHistoryDay]
-    public var transcript: String
-    public var modelID: String
-    public var mode: String
-    public var audioDuration: Double
-    public var transcriptionElapsed: Double
-    public var pasteResult: String
-    public var audioRelativePath: String?
-    public var transcriptRelativePath: String?
-    public var retentionMode: HistoryRetentionMode
-    public var timestamp: Date
-    public var sessionID: UUID
-    public var app: FocusedApp?
-    public var replacesVariants: Bool
-
-    public init(
-        currentDays: [TranscriptHistoryDay],
-        transcript: String,
-        modelID: String,
-        mode: String,
-        audioDuration: Double,
-        transcriptionElapsed: Double,
-        pasteResult: String,
-        audioRelativePath: String?,
-        transcriptRelativePath: String?,
-        retentionMode: HistoryRetentionMode,
-        timestamp: Date,
-        sessionID: UUID,
-        app: FocusedApp? = nil,
-        replacesVariants: Bool = false
-    ) {
-        self.currentDays = currentDays
-        self.transcript = transcript
-        self.modelID = modelID
-        self.mode = mode
-        self.audioDuration = audioDuration
-        self.transcriptionElapsed = transcriptionElapsed
-        self.pasteResult = pasteResult
-        self.audioRelativePath = audioRelativePath
-        self.transcriptRelativePath = transcriptRelativePath
-        self.retentionMode = retentionMode
-        self.timestamp = timestamp
-        self.sessionID = sessionID
-        self.app = app
-        self.replacesVariants = replacesVariants
-    }
-}
-
-public struct PersistArtifactsRequest: Sendable {
+public struct HistoryRecording: Sendable {
+    public var id: UUID
     public var audioURL: URL
-    public var transcript: String
-    public var timestamp: Date
-    public var mode: String
     public var modelID: String
-    public var retentionMode: HistoryRetentionMode
-    public var compressAudio: Bool
-    public var persistAudio: Bool
+    public var timestamp: Date
+    public var duration: TimeInterval
+    public var elapsed: TimeInterval
+    public var app: FocusedApp?
 
     public init(
+        id: UUID,
         audioURL: URL,
-        transcript: String,
-        timestamp: Date,
-        mode: String,
         modelID: String,
-        retentionMode: HistoryRetentionMode,
-        compressAudio: Bool = false,
-        persistAudio: Bool = true
+        timestamp: Date,
+        duration: TimeInterval,
+        elapsed: TimeInterval,
+        app: FocusedApp?
     ) {
+        self.id = id
         self.audioURL = audioURL
-        self.transcript = transcript
-        self.timestamp = timestamp
-        self.mode = mode
         self.modelID = modelID
-        self.retentionMode = retentionMode
-        self.compressAudio = compressAudio
-        self.persistAudio = persistAudio
+        self.timestamp = timestamp
+        self.duration = duration
+        self.elapsed = elapsed
+        self.app = app
     }
 }
 
-public struct PersistedArtifacts: Sendable {
-    public var audioRelativePath: String?
-    public var transcriptRelativePath: String?
+public struct HistoryText: Equatable, Sendable {
+    public var mode: String
+    public var text: String
+    public var pasteResult: String
 
-    public init(audioRelativePath: String? = nil, transcriptRelativePath: String? = nil) {
-        self.audioRelativePath = audioRelativePath
-        self.transcriptRelativePath = transcriptRelativePath
+    public init(mode: String, text: String, pasteResult: String) {
+        self.mode = mode
+        self.text = text
+        self.pasteResult = pasteResult
     }
 }
 
@@ -114,37 +67,16 @@ extension HistoryClient: DependencyKey {
     public static var liveValue: Self {
         let runtime = HistoryRuntime()
         return Self(
-            applyRetention: { retentionMode, currentDays in
-                runtime.applyRetention(retentionMode, to: currentDays)
-            },
-            appendEntry: { request in
-                runtime.appendEntry(request)
-            },
-            discardArtifacts: { artifacts in runtime.discardArtifacts(artifacts) },
-            persistArtifacts: { request in
-                await runtime.persistArtifacts(request)
-            },
-            openHistoryFolder: { retentionMode in
-                runtime.openHistoryFolder(retentionMode: retentionMode)
-            },
-            historyAudioURL: { relativePath in
-                runtime.historyAudioURL(relativePath: relativePath)
-            },
-            transcriptText: { relativePath in
-                runtime.transcriptText(relativePath: relativePath)
-            },
-            entryContents: { entries in
-                await runtime.entryContents(entries)
-            },
-            historyDirectoryPath: {
-                runtime.historyDirectoryPath
-            },
-            deleteEntry: { days, entryID in
-                runtime.deleteEntry(id: entryID, from: days)
-            },
-            deleteMediaOnly: { days in
-                runtime.deleteMediaOnly(days: days)
-            }
+            save: { await runtime.save($0, texts: $1, replacing: $2) },
+            deleteEntry: { runtime.deleteEntry(id: $0) },
+            deleteMediaOnly: { runtime.deleteMediaOnly() },
+            deleteAll: { runtime.deleteAll() },
+            applyRetention: { await runtime.applyRetention() },
+            openHistoryFolder: { runtime.openHistoryFolder() },
+            historyAudioURL: { runtime.existingArtifact(at: $0) },
+            transcriptText: { runtime.transcriptText(relativePath: $0) },
+            entryContents: { await runtime.entryContents($0) },
+            historyDirectoryPath: { PetalPaths.history.path }
         )
     }
 }
@@ -163,117 +95,159 @@ public extension DependencyValues {
 }
 
 private struct HistoryRuntime: Sendable {
-    var historyDirectoryPath: String { PetalPaths.history.path }
+    /// Sharing saves the file after it releases its lock, so only the main actor changes this value.
+    private let days = Shared(.transcriptHistoryDays)
+    private let retentionMode = SharedReader(.historyRetentionMode)
+    private let compressesAudio = SharedReader(.compressHistoryAudio)
 
-    func applyRetention(
-        _ retentionMode: HistoryRetentionMode,
-        to currentDays: [TranscriptHistoryDay]
-    ) -> [TranscriptHistoryDay] {
-        if !retentionMode.keepsHistory {
-            try? FileManager.default.removeItem(at: PetalPaths.history)
-            return []
-        }
-        if !retentionMode.keepsAudio {
-            try? FileManager.default.removeItem(at: Self.historyMediaDirectoryURL)
-        }
-        if !retentionMode.keepsTranscripts {
-            try? FileManager.default.removeItem(at: Self.historyTranscriptsDirectoryURL)
-        }
-        ensureDataDirectories(retentionMode: retentionMode)
-        return reconciled(currentDays, retentionMode: retentionMode)
-    }
+    func save(
+        _ recording: HistoryRecording, texts: [HistoryText], replacing replaced: TranscriptHistoryEntry?
+    ) async -> Bool {
+        let retention = retentionMode.wrappedValue
+        guard retention.keepsHistory else { return true }
 
-    func appendEntry(_ request: AppendEntryRequest) -> [TranscriptHistoryDay] {
-        guard request.retentionMode.keepsHistory else { return request.currentDays }
-
-        let variant = TranscriptHistoryVariant(
-            mode: request.mode,
-            transcriptionElapsedSeconds: request.transcriptionElapsed,
-            characterCount: request.transcript.count,
-            pasteResult: request.pasteResult,
-            transcriptRelativePath: request.transcriptRelativePath
-        )
-        let day = Self.historyDayFormatter.string(from: request.timestamp)
-
-        var updatedDays = request.currentDays
-        let dayIndex = updatedDays.firstIndex { $0.day == day } ?? updatedDays.endIndex
-        if dayIndex == updatedDays.endIndex {
-            updatedDays.append(TranscriptHistoryDay(day: day))
-        }
-        let existing = updatedDays[dayIndex].entries[id: request.sessionID]
-        var variants = request.replacesVariants ? [] : existing?.variants ?? []
-        variants[id: variant.id] = variant
-        let entry = TranscriptHistoryEntry(
-            id: request.sessionID,
-            timestamp: request.timestamp,
-            modelID: request.modelID,
-            audioDurationSeconds: request.audioDuration,
-            audioRelativePath: request.audioRelativePath ?? existing?.audioRelativePath,
-            app: request.app ?? existing?.app,
-            variants: variants
-        )
-        updatedDays[dayIndex].entries[id: entry.id] = entry
-        updatedDays[dayIndex].entries.sort { $0.timestamp > $1.timestamp }
-        updatedDays.sort { $0.day > $1.day }
-        if let existing {
-            removeUnusedArtifacts(existing.artifactPaths.subtracting(entry.artifactPaths), from: updatedDays)
-        }
-        return updatedDays
-    }
-
-    func persistArtifacts(_ request: PersistArtifactsRequest) async -> PersistedArtifacts? {
-        guard request.retentionMode.keepsHistory else { return nil }
-        ensureDataDirectories(retentionMode: request.retentionMode)
-
-        let stamp = Self.historyArtifactFormatter.string(from: request.timestamp)
-        let safeModelID = request.modelID.replacingOccurrences(of: "/", with: "-")
-        let safeMode = request.mode.replacingOccurrences(of: "/", with: "-")
-        let baseName = "\(stamp)-\(safeModelID)-\(UUID().uuidString)"
-
-        let audioTarget = Self.historyMediaDirectoryURL.appending(path: "\(baseName).m4a")
-        let transcriptTarget = Self.historyTranscriptsDirectoryURL.appending(path: "\(baseName)-\(safeMode).txt")
-
-        var artifacts = PersistedArtifacts()
+        let entry = entry(for: recording, texts: texts, replacing: replaced, retention: retention)
+        let newArtifacts = entry.artifactPaths.subtracting(replaced?.artifactPaths ?? [])
         do {
-            if request.retentionMode.keepsAudio && request.persistAudio {
-                let audioCompressionProfile: HistoryAudioCompressionProfile = request.compressAudio ? .aggressive : .standard
-                try await audioCompressionProfile.encode(from: request.audioURL, to: audioTarget)
-                Self.applyProtection(to: audioTarget)
-                artifacts.audioRelativePath = "media/\(audioTarget.lastPathComponent)"
+            ensureDataDirectories(retentionMode: retention)
+            if replaced == nil, let audio = entry.audioRelativePath.flatMap(historyURL) {
+                let profile: HistoryAudioCompressionProfile = compressesAudio.wrappedValue ? .aggressive : .standard
+                try await profile.encode(from: recording.audioURL, to: audio)
+                Self.applyProtection(to: audio)
             }
-            if request.retentionMode.keepsTranscripts {
-                try request.transcript.write(to: transcriptTarget, atomically: true, encoding: .utf8)
-                Self.applyProtection(to: transcriptTarget)
-                artifacts.transcriptRelativePath = "transcripts/\(transcriptTarget.lastPathComponent)"
+            for text in texts {
+                guard let file = entry.variants[id: text.mode]?.transcriptRelativePath.flatMap(historyURL) else { continue }
+                try text.text.write(to: file, atomically: true, encoding: .utf8)
+                Self.applyProtection(to: file)
             }
-            return artifacts
         } catch {
-            try? FileManager.default.removeItem(at: audioTarget)
-            try? FileManager.default.removeItem(at: transcriptTarget)
+            removeArtifacts(newArtifacts)
             Logger(subsystem: "com.optimalapps.petal", category: "HistoryClient")
                 .error("Could not save history artifacts: \(error.localizedDescription, privacy: .public)")
-            return nil
+            return false
+        }
+
+        let isCommitted = await commit(entry, replacing: replaced, retention: retention)
+        if !isCommitted { removeArtifacts(newArtifacts) }
+        return isCommitted || !retentionMode.wrappedValue.keepsHistory
+    }
+
+    private func entry(
+        for recording: HistoryRecording,
+        texts: [HistoryText],
+        replacing replaced: TranscriptHistoryEntry?,
+        retention: HistoryRetentionMode
+    ) -> TranscriptHistoryEntry {
+        func fileNameSafe(_ text: String) -> String { text.replacingOccurrences(of: "/", with: "-") }
+        let stamp = Self.historyArtifactFormatter.string(from: recording.timestamp)
+        let name = "\(stamp)-\(fileNameSafe(recording.modelID))-\(UUID().uuidString)"
+        let audioPath: String? = if let replaced {
+            replaced.audioRelativePath
+        } else {
+            retention.keepsAudio ? "media/\(name).m4a" : nil
+        }
+        return TranscriptHistoryEntry(
+            id: recording.id,
+            timestamp: recording.timestamp,
+            modelID: recording.modelID,
+            audioDurationSeconds: recording.duration,
+            audioRelativePath: audioPath,
+            app: recording.app,
+            variants: IdentifiedArray(texts.map { text in
+                TranscriptHistoryVariant(
+                    mode: text.mode,
+                    transcriptionElapsedSeconds: recording.elapsed,
+                    characterCount: text.text.count,
+                    pasteResult: text.pasteResult,
+                    transcriptRelativePath: retention.keepsTranscripts ? "transcripts/\(name)-\(fileNameSafe(text.mode)).txt" : nil
+                )
+            }, uniquingIDsWith: { $1 })
+        )
+    }
+
+    @MainActor
+    private func commit(
+        _ entry: TranscriptHistoryEntry, replacing replaced: TranscriptHistoryEntry?, retention: HistoryRetentionMode
+    ) -> Bool {
+        guard retentionMode.wrappedValue == retention else { return false }
+        return days.withLock { days in
+            if let replaced {
+                guard let index = days.firstIndex(where: { $0.entries[id: entry.id] == replaced }) else { return false }
+                days[index].entries[id: entry.id] = entry
+                removeArtifacts(replaced.artifactPaths.subtracting(entry.artifactPaths), unusedIn: days)
+                return true
+            }
+            let day = Self.historyDayFormatter.string(from: entry.timestamp)
+            let index = days.firstIndex { $0.day == day } ?? days.endIndex
+            if index == days.endIndex { days.append(TranscriptHistoryDay(day: day)) }
+            days[index].entries[id: entry.id] = entry
+            days[index].entries.sort { $0.timestamp > $1.timestamp }
+            days.sort { $0.day > $1.day }
+            return true
         }
     }
 
-    func discardArtifacts(_ artifacts: PersistedArtifacts) {
-        for path in [artifacts.audioRelativePath, artifacts.transcriptRelativePath].compactMap({ $0 }) {
-            guard let url = historyURL(relativePath: path) else { continue }
-            try? FileManager.default.removeItem(at: url)
+    @MainActor
+    func deleteEntry(id: UUID) {
+        days.withLock { days in
+            var artifacts: Set<String> = []
+            for index in days.indices {
+                artifacts.formUnion(days[index].entries.remove(id: id)?.artifactPaths ?? [])
+            }
+            days.removeAll(where: \.entries.isEmpty)
+            removeArtifacts(artifacts, unusedIn: days)
         }
     }
 
-    func openHistoryFolder(retentionMode: HistoryRetentionMode) -> Bool {
-        guard retentionMode.keepsHistory else { return false }
+    @MainActor
+    func deleteMediaOnly() {
+        try? FileManager.default.removeItem(at: Self.historyMediaDirectoryURL)
+        days.withLock { days in
+            for dayIndex in days.indices {
+                for entryID in days[dayIndex].entries.ids {
+                    days[dayIndex].entries[id: entryID]?.audioRelativePath = nil
+                }
+            }
+        }
+    }
+
+    @MainActor
+    func deleteAll() {
+        try? FileManager.default.removeItem(at: PetalPaths.history)
+        guard !days.wrappedValue.isEmpty else { return }
+        days.withLock { $0 = [] }
+    }
+
+    @concurrent
+    func applyRetention() async {
+        let retention = retentionMode.wrappedValue
+        guard retention.keepsHistory else { return await deleteAll() }
+        if !retention.keepsAudio {
+            try? FileManager.default.removeItem(at: Self.historyMediaDirectoryURL)
+        }
+        if !retention.keepsTranscripts {
+            try? FileManager.default.removeItem(at: Self.historyTranscriptsDirectoryURL)
+        }
+        ensureDataDirectories(retentionMode: retention)
+
+        let current = days.wrappedValue
+        let kept = reconciled(current, retentionMode: retention)
+        guard kept != current else { return }
+        let isApplied = await MainActor.run {
+            guard days.wrappedValue == current else { return false }
+            days.withLock { $0 = kept }
+            return true
+        }
+        if !isApplied { await applyRetention() }
+    }
+
+    func openHistoryFolder() {
+        let retention = retentionMode.wrappedValue
+        guard retention.keepsHistory else { return }
         if !FileManager.default.fileExists(atPath: PetalPaths.history.path) {
-            ensureDataDirectories(retentionMode: retentionMode)
+            ensureDataDirectories(retentionMode: retention)
         }
         NSWorkspace.shared.open(PetalPaths.history)
-        return true
-    }
-
-    func historyAudioURL(relativePath: String?) -> URL? {
-        existingArtifact(at: relativePath)
     }
 
     func transcriptText(relativePath: String?) -> String? {
@@ -305,44 +279,14 @@ private struct HistoryRuntime: Sendable {
         HistoryEntryContents(
             transcript: transcriptText(relativePath: entry.transcriptVariant?.transcriptRelativePath) ?? "",
             cleanup: entry.cleanupVariant.flatMap { transcriptText(relativePath: $0.transcriptRelativePath) },
-            audioURL: historyAudioURL(relativePath: entry.audioRelativePath)
+            audioURL: existingArtifact(at: entry.audioRelativePath)
         )
     }
 
-    func deleteMediaOnly(days: [TranscriptHistoryDay]) -> [TranscriptHistoryDay] {
-        try? FileManager.default.removeItem(at: Self.historyMediaDirectoryURL)
-        var updatedDays = days
-        for dayIndex in updatedDays.indices {
-            for entryID in updatedDays[dayIndex].entries.ids {
-                updatedDays[dayIndex].entries[id: entryID]?.audioRelativePath = nil
-            }
-        }
-        return updatedDays
-    }
-
-    func deleteEntry(id entryID: UUID, from days: [TranscriptHistoryDay]) -> [TranscriptHistoryDay] {
-        var removedPaths = Set<String>()
-        let updatedDays = days.compactMap { day -> TranscriptHistoryDay? in
-            var day = day
-            if let removed = day.entries.remove(id: entryID) {
-                removedPaths.formUnion(removed.artifactPaths)
-            }
-            return day.entries.isEmpty ? nil : day
-        }
-        removeUnusedArtifacts(removedPaths, from: updatedDays)
-        return updatedDays.sorted { $0.day > $1.day }
-    }
-
-    private func removeUnusedArtifacts(_ paths: Set<String>, from remainingDays: [TranscriptHistoryDay]) {
+    private func removeArtifacts(_ paths: Set<String>, unusedIn remainingDays: [TranscriptHistoryDay] = []) {
         guard !paths.isEmpty else { return }
-        var unused = paths
-        for day in remainingDays {
-            for entry in day.entries {
-                unused.subtract(entry.artifactPaths)
-            }
-        }
-        for path in unused {
-            guard let url = historyURL(relativePath: path) else { continue }
+        let used = remainingDays.lazy.flatMap(\.entries).reduce(into: Set<String>()) { $0.formUnion($1.artifactPaths) }
+        for url in paths.subtracting(used).compactMap(historyURL) {
             try? FileManager.default.removeItem(at: url)
         }
     }
@@ -385,13 +329,13 @@ private struct HistoryRuntime: Sendable {
         .sorted { $0.day > $1.day }
     }
 
-    private func existingArtifact(at relativePath: String?) -> URL? {
-        guard let relativePath, let url = historyURL(relativePath: relativePath),
+    func existingArtifact(at relativePath: String?) -> URL? {
+        guard let relativePath, let url = historyURL(relativePath),
               FileManager.default.fileExists(atPath: url.path) else { return nil }
         return url
     }
 
-    private func historyURL(relativePath: String) -> URL? {
+    private func historyURL(_ relativePath: String) -> URL? {
         let candidate = PetalPaths.history.appending(path: relativePath).standardizedFileURL
         let base = PetalPaths.history.standardizedFileURL
         guard candidate.path.hasPrefix(base.path + "/") else { return nil }

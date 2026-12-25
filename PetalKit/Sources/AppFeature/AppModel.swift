@@ -46,7 +46,6 @@ public final class AppModel {
     @ObservationIgnored @Shared(.smartPrompt) var smartPrompt
     @ObservationIgnored @Shared(.cleanupModel) var cleanupModel: CleanupModel
     @ObservationIgnored @Shared(.cleanupMinimumWords) var cleanupMinimumWords: CleanupMinimumWords
-    @ObservationIgnored @Shared(.compressHistoryAudio) var compressHistoryAudio
     @ObservationIgnored @Shared(.historyRetentionMode) var historyRetentionMode: HistoryRetentionMode
     @ObservationIgnored @Shared(.pushToTalkThreshold) var pushToTalkThreshold: PushToTalkThreshold
     @ObservationIgnored @Shared(.shortcutActivation) var shortcutActivation: ShortcutActivation
@@ -108,7 +107,7 @@ public final class AppModel {
     @ObservationIgnored @Dependency(\.systemContextClient) var systemContextClient
     @ObservationIgnored @Dependency(\.analyticsClient) var analyticsClient
 
-    @ObservationIgnored let isPreviewMode: Bool
+    @ObservationIgnored private let isPreviewMode: Bool
 
     @ObservationIgnored var didBootstrap = false
     @ObservationIgnored var recordingShortcut: RecordingShortcut = .idle
@@ -152,11 +151,6 @@ public final class AppModel {
         self.isPreviewMode = isPreviewMode
         modelDownloadViewModel = ModelDownloadModel()
         router = RouterModel(cloud: cloudCleanup)
-
-        if isPreviewMode {
-            microphonePermissionState = .authorized
-            accessibilityAuthorized = true
-        }
     }
 
     var selectedModelOption: ModelOption? {
@@ -205,8 +199,7 @@ public final class AppModel {
     }
 
     public var isIdle: Bool {
-        sessionState == .idle && menuBarIconState == .idle
-            && !isRecordingLifecycleBusy
+        menuBarIconState == .idle && !isRecordingLifecycleBusy
     }
 
     var recentTranscriptHistoryEntries: [TranscriptHistoryEntry] {
@@ -222,11 +215,7 @@ public final class AppModel {
         modelDownloadViewModel.selectedModelChanged()
         prepareAudioCapture()
         estimatedTranscriptionRTF = defaultTranscriptionRTF(for: selectedModelOption)
-        let normalizedMode = normalizedTranscriptionMode(transcriptionMode)
-        if transcriptionMode != normalizedMode {
-            $transcriptionMode.withLock { $0 = normalizedMode }
-        }
-        guard hasCompletedSetup, isSelectedModelDownloaded, !isRecordingLifecycleBusy, sessionState != .recording else { return }
+        guard hasCompletedSetup, isSelectedModelDownloaded, !isRecordingLifecycleBusy else { return }
         scheduleWarmup()
     }
 
@@ -242,14 +231,12 @@ public final class AppModel {
     }
 
     func changeModelButtonTapped() {
-        if isPreviewMode { return }
         beginOnboardingFlow()
         showOnboardingWindow()
     }
 
     /// Without a tab, an open Settings window keeps the tab it shows.
     public func openSettingsWindow(tab: SettingsTab? = nil) {
-        if isPreviewMode { return }
         showSettings(self, tab)
     }
 
@@ -272,7 +259,7 @@ public final class AppModel {
             refreshModelCatalog()
             guard option == selectedModelOption else { return }
             expandFromMiniDownload()
-            if hasCompletedSetup, !isRecordingLifecycleBusy, sessionState != .recording { scheduleWarmup() }
+            if hasCompletedSetup, !isRecordingLifecycleBusy { scheduleWarmup() }
         }
         listenForShortcutEvents()
         listenForAudioInterruptions()
@@ -280,7 +267,7 @@ public final class AppModel {
         listenForPasteLastTranscriptionShortcut()
         registerKeyboardMonitor()
         startPermissionMonitoring()
-        Task { await bootstrapHistory() }
+        Task { await historyClient.applyRetention() }
         Task { await cleanupDownload.updateIfOutdated() }
 
         logClient.debug("AppModel", "App did launch. setupCompleted=\(self.hasCompletedSetup), modelDownloaded=\(self.isSelectedModelDownloaded)")
@@ -314,51 +301,40 @@ public final class AppModel {
     }
 
     func microphonePermissionButtonTapped() async {
-        if isPreviewMode {
-            microphonePermissionState = .authorized
-            return
-        }
-
         let granted = await permissionsClient.requestMicrophonePermission()
         await refreshPermissionStatusAsync()
         logClient.debug("AppModel", "Microphone permission request resolved. granted=\(granted), authorized=\(self.microphoneAuthorized)")
 
         guard !granted, !microphoneAuthorized else { return }
-
-        if microphonePermissionState == .denied {
-            await permissionsClient.openMicrophonePrivacySettings()
-        }
+        await permissionsClient.openMicrophonePrivacySettings()
     }
 
     func accessibilityPermissionButtonTapped() {
-        if isPreviewMode {
-            accessibilityAuthorized = true
-            menuTransientMessage = nil
-            return
-        }
-
         Task {
-            _ = await permissionsClient.requestAccessibilityPermission()
-            await refreshPermissionStatusAsync()
-            logClient.debug("AppModel", "Accessibility request ended. authorized=\(self.accessibilityAuthorized)")
-
+            await requestAccessibilityPermission()
             if !accessibilityAuthorized {
                 menuTransientMessage = "Turn on Accessibility access"
             }
         }
     }
 
+    func requestAccessibilityPermission() async {
+        _ = await permissionsClient.requestAccessibilityPermission()
+        await refreshPermissionStatusAsync()
+        logClient.debug("AppModel", "Accessibility request ended. authorized=\(self.accessibilityAuthorized)")
+    }
+
     func copyTranscriptHistoryButtonTapped(_ entryID: UUID) {
-        guard let entry = transcriptHistoryDays.lazy.compactMap({ $0.entries[id: entryID] }).first else { return }
-        guard let transcript = historyClient.transcriptText(entry.preferredTranscriptRelativePath) else { return }
+        guard let entry = transcriptHistoryDays.lazy.compactMap({ $0.entries[id: entryID] }).first,
+              let transcript = historyClient.transcriptText(entry.preferredTranscriptRelativePath)
+        else { return }
         guard transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false else { return }
         pasteClient.copy(transcript)
         menuTransientMessage = nil
     }
 
     func deleteTranscriptHistoryButtonTapped(_ entryID: UUID) {
-        let updatedDays = historyClient.deleteEntry(transcriptHistoryDays, entryID)
-        $transcriptHistoryDays.withLock { $0 = updatedDays }
+        historyClient.deleteEntry(entryID)
         menuTransientMessage = nil
     }
 
@@ -374,22 +350,6 @@ public final class AppModel {
         case .petalW1: localCleanupClient.isDownloaded()
         case .cloud: cloudCleanup.configuration != nil
         }
-    }
-
-    func bootstrapHistory() async {
-        let days = transcriptHistoryDays
-        let healed = await Self.bootstrapHistory(days, retentionMode: historyRetentionMode, historyClient: historyClient)
-        guard healed != days, transcriptHistoryDays == days else { return }
-        $transcriptHistoryDays.withLock { $0 = healed }
-    }
-
-    @concurrent
-    nonisolated static func bootstrapHistory(
-        _ days: [TranscriptHistoryDay],
-        retentionMode: HistoryRetentionMode,
-        historyClient: HistoryClient
-    ) async -> [TranscriptHistoryDay] {
-        historyClient.applyRetention(retentionMode, days)
     }
 
     func refreshModelCatalog() {
@@ -480,7 +440,6 @@ public final class AppModel {
     }
 
     func showOnboardingWindow() {
-        if isPreviewMode { return }
         guard let onboardingModel else { return }
 
         Task {
@@ -494,7 +453,6 @@ public final class AppModel {
     }
 
     func refreshPermissionStatusAsync() async {
-        if isPreviewMode { return }
         // An equal value still notifies observers, so each property is written only when it changes.
         let microphoneState = await permissionsClient.microphonePermissionState()
         if microphonePermissionState != microphoneState {
@@ -508,7 +466,7 @@ public final class AppModel {
     }
 
     func prepareAudioCapture() {
-        guard !isPreviewMode, microphoneAuthorized else { return }
+        guard microphoneAuthorized else { return }
         audioClient.warmup(selectedModelOption?.supportsStreamingTranscription ?? false)
     }
 
@@ -526,7 +484,6 @@ public final class AppModel {
     }
 
     func warmModelTask(_ selectedModelOption: ModelOption) async {
-        if isPreviewMode { return }
         logClient.debug("AppModel", "Warming model: \(selectedModelOption.rawValue)")
 
         do {
@@ -640,9 +597,18 @@ extension AppModel {
         withDependencies {
             $0.defaultAppStorage = UserDefaults(suiteName: UUID().uuidString)!
             $0.defaultFileStorage = .inMemory
+            $0.audioClient = .testValue
+            $0.pasteShortcut = .testValue
+            $0.permissionsClient = .testValue
+            $0.shortcutClient = .testValue
+            $0.transcriptionClient.prepareModelIfNeeded = { _ in }
+            $0.transcriptionClient.unloadModel = {}
+            $0.windowClient = .testValue
         } operation: {
-            let model = AppModel(isPreviewMode: true)
+            let model = AppModel(isPreviewMode: true, showSettings: { _, _ in })
             model.$hasCompletedSetup.withLock { $0 = true }
+            model.microphonePermissionState = .authorized
+            model.accessibilityAuthorized = true
             configure(model)
             return model
         }

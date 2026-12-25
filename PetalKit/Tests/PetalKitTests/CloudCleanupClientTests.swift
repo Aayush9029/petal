@@ -283,28 +283,6 @@ struct CloudCleanupRequestTests {
         expectNoDifference(Fixtures.userMessage(in: body), ["role": "user", "content": "<transcript>\nhi\n</transcript>"])
     }
 
-    @Test(arguments: [CloudProvider.openAI, .anthropic, .openRouter])
-    func aRejectedScreenshotIsDroppedOnce(provider: CloudProvider) throws {
-        let configuration = Fixtures.configuration(provider, model: "model", tools: [.screen])
-        var api = CloudCleanupRuntime.api(for: configuration, system: "System.", transcript: "hi", screenshot: Fixtures.screenshot)
-
-        let retries = [
-            api.adapt(to: .http(status: 400, message: "max_tokens: too large")),
-            api.adapt(to: .http(status: 500, message: "Image service is down.")),
-            api.adapt(to: .http(status: 400, message: "This model does not support image input.")),
-            api.adapt(to: .http(status: 400, message: "This model does not support image input.")),
-        ]
-
-        #expect(retries == [false, false, true, false])
-        expectNoDifference(
-            Fixtures.userMessage(in: try Fixtures.body(api.request())),
-            ["role": "user", "content": "<transcript>\nhi\n</transcript>"]
-        )
-    }
-}
-
-@Suite
-struct CloudCleanupResponseTests {
     @Test
     func openAIPrefersFinalAnswerOverCommentary() throws {
         var api = OpenAIResponsesAPI(configuration: Fixtures.configuration(.openAI, model: "gpt-6-luna"), system: "System.", transcript: "hi")
@@ -760,6 +738,39 @@ struct CloudCleanupRuntimeTests {
         #expect(try Fixtures.body(transport.requests.value[0])["messages"]?[1]?["content"] == "<transcript>\nhi\n</transcript>")
     }
 
+    @Test(
+        .dependencies { $0.systemContextClient.screenshot = { Fixtures.screenshot } },
+        arguments: [CloudProvider.openAI, .anthropic, .openRouter]
+    )
+    func aRejectedScreenshotIsDroppedOnce(provider: CloudProvider) async throws {
+        let rejection: (Int, JSONValue) = (400, ["error": ["message": "This model does not support image input."]])
+        let transport = FakeTransport([rejection, rejection])
+        let runtime = CloudCleanupRuntime(send: transport.send)
+
+        await #expect(throws: CloudCleanupError.http(status: 400, message: "This model does not support image input.")) {
+            try await runtime.clean("hi", configuration: Fixtures.configuration(provider, model: "model", tools: [.screen]))
+        }
+
+        #expect(transport.requests.value.count == 2)
+        expectNoDifference(
+            Fixtures.userMessage(in: try Fixtures.body(transport.requests.value[1])),
+            ["role": "user", "content": "<transcript>\nhi\n</transcript>"]
+        )
+    }
+
+    @Test(
+        .dependencies { $0.systemContextClient.screenshot = { Fixtures.screenshot } },
+        arguments: [(500, "Image service is down."), (400, "max_tokens: too large")]
+    )
+    func aFailureThatDoesNotRejectTheScreenshotIsNotRetried(status: Int, message: String) async throws {
+        let transport = FakeTransport([(status, ["error": ["message": .string(message)]])])
+        let runtime = CloudCleanupRuntime(send: transport.send)
+
+        await #expect(throws: CloudCleanupError.http(status: status, message: message)) {
+            try await runtime.clean("hi", configuration: Fixtures.configuration(.openAI, model: "model", tools: [.screen]))
+        }
+    }
+
     @Test(.dependencies {
         $0.systemContextClient.screenshot = { Fixtures.screenshot }
     })
@@ -813,7 +824,6 @@ struct CloudCleanupRuntimeTests {
         await #expect(throws: CloudCleanupError.http(status: 401, message: "Incorrect API key provided.")) {
             try await runtime.clean("hi", configuration: Fixtures.configuration(.openAI, model: "gpt-6-luna"))
         }
-        #expect(CloudCleanupError.http(status: 401, message: nil).isAuthenticationFailure)
     }
 
     @Test

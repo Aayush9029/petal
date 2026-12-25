@@ -5,9 +5,9 @@ import SwiftUI
 
 struct HistoryPane: View {
     @Bindable var viewModel: SettingsViewModel
+    @State private var readyCleanupModels: Set<CleanupModel> = []
 
     var body: some View {
-        let readyCleanupModels = viewModel.readyCleanupModels
         let days = viewModel.history.historyDays(matching: viewModel.historySearchText)
         ZStack(alignment: .bottom) {
             VStack(alignment: .leading, spacing: 0) {
@@ -36,7 +36,6 @@ struct HistoryPane: View {
                                                 Task { await viewModel.reprocessHistoryEntry(entry, cleansUp: true) }
                                             },
                                             onDelete: {
-                                                viewModel.historyPlayback.historyEntryDeleted(entry.id)
                                                 viewModel.deleteHistoryEntry(entry)
                                             }
                                         )
@@ -65,6 +64,8 @@ struct HistoryPane: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { SettingsBackdrop() }
         .task {
+            // The check reads the Keychain, so it runs once and not for each search keystroke.
+            readyCleanupModels = viewModel.readyCleanupModels
             await viewModel.history.historyTask()
         }
     }

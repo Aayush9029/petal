@@ -26,11 +26,7 @@ enum HistoryAudioCompressionProfile: Sendable {
     ) async throws {
         let asset = AVURLAsset(url: source)
         guard let track = try await asset.loadTracks(withMediaType: .audio).first else {
-            throw NSError(
-                domain: "HistoryClient",
-                code: 2,
-                userInfo: [NSLocalizedDescriptionKey: "No audio track found for history export"]
-            )
+            throw HistoryExportError(errorDescription: "No audio track found for history export")
         }
 
         let reader = try AVAssetReader(asset: asset)
@@ -46,11 +42,7 @@ enum HistoryAudioCompressionProfile: Sendable {
         )
         readerOutput.alwaysCopiesSampleData = false
         guard reader.canAdd(readerOutput) else {
-            throw NSError(
-                domain: "HistoryClient",
-                code: 2,
-                userInfo: [NSLocalizedDescriptionKey: "Cannot add audio track output for history export"]
-            )
+            throw HistoryExportError(errorDescription: "Cannot add audio track output for history export")
         }
         reader.add(readerOutput)
 
@@ -67,28 +59,16 @@ enum HistoryAudioCompressionProfile: Sendable {
         writerInput.expectsMediaDataInRealTime = false
 
         guard writer.canAdd(writerInput) else {
-            throw NSError(
-                domain: "HistoryClient",
-                code: 2,
-                userInfo: [NSLocalizedDescriptionKey: "Cannot add audio writer input for history export"]
-            )
+            throw HistoryExportError(errorDescription: "Cannot add audio writer input for history export")
         }
         writer.add(writerInput)
 
         guard writer.startWriting() else {
-            throw writer.error ?? NSError(
-                domain: "HistoryClient",
-                code: 2,
-                userInfo: [NSLocalizedDescriptionKey: "Unable to start history audio writer"]
-            )
+            throw writer.error ?? HistoryExportError(errorDescription: "Unable to start history audio writer")
         }
         guard reader.startReading() else {
             writer.cancelWriting()
-            throw reader.error ?? NSError(
-                domain: "HistoryClient",
-                code: 2,
-                userInfo: [NSLocalizedDescriptionKey: "Unable to start history audio reader"]
-            )
+            throw reader.error ?? HistoryExportError(errorDescription: "Unable to start history audio reader")
         }
 
         writer.startSession(atSourceTime: .zero)
@@ -103,31 +83,23 @@ enum HistoryAudioCompressionProfile: Sendable {
             guard writerInput.append(sampleBuffer) else {
                 reader.cancelReading()
                 writer.cancelWriting()
-                throw writer.error ?? reader.error ?? NSError(
-                    domain: "HistoryClient",
-                    code: 2,
-                    userInfo: [NSLocalizedDescriptionKey: "Failed appending sample buffer during history export"]
-                )
+                throw writer.error ?? reader.error ?? HistoryExportError(errorDescription: "Failed appending sample buffer during history export")
             }
         }
 
         if reader.status == .failed {
             writer.cancelWriting()
-            throw reader.error ?? NSError(
-                domain: "HistoryClient",
-                code: 2,
-                userInfo: [NSLocalizedDescriptionKey: "History audio reader failed during export"]
-            )
+            throw reader.error ?? HistoryExportError(errorDescription: "History audio reader failed during export")
         }
 
         writerInput.markAsFinished()
         await writer.finishWriting()
         if writer.status != .completed {
-            throw writer.error ?? NSError(
-                domain: "HistoryClient",
-                code: 2,
-                userInfo: [NSLocalizedDescriptionKey: "History audio writer failed during export"]
-            )
+            throw writer.error ?? HistoryExportError(errorDescription: "History audio writer failed during export")
         }
     }
+}
+
+private struct HistoryExportError: LocalizedError {
+    let errorDescription: String?
 }

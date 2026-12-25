@@ -5,14 +5,10 @@ struct ChatCompletionsAPI: CloudChatAPI {
     static let openRouterEndpoint = URL(string: "https://openrouter.ai/api/v1/chat/completions")!
 
     var configuration: CloudCleanupConfiguration
-    var transcript: String
-    var screenshot: Data?
     var messages: [JSONValue]
 
     init(configuration: CloudCleanupConfiguration, system: String, transcript: String, screenshot: Data? = nil) {
         self.configuration = configuration
-        self.transcript = transcript
-        self.screenshot = screenshot
         messages = [
             ["role": "system", "content": .string(system)],
             Self.userMessage(transcript, screenshot: screenshot),
@@ -126,13 +122,6 @@ struct ChatCompletionsAPI: CloudChatAPI {
         return (content?.arrayValue ?? [])
             .compactMap { $0["text"]?.stringValue }
             .joined()
-    }
-
-    mutating func adapt(to error: CloudCleanupError) -> Bool {
-        guard screenshot != nil, error.rejectsImages else { return false }
-        screenshot = nil
-        messages[1] = Self.userMessage(transcript, screenshot: nil)
-        return true
     }
 
     mutating func appendToolResults(_ results: [CloudToolResult]) {

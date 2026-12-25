@@ -1,7 +1,6 @@
 import Foundation
 import Shared
 import Testing
-@testable import HistoryClient
 
 @Test(arguments: [
     ("github.com", "github.com"),
@@ -73,29 +72,6 @@ func historyEntriesRememberTheirApp() throws {
 
     let legacy = #"{"id":"\#(UUID().uuidString)","timestamp":0,"modelID":"m","variants":[]}"#
     #expect(try JSONDecoder().decode(TranscriptHistoryEntry.self, from: Data(legacy.utf8)).app == nil)
-}
-
-@Test
-func transcribingAgainReplacesStaleVariantsAndKeepsTheApp() {
-    let historyClient = HistoryClient.liveValue
-    let sessionID = UUID()
-    let timestamp = Date()
-    func request(_ days: [TranscriptHistoryDay], mode: String, path: String, app: FocusedApp? = nil, replaces: Bool = false) -> AppendEntryRequest {
-        AppendEntryRequest(
-            currentDays: days, transcript: "text", modelID: "m", mode: mode, audioDuration: 1, transcriptionElapsed: 1,
-            pasteResult: "pasted", audioRelativePath: nil, transcriptRelativePath: "transcripts/missing-\(sessionID)-\(path).txt",
-            retentionMode: .both, timestamp: timestamp, sessionID: sessionID, app: app, replacesVariants: replaces
-        )
-    }
-
-    var days = historyClient.appendEntry(request([], mode: "smart", path: "smart", app: FocusedApp(app: .mail)))
-    days = historyClient.appendEntry(request(days, mode: "original", path: "original"))
-    days = historyClient.appendEntry(request(days, mode: "verbatim", path: "verbatim", replaces: true))
-
-    let entry = days.first?.entries[id: sessionID]
-    #expect(entry?.variants.ids.elements == ["verbatim"])
-    #expect(entry?.app == FocusedApp(app: .mail))
-    #expect(entry?.cleanupVariant == nil)
 }
 
 @Test

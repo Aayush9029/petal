@@ -157,6 +157,7 @@ public final class SettingsViewModel {
     @ObservationIgnored @Dependency(\.audioClient) private var audioClient
     @ObservationIgnored @Dependency(\.pasteClient) private var pasteClient
     @ObservationIgnored @Dependency(\.foundationModelClient) private var foundationModelClient
+    @ObservationIgnored @Dependency(\.historyClient) private var historyClient
     @ObservationIgnored @Dependency(\.logClient) private var logClient
 
     public init(appModel: AppModel) {
@@ -210,7 +211,7 @@ public final class SettingsViewModel {
     }
 
     public func reprocessHistoryEntry(_ entry: TranscriptHistoryEntry, cleansUp: Bool) async {
-        guard appModel.historyClient.historyAudioURL(entry.audioRelativePath) != nil else {
+        guard historyClient.historyAudioURL(entry.audioRelativePath) != nil else {
             permissionMessage = "The original recording is no longer available."
             return
         }
@@ -221,17 +222,14 @@ public final class SettingsViewModel {
     }
 
     public func grantMicrophonePermissionButtonTapped() async {
-        let granted = await permissionsClient.requestMicrophonePermission()
-        await appModel.refreshPermissionStatusAsync()
-        if !granted {
+        await appModel.microphonePermissionButtonTapped()
+        if !microphoneAuthorized {
             permissionMessage = "Open System Settings to grant microphone access."
-            await permissionsClient.openMicrophonePrivacySettings()
         }
     }
 
     public func grantAccessibilityPermissionButtonTapped() async {
-        _ = await permissionsClient.requestAccessibilityPermission()
-        await appModel.refreshPermissionStatusAsync()
+        await appModel.requestAccessibilityPermission()
         if !accessibilityAuthorized {
             permissionMessage = "Open System Settings to grant accessibility access."
         }
@@ -310,10 +308,6 @@ public final class SettingsViewModel {
             $fileTranscriptionModelID.withLock { $0 = "" }
         }
         appModel.refreshModelCatalog()
-
-        if selectedModelID == option.rawValue {
-            ensureReadySelectedModel(excluding: option)
-        }
     }
 
     private func ensureReadySelectedModel(excluding excludedOption: ModelOption) {
@@ -336,6 +330,7 @@ public final class SettingsViewModel {
     }
 
     public func deleteHistoryEntry(_ entry: TranscriptHistoryEntry) {
+        historyPlayback.historyEntryDeleted(entry.id)
         appModel.deleteTranscriptHistoryButtonTapped(entry.id)
     }
 

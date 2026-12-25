@@ -44,8 +44,7 @@ struct AppFeatureRecordingTests {
                 capturedModels.withLock { $0.append(option) }
                 return ""
             }
-            $0.historyClient.persistArtifacts = { _ in nil }
-            $0.historyClient.appendEntry = { $0.currentDays }
+            $0.historyClient.save = { _, _, _ in false }
         }
 
         let pressing = Task { await model.pushToTalkKeyDown(at: pressTime) }
@@ -844,8 +843,7 @@ struct AppFeatureRecordingTests {
             $0.systemContextClient.focusedApp = { nil }
             $0.transcriptionClient.audioDurationSeconds = { _ in 1 }
             $0.transcriptionClient.transcribe = { _, _, _ in "" }
-            $0.historyClient.persistArtifacts = { _ in nil }
-            $0.historyClient.appendEntry = { $0.currentDays }
+            $0.historyClient.save = { _, _, _ in false }
             configure(&$0)
         }
     }
@@ -861,9 +859,9 @@ struct AppFeatureRecordingTests {
                 log.append("transcribe")
                 return ""
             }
-            $0.historyClient.persistArtifacts = { _ in
+            $0.historyClient.save = { _, _, _ in
                 log.append("history")
-                return nil
+                return false
             }
             $0.playbackDuckingClient.stopDucking = { log.append("unduck") }
             $0.floatingCapsuleClient.showError = { _ in log.append("error") }
@@ -898,8 +896,7 @@ struct AppFeatureRecordingTests {
                 transcribed.withLock { $0 += 1 }
                 return ""
             }
-            $0.historyClient.persistArtifacts = { _ in nil }
-            $0.historyClient.appendEntry = { $0.currentDays }
+            $0.historyClient.save = { _, _, _ in false }
         }
         await model.pushToTalkKeyDown(at: pressTime)
         await model.pushToTalkKeyUp(at: pressTime.addingTimeInterval(0.1))

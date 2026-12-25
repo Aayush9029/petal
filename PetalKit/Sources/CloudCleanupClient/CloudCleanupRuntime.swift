@@ -15,7 +15,7 @@ struct CloudCleanupRuntime: Sendable {
         @Dependency(\.systemContextClient) var context
         @Dependency(\.timeZone) var timeZone
         @Dependency(\.locale) var locale
-        let screenshot = configuration.tools.contains(.screen) ? await context.screenshot() : nil
+        var screenshot = configuration.tools.contains(.screen) ? await context.screenshot() : nil
         let used = CloudCleanupPrompt.usedVariables(in: configuration.systemPrompt)
         let variables = CloudCleanupPrompt.variables(
             timeZone: timeZone,
@@ -30,7 +30,16 @@ struct CloudCleanupRuntime: Sendable {
         var toolCalls: [String] = []
 
         for requestNumber in 1 ... Self.maxRequests {
-            guard let response = try await nextResponse(&api, provider: configuration.connection.provider) else { continue }
+            let response: JSONValue?
+            do {
+                response = try await nextResponse(&api, provider: configuration.connection.provider)
+            } catch let error as CloudCleanupError where screenshot != nil && error.rejectsImages {
+                screenshot = nil
+                toolCalls = []
+                api = Self.api(for: configuration, system: system, transcript: transcript)
+                continue
+            }
+            guard let response else { continue }
             switch try api.receive(response) {
             case let .finished(text, model):
                 let cleaned = CloudOutputSanitizer.clean(text)

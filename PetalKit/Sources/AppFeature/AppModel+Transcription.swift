@@ -87,7 +87,7 @@ extension AppModel {
             let cleanup = origin.requestsCleanup ? readyCleanupModel(for: route) : nil
             let text = await refine(transcript, using: cleanup, prompt: route?.prompt, sessionID: sessionID)
 
-            let hasSpeech = !transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            let hasSpeech = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             let history = HistoryRecording(
                 id: sessionID, audioURL: audioURL, modelID: model.rawValue,
                 timestamp: origin.historyEntry?.timestamp ?? started,
@@ -157,7 +157,6 @@ extension AppModel {
             await playbackDuckingClient.stopDucking()
 
             let mode = normalizedTranscriptionMode(transcriptionMode, model: model)
-            if transcriptionMode != mode { $transcriptionMode.withLock { $0 = mode } }
             let stream = streamingTask
             streamingTask = nil
             let transcriptionStart = now
@@ -338,9 +337,8 @@ extension AppModel {
         return false
     }
 
-    func normalizedTranscriptionMode(_ mode: TranscriptionMode, model: ModelOption? = nil) -> TranscriptionMode {
-        guard let option = model ?? selectedModelOption else { return mode }
-        return option.supportsTranscriptionMode(mode) ? mode : .verbatim
+    private func normalizedTranscriptionMode(_ mode: TranscriptionMode, model: ModelOption) -> TranscriptionMode {
+        model.supportsTranscriptionMode(mode) ? mode : .verbatim
     }
 
     private func refine(
@@ -354,9 +352,7 @@ extension AppModel {
                 return transcript
             case .appleIntelligence:
                 guard !FillerWords.isFillerOnly(transcript) else { return "" }
-                let text = try await foundationModelClient.refine(transcript, prompt ?? smartPrompt)
-                // The Apple framework can return an empty result when generation fails.
-                return text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? transcript : text
+                return try await foundationModelClient.refine(transcript, prompt ?? smartPrompt)
             case .petalW1:
                 return try await localCleanupClient.clean(transcript)
             case .cloud:
@@ -381,43 +377,13 @@ extension AppModel {
         pasteResult: PasteResult,
         replacing entry: TranscriptHistoryEntry? = nil
     ) async -> Bool {
-        let retention = historyRetentionMode
-        guard retention.keepsHistory else { return true }
-        let compress = compressHistoryAudio
-        var variants = [(text: text, mode: mode, paste: pasteResult)]
+        var texts = [HistoryText(mode: mode, text: text, pasteResult: pasteResult.rawValue)]
         if let original {
-            variants.append((original, TranscriptHistoryVariant.originalMode, .skipped))
+            texts.append(HistoryText(
+                mode: TranscriptHistoryVariant.originalMode, text: original, pasteResult: PasteResult.skipped.rawValue
+            ))
         }
-        var staged: [PersistedArtifacts] = []
-        defer { staged.forEach(historyClient.discardArtifacts) }
-
-        for variant in variants {
-            let request = PersistArtifactsRequest(
-                audioURL: recording.audioURL, transcript: variant.text, timestamp: recording.timestamp,
-                mode: variant.mode, modelID: recording.modelID, retentionMode: retention,
-                compressAudio: compress, persistAudio: entry == nil && staged.isEmpty
-            )
-            guard let paths = await historyClient.persistArtifacts(request) else { return false }
-            staged.append(paths)
-            guard historyRetentionMode == retention else { return !historyRetentionMode.keepsHistory }
-        }
-        let committed = $transcriptHistoryDays.withLock { days in
-            if let entry, !days.contains(where: { $0.entries[id: entry.id] == entry }) { return false }
-            for (index, variant) in variants.enumerated() {
-                let paths = staged[index]
-                days = historyClient.appendEntry(AppendEntryRequest(
-                    currentDays: days, transcript: variant.text, modelID: recording.modelID, mode: variant.mode,
-                    audioDuration: recording.duration, transcriptionElapsed: recording.elapsed,
-                    pasteResult: variant.paste.rawValue, audioRelativePath: paths.audioRelativePath,
-                    transcriptRelativePath: paths.transcriptRelativePath, retentionMode: retention,
-                    timestamp: recording.timestamp, sessionID: recording.id, app: recording.app,
-                    replacesVariants: entry != nil && index == 0
-                ))
-            }
-            return true
-        }
-        if committed { staged.removeAll() }
-        return committed
+        return await historyClient.save(recording, texts, entry)
     }
 
     func postPasteFallbackNotification() async {
@@ -462,16 +428,6 @@ private enum CapsuleHold {
     static let error: Duration = .seconds(2.4)
     static let noSpeech: Duration = .seconds(1.6)
     static let copied: Duration = .seconds(1.8)
-}
-
-private struct HistoryRecording {
-    let id: UUID
-    let audioURL: URL
-    let modelID: String
-    let timestamp: Date
-    let duration: TimeInterval
-    let elapsed: TimeInterval
-    let app: FocusedApp?
 }
 
 private enum AudioFileOrigin {

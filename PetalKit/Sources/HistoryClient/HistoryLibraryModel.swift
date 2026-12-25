@@ -54,12 +54,11 @@ public final class HistoryLibraryModel {
 
     public func historyRetentionModeChanged(_ mode: HistoryRetentionMode) {
         $historyRetentionMode.withLock { $0 = mode }
-        let applied = historyClient.applyRetention(mode, transcriptHistoryDays)
-        $transcriptHistoryDays.withLock { $0 = applied }
+        Task { [historyClient] in await historyClient.applyRetention() }
     }
 
     public func openHistoryInFinder() {
-        _ = historyClient.openHistoryFolder(historyRetentionMode)
+        historyClient.openHistoryFolder()
     }
 
     private func loadHistory() async {
@@ -109,13 +108,10 @@ public final class HistoryLibraryModel {
     }
 
     public func deleteAllHistory() {
-        let cleared = historyClient.applyRetention(.none, transcriptHistoryDays)
-        $transcriptHistoryDays.withLock { $0 = cleared }
+        historyClient.deleteAll()
     }
 
     public func deleteMediaOnly() {
-        let updated = historyClient.deleteMediaOnly(transcriptHistoryDays)
-        $transcriptHistoryDays.withLock { $0 = updated }
+        historyClient.deleteMediaOnly()
     }
-
 }

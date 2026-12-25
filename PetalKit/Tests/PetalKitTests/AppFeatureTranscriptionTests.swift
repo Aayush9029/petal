@@ -28,7 +28,7 @@ struct AppFeatureTranscriptionTests {
     func `another drop cannot take over a history reprocessing request during capture preflight`() async throws {
         let gate = AsyncGate()
         let preflights = LockIsolated(0)
-        let commits = LockIsolated<[AppendEntryRequest]>([])
+        let saves = LockIsolated<[(recording: HistoryRecording, replacing: TranscriptHistoryEntry?)]>([])
         let entry = historyEntry()
         let model = withDependencies {
             $0.audioClient.isRecording = {
@@ -40,10 +40,9 @@ struct AppFeatureTranscriptionTests {
                 return false
             }
             $0.historyClient.historyAudioURL = { _ in URL.temporaryDirectory.appending(path: "original.wav") }
-            $0.historyClient.persistArtifacts = { _ in PersistedArtifacts(transcriptRelativePath: "transcripts/new.txt") }
-            $0.historyClient.appendEntry = { request in
-                commits.withValue { $0.append(request) }
-                return request.currentDays
+            $0.historyClient.save = { recording, _, replacing in
+                saves.withValue { $0.append((recording, replacing)) }
+                return true
             }
         } operation: {
             makeModel(with: entry)
@@ -56,64 +55,36 @@ struct AppFeatureTranscriptionTests {
         await reprocessing.value
 
         #expect(preflights.value == 1)
-        #expect(commits.value.count == 1)
-        let saved = try #require(commits.value.first)
-        #expect(saved.sessionID == entry.id)
-        #expect(saved.timestamp == entry.timestamp)
-        #expect(saved.replacesVariants)
+        #expect(saves.value.count == 1)
+        let saved = try #require(saves.value.first)
+        #expect(saved.recording.id == entry.id)
+        #expect(saved.recording.timestamp == entry.timestamp)
+        #expect(saved.replacing == entry)
     }
 
     @Test
-    func `a failed original variant leaves the previous history and discards the staged cleanup`() async {
-        let discarded = LockIsolated<[String?]>([])
+    func `transcribing again with cleanup saves the cleaned text and the original`() async {
+        let saves = LockIsolated<[HistoryText]>([])
         let entry = historyEntry()
         let model = withDependencies {
-            $0.historyClient.historyAudioURL = { _ in URL.temporaryDirectory.appending(path: "archive.m4a") }
-            $0.historyClient.persistArtifacts = { request in
-                request.mode == TranscriptHistoryVariant.originalMode
-                    ? nil
-                    : PersistedArtifacts(transcriptRelativePath: "transcripts/staged.txt")
+            $0.historyClient.historyAudioURL = { _ in URL.temporaryDirectory.appending(path: "original.wav") }
+            $0.historyClient.save = { _, texts, _ in
+                saves.withValue { $0 += texts }
+                return true
             }
-            $0.historyClient.discardArtifacts = { paths in discarded.withValue { $0.append(paths.transcriptRelativePath) } }
             $0.foundationModelClient.isAvailable = { true }
             $0.foundationModelClient.refine = { _, _ in "Some words." }
         } operation: {
             makeModel(with: entry)
         }
         model.$cleanupModel.withLock { $0 = .appleIntelligence }
-        let previousHistory = model.transcriptHistoryDays
 
         await model.reprocessTranscriptHistoryButtonTapped(entry.id, cleansUp: true)
 
-        expectNoDifference(model.transcriptHistoryDays, previousHistory)
-        expectNoDifference(discarded.value, ["transcripts/staged.txt"])
-    }
-
-    @Test
-    func `deleting an entry during reprocessing discards the replacement`() async {
-        let gate = AsyncGate()
-        let discarded = LockIsolated<[String?]>([])
-        let entry = historyEntry()
-        let model = withDependencies {
-            $0.historyClient.historyAudioURL = { _ in URL.temporaryDirectory.appending(path: "archive.m4a") }
-            $0.historyClient.persistArtifacts = { _ in
-                await gate.wait()
-                return PersistedArtifacts(transcriptRelativePath: "transcripts/replacement.txt")
-            }
-            $0.historyClient.discardArtifacts = { paths in discarded.withValue { $0.append(paths.transcriptRelativePath) } }
-            $0.historyClient.deleteEntry = { _, _ in [] }
-        } operation: {
-            makeModel(with: entry)
-        }
-
-        let reprocessing = Task { await model.reprocessTranscriptHistoryButtonTapped(entry.id, cleansUp: false) }
-        await gate.waitUntilWaiting()
-        model.deleteTranscriptHistoryButtonTapped(entry.id)
-        await gate.open()
-        await reprocessing.value
-
-        #expect(model.transcriptHistoryDays.isEmpty)
-        expectNoDifference(discarded.value, ["transcripts/replacement.txt"])
+        expectNoDifference(saves.value, [
+            HistoryText(mode: "verbatim", text: "Some words.", pasteResult: "copied_only"),
+            HistoryText(mode: "original", text: "some words", pasteResult: "skipped"),
+        ])
     }
 
     @Test(arguments: [false, true])
@@ -133,7 +104,7 @@ struct AppFeatureTranscriptionTests {
                 return ""
             }
             $0.pasteClient.copy = { text in copies.withValue { $0.append(text) } }
-            $0.historyClient.persistArtifacts = { _ in nil }
+            $0.historyClient.save = { _, _, _ in false }
         } operation: {
             let model = makeModel()
             await model.recoverUnfinishedRecordings()
@@ -160,14 +131,13 @@ struct AppFeatureTranscriptionTests {
 
     @Test(.dependencies { $0.transcriptionClient.transcribe = { _, _, _ in "I dictate with pedal." } })
     func `a new install hears pedal and writes Petal in the saved transcript`() async throws {
-        let commits = LockIsolated<[AppendEntryRequest]>([])
+        let saves = LockIsolated<[HistoryText]>([])
         let entry = historyEntry()
         let model = withDependencies {
             $0.historyClient.historyAudioURL = { _ in URL.temporaryDirectory.appending(path: "original.wav") }
-            $0.historyClient.persistArtifacts = { _ in PersistedArtifacts(transcriptRelativePath: "transcripts/new.txt") }
-            $0.historyClient.appendEntry = { request in
-                commits.withValue { $0.append(request) }
-                return request.currentDays
+            $0.historyClient.save = { _, texts, _ in
+                saves.withValue { $0 += texts }
+                return true
             }
         } operation: {
             makeModel(with: entry)
@@ -175,7 +145,7 @@ struct AppFeatureTranscriptionTests {
 
         await model.reprocessTranscriptHistoryButtonTapped(entry.id, cleansUp: false)
 
-        expectNoDifference(commits.value.map(\.transcript), ["I dictate with Petal."])
+        expectNoDifference(saves.value.map(\.text), ["I dictate with Petal."])
     }
 
     @Test
@@ -224,12 +194,9 @@ struct AppFeatureTranscriptionTests {
 
     @Test
     func `Reset History asks first, and only Delete All clears the history`() async {
-        let retentions = LockIsolated<[HistoryRetentionMode]>([])
+        let deletions = LockIsolated(0)
         let model = withDependencies {
-            $0.historyClient.applyRetention = { mode, _ in
-                retentions.withValue { $0.append(mode) }
-                return []
-            }
+            $0.historyClient.deleteAll = { deletions.withValue { $0 += 1 } }
         } operation: {
             makeModel(with: historyEntry())
         }
@@ -237,10 +204,10 @@ struct AppFeatureTranscriptionTests {
 
         settings.deleteAllHistoryButtonTapped()
         #expect(settings.destination == .alert(.deleteAllHistory))
-        #expect(retentions.value.isEmpty)
+        #expect(deletions.value == 0)
 
         await settings.alertButtonTapped(.deleteAllHistory)
-        expectNoDifference(retentions.value, [HistoryRetentionMode.none])
+        #expect(deletions.value == 1)
     }
 
     private func makeModel(with entry: TranscriptHistoryEntry? = nil) -> AppModel {

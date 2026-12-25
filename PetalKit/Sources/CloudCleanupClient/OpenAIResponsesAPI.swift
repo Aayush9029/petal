@@ -6,15 +6,11 @@ struct OpenAIResponsesAPI: CloudChatAPI {
 
     var configuration: CloudCleanupConfiguration
     var system: String
-    var transcript: String
-    var screenshot: Data?
     var input: [JSONValue]
 
     init(configuration: CloudCleanupConfiguration, system: String, transcript: String, screenshot: Data? = nil) {
         self.configuration = configuration
         self.system = system
-        self.transcript = transcript
-        self.screenshot = screenshot
         input = [Self.userMessage(transcript, screenshot: screenshot)]
     }
 
@@ -106,13 +102,6 @@ struct OpenAIResponsesAPI: CloudChatAPI {
             .compactMap { $0["text"]?.stringValue }
             .joined()
         return .finished(text: text, model: response["model"]?.stringValue.map { CloudModel.ID(rawValue: $0) })
-    }
-
-    mutating func adapt(to error: CloudCleanupError) -> Bool {
-        guard screenshot != nil, error.rejectsImages else { return false }
-        screenshot = nil
-        input[0] = Self.userMessage(transcript, screenshot: nil)
-        return true
     }
 
     mutating func appendToolResults(_ results: [CloudToolResult]) {
