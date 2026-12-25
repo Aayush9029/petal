@@ -78,11 +78,11 @@ final class ShortcutCapture {
         case .listening:
             enter(.listening(recording))
             guard let deadline = recording.nextDeadline else { return }
-            let wait = deadline - ProcessInfo.processInfo.systemUptime
+            let wait = deadline - InputEvent.now
             timer = Task { [weak self, clock] in
                 guard (try? await clock.sleep(for: .seconds(max(0, wait)))) != nil else { return }
                 // The uptime clock stops while the Mac sleeps and the task's clock does not, so the uptime can still be short of the deadline.
-                self?.advance(to: max(deadline, ProcessInfo.processInfo.systemUptime))
+                self?.advance(to: max(deadline, InputEvent.now))
             }
         case let .recorded(trigger):
             store?(trigger)

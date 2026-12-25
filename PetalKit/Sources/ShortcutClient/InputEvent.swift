@@ -63,6 +63,21 @@ extension InputEvent {
     }
 }
 
+extension InputEvent {
+    /// Reads a keyboard event that AppKit delivers.
+    init?(_ event: NSEvent) {
+        guard let event = event.cgEvent, let input = InputEvent(type: event.type, event: event), input.kind != .mouseDown else { return nil }
+        self = input
+    }
+
+    /// The modifiers held as `key` goes down. macOS flags Fn on some keys whether or not Fn is held, so Fn comes from the tracked state.
+    func modifiers(pressing key: KeyCode, tracked: HeldModifiers) -> HeldModifiers {
+        var modifiers = flags
+        modifiers.function = tracked.function && !key.isFnFlagged
+        return modifiers
+    }
+}
+
 private extension CGEvent {
     // A trackpad also sends scroll events that move nothing, when fingers touch it and when they lift.
     var scrolls: Bool {

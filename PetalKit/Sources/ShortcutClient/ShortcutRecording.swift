@@ -73,7 +73,7 @@ struct ShortcutRecording: Equatable, Sendable {
         let heldBefore = held
         switch event.kind {
         case let .keyDown(key, isRepeat: false):
-            press(key, flags: event.flags)
+            press(key, modifiers: event.modifiers(pressing: key, tracked: held).keyedModifiers)
         case let .keyUp(key):
             if attempt == .key(key) { attempt = .tapped(.key(key), releasedAt: event.time) }
         case .modifierDown:
@@ -106,10 +106,8 @@ struct ShortcutRecording: Equatable, Sendable {
         }
     }
 
-    private mutating func press(_ key: KeyCode, flags: HeldModifiers) {
+    private mutating func press(_ key: KeyCode, modifiers: ModifierSet) {
         refusal = nil
-        var modifiers = flags.keyedModifiers
-        modifiers.function = held.function
         let chord = KeyChord(modifiers: modifiers, key: key)
         let isAlone = chord.modifiers == ModifierSet()
 
