@@ -31,11 +31,11 @@ public enum ModelResolution {
             return option
         }
 
-        let dictationModel = available.first { $0.rawValue == selectedModelID }
+        let dictationModel = ModelOption.from(modelID: selectedModelID)
         let selected = ModelOption.fileOverride(
             id: fileTranscriptionModelID, dictationModel: dictationModel,
             available: available, isReady: isDownloaded
-        ) ?? dictationModel ?? .defaultOption
+        ) ?? dictationModel
         guard isDownloaded(selected) else { throw ModelResolutionError.notDownloaded(selected) }
         return selected
     }
