@@ -312,9 +312,8 @@ extension AppModel {
         return false
     }
 
-    func normalizedTranscriptionMode(_ mode: TranscriptionMode, model: ModelOption? = nil) -> TranscriptionMode {
-        guard let option = model ?? selectedModelOption else { return mode }
-        return option.supportsTranscriptionMode(mode) ? mode : .verbatim
+    private func normalizedTranscriptionMode(_ mode: TranscriptionMode, model: ModelOption) -> TranscriptionMode {
+        model.supportsTranscriptionMode(mode) ? mode : .verbatim
     }
 
     private func refine(

@@ -215,10 +215,6 @@ public final class AppModel {
         modelDownloadViewModel.selectedModelChanged()
         prepareAudioCapture()
         estimatedTranscriptionRTF = defaultTranscriptionRTF(for: selectedModelOption)
-        let normalizedMode = normalizedTranscriptionMode(transcriptionMode)
-        if transcriptionMode != normalizedMode {
-            $transcriptionMode.withLock { $0 = normalizedMode }
-        }
         guard hasCompletedSetup, isSelectedModelDownloaded, !isRecordingLifecycleBusy else { return }
         scheduleWarmup()
     }
