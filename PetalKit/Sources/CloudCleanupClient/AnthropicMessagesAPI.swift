@@ -9,16 +9,12 @@ struct AnthropicMessagesAPI: CloudChatAPI {
 
     var configuration: CloudCleanupConfiguration
     var system: String
-    var transcript: String
-    var screenshot: Data?
     var messages: [JSONValue]
     var usesFallbacks: Bool
 
     init(configuration: CloudCleanupConfiguration, system: String, transcript: String, screenshot: Data? = nil) {
         self.configuration = configuration
         self.system = system
-        self.transcript = transcript
-        self.screenshot = screenshot
         usesFallbacks = Self.fallbackModels.contains(configuration.model)
         messages = [Self.userMessage(transcript, screenshot: screenshot)]
     }
@@ -139,13 +135,10 @@ struct AnthropicMessagesAPI: CloudChatAPI {
     }
 
     mutating func adapt(to error: CloudCleanupError) -> Bool {
-        if usesFallbacks, case let .http(400, message) = error, message?.localizedCaseInsensitiveContains("fallback") == true {
-            usesFallbacks = false
-            return true
-        }
-        guard screenshot != nil, error.rejectsImages else { return false }
-        screenshot = nil
-        messages[0] = Self.userMessage(transcript, screenshot: nil)
+        guard usesFallbacks, case let .http(400, message) = error,
+              message?.localizedCaseInsensitiveContains("fallback") == true
+        else { return false }
+        usesFallbacks = false
         return true
     }
 
