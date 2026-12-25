@@ -859,32 +859,41 @@ final class WhisperMLXEngine: @unchecked Sendable {
         languageToken: Int?
     ) throws -> (text: String, detectedLanguageToken: Int) {
         let cache = SelfAttentionCache(layerCount: decoder.layers.count)
+        var deferredLangArr: MLXArray?
+        var deferredNoSpeechArr: MLXArray?
+
         let tsToken = decodeConfig.withoutTimestamps
             ? WhisperTokenizerFast.noTimestampsToken
             : WhisperTokenizerFast.timestampBeginToken
+        let prefillArray: MLXArray
 
-        // The first step runs alone because its logits hold the language and the chance of silence.
-        let sot = MLXArray([Int32(WhisperTokenizerFast.sotToken)], [1, 1])
-        let sotLogits = Self.runDecoderStep(
-            tokens: sot, cache: cache, qCrossKV: qCrossKV, decoder: decoder
-        )
-        let sotF32 = sotLogits[0].asType(.float32)
-        let langTokenArr = if let languageToken {
-            MLXArray([Int32(languageToken)], [1, 1])
+        if let languageToken {
+            prefillArray = MLXArray([
+                Int32(WhisperTokenizerFast.sotToken),
+                Int32(languageToken),
+                Int32(WhisperTokenizerFast.transcribeToken),
+                Int32(tsToken),
+            ], [1, 4])
         } else {
-            (argMax(sotF32[WhisperTokenizerFast.firstLanguageToken...WhisperTokenizerFast.lastLanguageToken]).asType(.int32) + Int32(WhisperTokenizerFast.firstLanguageToken)).reshaped([1, 1])
+            let sot = MLXArray([Int32(WhisperTokenizerFast.sotToken)], [1, 1])
+            let sotLogits = Self.runDecoderStep(
+                tokens: sot, cache: cache, qCrossKV: qCrossKV, decoder: decoder
+            )
+            let sotF32 = sotLogits[0].asType(.float32)
+            let langTokenArr = (argMax(sotF32[WhisperTokenizerFast.firstLanguageToken...WhisperTokenizerFast.lastLanguageToken]).asType(.int32) + Int32(WhisperTokenizerFast.firstLanguageToken)).reshaped([1, 1])
+            let restArr = MLXArray([Int32(WhisperTokenizerFast.transcribeToken), Int32(tsToken)], [1, 2])
+            prefillArray = concatenated([langTokenArr, restArr], axis: 1)
+            deferredLangArr = langTokenArr
+            deferredNoSpeechArr = exp(sotF32[WhisperTokenizerFast.noSpeechToken] - logSumExp(sotF32))
         }
-        let restArr = MLXArray([Int32(WhisperTokenizerFast.transcribeToken), Int32(tsToken)], [1, 2])
-        let prefillArray = concatenated([langTokenArr, restArr], axis: 1)
-        let noSpeechArr = exp(sotF32[WhisperTokenizerFast.noSpeechToken] - logSumExp(sotF32))
 
         let (greedy, resolvedLang) = try runSingleDecode(
             qCrossKV: qCrossKV,
             prefillArray: prefillArray,
             cache: cache,
             fixedLanguageToken: languageToken,
-            deferredLangArr: langTokenArr,
-            deferredNoSpeechArr: noSpeechArr,
+            deferredLangArr: deferredLangArr,
+            deferredNoSpeechArr: deferredNoSpeechArr,
             temperature: 0
         )
 
