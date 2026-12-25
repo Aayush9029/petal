@@ -24,7 +24,7 @@ enum AccessibilitySettingsWindowLocator {
             [.optionOnScreenOnly, .excludeDesktopElements],
             .zero
         ) as? [[String: Any]] else {
-            return fallbackScene()
+            return nil
         }
 
         var settingsFrames: [CGRect] = []
@@ -64,15 +64,6 @@ enum AccessibilitySettingsWindowLocator {
             sheetHeights: settingsFrames.dropLast().reversed().map(\.height),
             showsMenu: menuFrames.contains { $0.intersects(mainFrame) },
             showsFilePanel: !filePanelFrames.isEmpty
-        )
-    }
-
-    private static func fallbackScene() -> AccessibilitySettingsScene {
-        let visibleFrame = NSScreen.main?.visibleFrame
-            ?? CGRect(x: 0, y: 0, width: 1_100, height: 800)
-        return AccessibilitySettingsScene(
-            frame: visibleFrame.insetBy(dx: 80, dy: 70),
-            visibleFrame: visibleFrame
         )
     }
 
