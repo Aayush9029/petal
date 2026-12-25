@@ -33,6 +33,10 @@ final class StatusItemController: NSObject {
             }
             dropOverlay.onClick = { [weak self] in self?.statusItemClicked() }
             button.addSubview(dropOverlay)
+            // The overlay takes mouse clicks. The action lets VoiceOver press the button.
+            button.target = self
+            button.action = #selector(statusItemClicked)
+            button.setAccessibilityLabel("Petal")
         }
 
         popup = PopupPanelController(
@@ -47,7 +51,7 @@ final class StatusItemController: NSObject {
         observeViewModel()
     }
 
-    private func statusItemClicked() {
+    @objc private func statusItemClicked() {
         guard let popup else { return }
         if popup.isVisible || popup.wasJustDismissed {
             popup.dismiss()
@@ -86,6 +90,7 @@ final class StatusItemController: NSObject {
         // Audio level must not be read here: it changes every frame and would re-run this whole pass through observation tracking.
         let state = viewModel.iconState
         button.toolTip = "Petal — \(viewModel.statusTitle)"
+        button.setAccessibilityValue(viewModel.statusTitle)
 
         if state.isAnimated {
             startAnimating()
@@ -120,13 +125,19 @@ final class StatusItemController: NSObject {
             let target = viewModel.audioLevel
             let coefficient = target > smoothedLevel ? 0.5 : 0.2
             smoothedLevel += (target - smoothedLevel) * coefficient
-            button.image = MenuBarIconRenderer.recording(level: smoothedLevel)
+            show(MenuBarIconRenderer.recording(level: smoothedLevel), on: button)
         case .working:
-            button.image = MenuBarIconRenderer.working(tick: animationTick)
+            show(MenuBarIconRenderer.working(tick: animationTick), on: button)
         case .idle, .error:
             stopAnimating()
             button.image = staticImage(for: viewModel.iconState)
         }
+    }
+
+    /// Each new image makes the window server redraw the menu bar on every display.
+    private func show(_ image: NSImage, on button: NSStatusBarButton) {
+        guard button.image !== image else { return }
+        button.image = image
     }
 
     private func staticImage(for state: MenuBarIconState) -> NSImage? {
@@ -134,7 +145,7 @@ final class StatusItemController: NSObject {
         case .idle:
             return MenuBarIconRenderer.idlePetal
         case .error:
-            return MenuBarIconRenderer.error()
+            return MenuBarIconRenderer.error
         case .recording, .working:
             return nil
         }

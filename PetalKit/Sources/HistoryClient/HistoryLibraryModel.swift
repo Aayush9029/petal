@@ -36,10 +36,10 @@ public final class HistoryLibraryModel {
     }
 
     public func historyDays(matching query: String) -> [TranscriptHistoryDay] {
-        let search = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let search = LoadedHistoryEntry.searchable(query.trimmingCharacters(in: .whitespacesAndNewlines))
         let isShown = { (entry: TranscriptHistoryEntry) -> Bool in
             guard let loaded = self.loadedHistory[entry.id] else { return false }
-            return search.isEmpty || loaded.searchText.contains(search)
+            return loaded.matches(search)
         }
         return historyDays.compactMap { day in
             var filteredDay = day

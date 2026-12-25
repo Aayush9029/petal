@@ -211,10 +211,10 @@ public final class AppModel {
 
     var recentTranscriptHistoryEntries: [TranscriptHistoryEntry] {
         transcriptHistoryDays
+            .lazy
             .flatMap(\.entries)
-            .sorted { $0.timestamp > $1.timestamp }
             .prefix(20)
-            .map { $0 }
+            .sorted { $0.timestamp > $1.timestamp }
     }
 
     func selectedModelDidChange() {

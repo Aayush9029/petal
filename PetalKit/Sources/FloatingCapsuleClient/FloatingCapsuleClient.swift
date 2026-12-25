@@ -112,10 +112,7 @@ private final class LiveFloatingCapsuleRuntime: NSObject {
     private let state = FloatingCapsuleState()
     private let panel: NSPanel
     private var preferredScreen: NSScreen?
-    private var globalMouseMonitor: Any?
-    private var localMouseMonitor: Any?
-    private var globalMouseMoveMonitor: Any?
-    private var localMouseMoveMonitor: Any?
+    private var mouseMonitors: [Any] = []
     private var deferredScreenFollowTask: Task<Void, Never>?
     private var orderOutTask: Task<Void, Never>?
     @Shared(.floatingCapsuleBackgroundStyle) private var backgroundStyle
@@ -143,7 +140,7 @@ private final class LiveFloatingCapsuleRuntime: NSObject {
         self.panel = panel
         super.init()
         startFollowingActiveScreen()
-        startTrackingMousePassThrough()
+        startObservingHitRegion()
     }
 
     func showRecording(
@@ -235,15 +232,21 @@ private final class LiveFloatingCapsuleRuntime: NSObject {
         state.onAccessibilityTapped = nil
         orderOutTask?.cancel()
         guard dismissDuration > 0, panel.isVisible else {
-            panel.orderOut(nil)
+            removePanel()
             return
         }
         updateMousePassThrough()
         orderOutTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(dismissDuration))
             guard !Task.isCancelled, let self, self.state.phase == .hidden else { return }
-            self.panel.orderOut(nil)
+            self.removePanel()
         }
+    }
+
+    private func removePanel() {
+        panel.orderOut(nil)
+        mouseMonitors.forEach(NSEvent.removeMonitor)
+        mouseMonitors = []
     }
 
     private func playHapticForPhaseChange(to phase: FloatingCapsuleState.Phase) {
@@ -287,6 +290,7 @@ private final class LiveFloatingCapsuleRuntime: NSObject {
         preferredScreen = screen
         positionPanel(on: screen)
         panel.orderFrontRegardless()
+        startMouseMonitors()
         updateMousePassThrough()
     }
 
@@ -305,18 +309,34 @@ private final class LiveFloatingCapsuleRuntime: NSObject {
         }
     }
 
-    private func startTrackingMousePassThrough() {
+    /// A global monitor wakes Petal for each mouse move in every app, so the monitors live only while the capsule is on screen.
+    private func startMouseMonitors() {
+        guard mouseMonitors.isEmpty else { return }
         let moveEvents: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged, .rightMouseDragged]
-        globalMouseMoveMonitor = NSEvent.addGlobalMonitorForEvents(matching: moveEvents) { [weak self] _ in
-            MainActor.assumeIsolated {
+        let focusEvents: NSEvent.EventTypeMask = [
+            .leftMouseDown,
+            .leftMouseUp,
+            .rightMouseDown,
+            .rightMouseUp,
+            .otherMouseDown,
+            .otherMouseUp,
+        ]
+        mouseMonitors = [
+            NSEvent.addGlobalMonitorForEvents(matching: moveEvents) { [weak self] _ in
+                MainActor.assumeIsolated { self?.updateMousePassThrough() }
+            },
+            NSEvent.addLocalMonitorForEvents(matching: moveEvents) { [weak self] event in
                 self?.updateMousePassThrough()
-            }
-        }
-        localMouseMoveMonitor = NSEvent.addLocalMonitorForEvents(matching: moveEvents) { [weak self] event in
-            self?.updateMousePassThrough()
-            return event
-        }
-        startObservingHitRegion()
+                return event
+            },
+            NSEvent.addGlobalMonitorForEvents(matching: focusEvents) { [weak self] _ in
+                MainActor.assumeIsolated { self?.mouseFocusDidChange() }
+            },
+            NSEvent.addLocalMonitorForEvents(matching: focusEvents) { [weak self] event in
+                self?.mouseFocusDidChange()
+                return event
+            },
+        ].compactMap(\.self)
     }
 
     private func startObservingHitRegion() {
@@ -331,23 +351,6 @@ private final class LiveFloatingCapsuleRuntime: NSObject {
     }
 
     private func startFollowingActiveScreen() {
-        let focusEvents: NSEvent.EventTypeMask = [
-            .leftMouseDown,
-            .leftMouseUp,
-            .rightMouseDown,
-            .rightMouseUp,
-            .otherMouseDown,
-            .otherMouseUp,
-        ]
-        globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: focusEvents) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.mouseFocusDidChange()
-            }
-        }
-        localMouseMonitor = NSEvent.addLocalMonitorForEvents(matching: focusEvents) { [weak self] event in
-            self?.mouseFocusDidChange()
-            return event
-        }
         NSWorkspace.shared.notificationCenter.addObserver(
             self,
             selector: #selector(activeApplicationDidChange),
