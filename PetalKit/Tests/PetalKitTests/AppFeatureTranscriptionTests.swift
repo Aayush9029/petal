@@ -87,6 +87,25 @@ struct AppFeatureTranscriptionTests {
         ])
     }
 
+    @Test(.dependencies { $0.transcriptionClient.transcribe = { _, _, _ in "um uh" } })
+    func `cleaning up a recording of only filler words leaves the clipboard as it was`() async {
+        let copies = LockIsolated<[String]>([])
+        let entry = historyEntry()
+        let model = withDependencies {
+            $0.historyClient.historyAudioURL = { _ in URL.temporaryDirectory.appending(path: "original.wav") }
+            $0.historyClient.save = { _, _, _ in true }
+            $0.foundationModelClient.isAvailable = { true }
+            $0.pasteClient.copy = { text in copies.withValue { $0.append(text) } }
+        } operation: {
+            makeModel(with: entry)
+        }
+        model.$cleanupModel.withLock { $0 = .appleIntelligence }
+
+        await model.reprocessTranscriptHistoryButtonTapped(entry.id, cleansUp: true)
+
+        #expect(copies.value.isEmpty)
+    }
+
     @Test(arguments: [false, true])
     func `recovery tries an unfinished recording once, so a bad file cannot fail at every launch`(decoderFails: Bool) async throws {
         let audio = URL.temporaryDirectory.appending(path: UUID().uuidString).appendingPathExtension("wav")

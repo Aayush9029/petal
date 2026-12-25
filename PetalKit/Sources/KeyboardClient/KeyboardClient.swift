@@ -91,6 +91,7 @@ private final class LiveKeyboardRuntime {
 
         if let eventTap {
             CGEvent.tapEnable(tap: eventTap, enable: false)
+            CFMachPortInvalidate(eventTap)
             self.eventTap = nil
         }
 

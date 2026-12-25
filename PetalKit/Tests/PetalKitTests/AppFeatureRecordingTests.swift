@@ -209,6 +209,17 @@ struct AppFeatureRecordingTests {
         expectNoDifference(model.sessionState, .idle)
     }
 
+    @Test
+    func `dictating keeps the old transcription mode, because the cleanup default still reads it`() async {
+        let model = makeRecordingModel(log: RecordingLog())
+        model.$transcriptionMode.withLock { $0 = .smart }
+
+        await model.pushToTalkKeyDown(at: pressTime)
+        await model.pushToTalkKeyUp(at: pressTime.addingTimeInterval(3))
+
+        expectNoDifference(model.transcriptionMode, .smart)
+    }
+
     @Test(arguments: [0.1, 0.29])
     func `a tap in Hold mode records less than 0.3 s and ends as a cancel ends, with no transcription, history entry or error`(recorded: TimeInterval) async {
         let log = RecordingLog()
@@ -326,6 +337,21 @@ struct AppFeatureRecordingTests {
     }
 
     @Test
+    func `Petal listens to every key press only while it records`() async {
+        let log = RecordingLog()
+        let model = makeRecordingModel(log: log) {
+            $0.keyboardClient.start = { _ in log.append("listen") }
+            $0.keyboardClient.stop = { log.append("stop listening") }
+        }
+
+        await model.pushToTalkKeyDown(at: pressTime)
+        expectNoDifference(log.entries, ["start", "listen"])
+        await model.pushToTalkKeyUp(at: pressTime.addingTimeInterval(3))
+
+        expectNoDifference(log.entries, ["start", "listen", "stop listening", "stop"])
+    }
+
+    @Test
     func `a press while the cancel prompt shows dismisses the prompt, and its release stops a hands-free recording`() async throws {
         let log = RecordingLog()
         let prompt = AsyncGate()
@@ -334,9 +360,8 @@ struct AppFeatureRecordingTests {
             $0.keyboardClient.start = { handler in keys.withLock { $0 = handler } }
             $0.floatingCapsuleClient.showCancelConfirmation = { await prompt.wait() }
         }
-        model.registerKeyboardMonitor()
-        let keyPressed = try #require(keys.withLock { $0 })
         await model.pushToTalkKeyDown(at: pressTime)
+        let keyPressed = try #require(keys.withLock { $0 })
         await model.pushToTalkKeyUp(at: pressTime.addingTimeInterval(0.1))
 
         #expect(keyPressed(.escape))
@@ -359,9 +384,8 @@ struct AppFeatureRecordingTests {
             $0.floatingCapsuleClient.showCancelConfirmation = { await prompt.wait() }
         }
         model.$shortcutActivation.withLock { $0 = activation }
-        model.registerKeyboardMonitor()
-        let keyPressed = try #require(keys.withLock { $0 })
         await model.pushToTalkKeyDown(at: pressTime)
+        let keyPressed = try #require(keys.withLock { $0 })
 
         #expect(keyPressed(.escape))
         await model.pushToTalkKeyUp(at: pressTime.addingTimeInterval(3))
@@ -386,9 +410,8 @@ struct AppFeatureRecordingTests {
             $0.keyboardClient.start = { handler in keys.withLock { $0 = handler } }
             $0.floatingCapsuleClient.showCancelConfirmation = { await prompt.wait() }
         }
-        model.registerKeyboardMonitor()
-        let keyPressed = try #require(keys.withLock { $0 })
         await model.pushToTalkKeyDown(at: pressTime)
+        let keyPressed = try #require(keys.withLock { $0 })
         await model.pushToTalkKeyUp(at: pressTime.addingTimeInterval(0.1))
 
         await model.pushToTalkKeyDown(at: pressTime.addingTimeInterval(5))

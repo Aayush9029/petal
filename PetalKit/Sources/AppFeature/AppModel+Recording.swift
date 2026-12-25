@@ -179,6 +179,7 @@ extension AppModel {
             }
             recordingSession?.captureStarted = now
             sessionState = .recording
+            startKeyboardMonitor()
             startGPUKeepWarmIfNeeded(for: session.model)
             prepareCleanupModelIfNeeded()
             recordRecordingStarted(trigger == .deepLink ? .deepLink : .shortcut)
@@ -321,6 +322,7 @@ extension AppModel {
         }
         guard recordingTransition == nil, sessionState == .recording, let session = recordingSession else { return }
         recordingTransition = .ending
+        keyboardClient.stop()
         defer {
             recordingSession = nil
             recordingTransition = nil
@@ -424,7 +426,8 @@ extension AppModel {
         }
     }
 
-    func registerKeyboardMonitor() {
+    /// The monitor intercepts each key press in every app, so it runs only while a recording can use it.
+    private func startKeyboardMonitor() {
         keyboardClient.start { [weak self] keyPress in
             self?.shouldConsumeKeyPress(keyPress) ?? false
         }

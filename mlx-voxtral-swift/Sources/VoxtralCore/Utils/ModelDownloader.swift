@@ -412,7 +412,7 @@ public class ModelDownloader {
             "--summary-interval=0",
             "--console-log-level=warn",
             "--download-result=hide",
-            "--check-certificate=false"
+            "--check-certificate=true"
         ]
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
@@ -695,7 +695,7 @@ public class ModelDownloader {
             "--summary-interval=0",
             "--console-log-level=warn",
             "--download-result=hide",
-            "--check-certificate=false"
+            "--check-certificate=true"
         ]
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice

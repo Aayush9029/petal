@@ -265,7 +265,6 @@ public final class AppModel {
         listenForAudioInterruptions()
         serveShortcuts()
         listenForPasteLastTranscriptionShortcut()
-        registerKeyboardMonitor()
         startPermissionMonitoring()
         Task { await historyClient.applyRetention() }
         Task { await cleanupDownload.updateIfOutdated() }
