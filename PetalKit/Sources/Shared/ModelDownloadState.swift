@@ -18,20 +18,7 @@ public enum ModelDownloadState: Sendable, Equatable {
         public init(fraction: Double, statusText: String, speedText: String? = nil) {
             self.fraction = min(max(fraction, 0), 1)
             self.statusText = statusText
-            if let speedText {
-                self.speedText = speedText
-            } else if let start = statusText.lastIndex(of: "("), let end = statusText.lastIndex(of: ")"), start < end {
-                let speed = statusText[statusText.index(after: start)..<end]
-                self.speedText = speed.hasSuffix("/s") ? String(speed) : nil
-            }
-        }
-
-        public var summaryText: String {
-            let percent = Int((fraction * 100).rounded())
-            if let speedText {
-                return "\(percent)% - \(speedText)"
-            }
-            return "\(percent)%"
+            self.speedText = speedText
         }
     }
 
