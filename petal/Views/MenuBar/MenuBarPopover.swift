@@ -16,6 +16,9 @@ struct MenuBarPopover: View {
         VStack(alignment: .leading, spacing: 8) {
             permissionSection
 
+            if let download = viewModel.download {
+                MenuBarNotice(notice: .download(download))
+            }
             if let notice = viewModel.notice {
                 MenuBarNotice(notice: notice)
             }

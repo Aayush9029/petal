@@ -56,7 +56,6 @@ private struct MenuBarDownload: View {
             DottedProgressBar(fraction: download.fraction ?? 0)
                 .opacity(download.isPaused ? 0.5 : 1)
         }
-        .animation(.snappy(duration: 0.25), value: download)
     }
 
     private func headline(showsVerb: Bool) -> some View {
@@ -87,12 +86,14 @@ private struct MenuBarDownload: View {
                 .fontWeight(.bold)
                 .monospacedDigit()
                 .contentTransition(.numericText(value: fraction))
+                .animation(.snappy(duration: 0.25), value: fraction)
             if let speed = download.speed {
                 Text("at").foregroundStyle(.secondary)
                 Text(speed)
                     .fontWeight(.bold)
                     .monospacedDigit()
                     .contentTransition(.numericText())
+                    .animation(.snappy(duration: 0.25), value: speed)
             }
         }
     }

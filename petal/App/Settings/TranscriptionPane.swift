@@ -27,7 +27,6 @@ struct TranscriptionPane: View {
             isSelected: viewModel.selectedModelID == option.rawValue,
             isWarming: viewModel.selectedModelID == option.rawValue && viewModel.isWarmingModel,
             downloadState: viewModel.downloadState(for: option),
-            canDownload: viewModel.canStartDownload,
             onDeleteDownloadedModel: { viewModel.deleteSpeechModelButtonTapped(option) },
             onPauseDownload: { viewModel.downloadModel.pauseButtonTapped() },
             onResumeDownload: { Task { await viewModel.downloadModel.resumeButtonTapped() } },

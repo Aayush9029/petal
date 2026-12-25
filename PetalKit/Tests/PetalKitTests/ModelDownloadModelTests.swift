@@ -108,6 +108,38 @@ func lateProgressAndCompletionFromACancelledDownloadCannotReplaceItsRetry() asyn
 }
 
 @Test
+func queuedModelsDownloadInOrderAfterTheCurrentOneAndAfterACancel() async {
+    let gates: [ModelOption: AsyncGate] = [.parakeetUnified06B: AsyncGate(), .nemotronUnified06B: AsyncGate(), .whisperLargeV3Turbo: AsyncGate()]
+
+    await withDependencies {
+        $0.downloadClient.modelDirectoryURL = { _ in nil }
+        $0.downloadClient.cancelDownload = { _ in }
+        $0.downloadClient.downloadModel = { option, _ in await gates[option]?.wait() }
+    } operation: { @MainActor in
+        let model = ModelDownloadModel()
+        model.$selectedModelID.withLock { $0 = ModelOption.defaultOption.rawValue }
+        let first = Task { await model.downloadModel(.parakeetUnified06B) }
+        await gates[.parakeetUnified06B]!.waitUntilWaiting()
+        model.toggleQueued(.mini3b8bit)
+        model.toggleQueued(.nemotronUnified06B)
+        model.toggleQueued(.whisperLargeV3Turbo)
+        model.toggleQueued(.mini3b8bit)
+
+        await gates[.parakeetUnified06B]!.open()
+        await first.value
+        await gates[.nemotronUnified06B]!.waitUntilWaiting()
+        #expect(model.downloadingModelOption == .nemotronUnified06B)
+
+        model.cancelButtonTapped()
+        await gates[.whisperLargeV3Turbo]!.waitUntilWaiting()
+        #expect(model.downloadingModelOption == .whisperLargeV3Turbo)
+        #expect(model.queuedModelOptions.isEmpty)
+        await gates[.nemotronUnified06B]!.open()
+        await gates[.whisperLargeV3Turbo]!.open()
+    }
+}
+
+@Test
 func modelTransitionsToFailedStateForTypedFailures() async {
     await withDependencies {
         $0.downloadClient.modelDirectoryURL = { _ in nil }

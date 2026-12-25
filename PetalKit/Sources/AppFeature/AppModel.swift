@@ -77,6 +77,7 @@ public final class AppModel {
     var menuTransientMessage: String?
     var microphoneReminders = 0
     var isWarmingModel = false
+    @ObservationIgnored private var warmsUpAfterRecording = false
     var microphonePermissionState: MicrophonePermissionState = .notDetermined
     var microphoneAuthorized: Bool { microphonePermissionState == .authorized }
     var accessibilityAuthorized = false {
@@ -188,19 +189,17 @@ public final class AppModel {
     }
 
     var menuBarIconState: MenuBarIconState {
-        if modelDownloadViewModel.state.isActive || modelDownloadViewModel.state.isPaused {
-            return .working
-        }
         switch sessionState {
-        case .idle: return .idle
         case .recording: return .recording
         case .processing: return .working
-        case .error: return .error
+        case .idle, .error:
+            if modelDownloadViewModel.state.isActive { return .working }
+            return sessionState == .idle ? .idle : .error
         }
     }
 
     public var isIdle: Bool {
-        menuBarIconState == .idle && !isRecordingLifecycleBusy
+        menuBarIconState == .idle && !isRecordingLifecycleBusy && !modelDownloadViewModel.state.isPaused
     }
 
     var recentTranscriptHistoryEntries: [TranscriptHistoryEntry] {
@@ -216,11 +215,26 @@ public final class AppModel {
         modelDownloadViewModel.selectedModelChanged()
         prepareAudioCapture()
         estimatedTranscriptionRTF = defaultTranscriptionRTF(for: selectedModelOption)
-        guard hasCompletedSetup, isSelectedModelDownloaded, !isRecordingLifecycleBusy else { return }
+        warmUpSelectedModel()
+    }
+
+    private func warmUpSelectedModel() {
+        guard hasCompletedSetup, isSelectedModelDownloaded else { return }
+        if isRecordingLifecycleBusy {
+            warmsUpAfterRecording = true
+        } else {
+            scheduleWarmup()
+        }
+    }
+
+    /// A model that was picked during a recording loads now, so that the next recording does not wait for it.
+    func recordingLifecycleEnded() {
+        guard warmsUpAfterRecording, !isRecordingLifecycleBusy else { return }
         scheduleWarmup()
     }
 
     func scheduleWarmup() {
+        warmsUpAfterRecording = false
         guard let model = selectedModelOption else { return }
         warmupTask?.cancel()
         isWarmingModel = true
@@ -260,7 +274,7 @@ public final class AppModel {
             refreshModelCatalog()
             guard option == selectedModelOption else { return }
             expandFromMiniDownload()
-            if hasCompletedSetup, !isRecordingLifecycleBusy { scheduleWarmup() }
+            warmUpSelectedModel()
         }
         listenForShortcutEvents()
         listenForAudioInterruptions()
@@ -411,7 +425,7 @@ public final class AppModel {
         Task { [weak self, windowClient, modelDownloadViewModel] in
             await windowClient.close(WindowConfig.onboarding.id)
             await windowClient.show(.miniDownload, { [weak self] in
-                SwiftUI.NSHostingView(rootView: MiniDownloadView(model: modelDownloadViewModel) { [weak self] in
+                SwiftUI.NSHostingView(windowContent: MiniDownloadView(model: modelDownloadViewModel) { [weak self] in
                     self?.expandFromMiniDownload()
                 })
             }, { [weak self] in
@@ -444,7 +458,7 @@ public final class AppModel {
 
         Task {
             await windowClient.show(.onboarding, {
-                let view = SwiftUI.NSHostingView(rootView: OnboardingView(model: onboardingModel))
+                let view = SwiftUI.NSHostingView(windowContent: OnboardingView(model: onboardingModel))
                 // With the title bar safe area, the window grows 32 points below the footer.
                 view.safeAreaRegions = []
                 return view

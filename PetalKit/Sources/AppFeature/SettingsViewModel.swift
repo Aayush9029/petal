@@ -20,6 +20,7 @@ public final class SettingsViewModel {
     public enum DownloadState: Equatable {
         case ready
         case needsDownload
+        case queued
         case deleting
         case preparing
         case downloading(ModelDownloadState.Progress)
@@ -259,8 +260,12 @@ public final class SettingsViewModel {
             selectedModelID = option.rawValue
         } else {
             ensureReadySelectedModel(excluding: option)
-            guard canStartDownload else { return }
-            await downloadModel.downloadModel(option)
+            logClient.debug("Settings", "Download requested: \(option.rawValue), \(canStartDownload ? "starts now" : "waits")")
+            if canStartDownload {
+                await downloadModel.downloadModel(option)
+            } else if downloadModel.downloadingModelOption != option {
+                downloadModel.toggleQueued(option)
+            }
         }
     }
 
@@ -280,6 +285,7 @@ public final class SettingsViewModel {
             }
         }
 
+        if downloadModel.queuedModelOptions.contains(option) { return .queued }
         return downloadModel.isModelDownloaded(option) ? .ready : .needsDownload
     }
 

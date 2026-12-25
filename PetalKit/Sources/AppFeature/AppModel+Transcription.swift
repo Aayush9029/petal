@@ -51,7 +51,10 @@ extension AppModel {
         guard !isRecordingLifecycleBusy, sessionState != .recording else { return false }
 
         isTranscribingDroppedFile = true
-        defer { isTranscribingDroppedFile = false }
+        defer {
+            isTranscribingDroppedFile = false
+            recordingLifecycleEnded()
+        }
         cancelCapsuleFollowUp()
         guard !(await audioClient.isRecording()) else { return false }
 

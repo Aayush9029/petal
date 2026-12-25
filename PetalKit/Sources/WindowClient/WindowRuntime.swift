@@ -5,7 +5,7 @@ final class WindowRuntime {
     static let shared = WindowRuntime()
 
     // A window does not retain its delegate.
-    private var windows: [String: (controller: NSWindowController, delegate: WindowCloseDelegate)] = [:]
+    private var windows: [String: (controller: NSWindowController, delegate: PetalWindowDelegate)] = [:]
 
     func show(config: WindowConfig, content: () -> NSView, onClose: @escaping () -> Void) {
         if let window = windows[config.id]?.controller.window {
@@ -19,7 +19,7 @@ final class WindowRuntime {
         }
 
         let window = makeWindow(config: config, contentView: content())
-        let delegate = WindowCloseDelegate { [weak self] in
+        let delegate = PetalWindowDelegate(style: config.style, width: config.size.width) { [weak self] in
             self?.windows[config.id] = nil
             onClose()
         }
@@ -77,9 +77,7 @@ final class WindowRuntime {
             if usesHUD {
                 window.contentView = hudView(containing: contentView, size: config.size)
             }
-        case .titled(let minimumHeight):
-            window.contentMinSize = CGSize(width: config.size.width, height: minimumHeight)
-            window.contentMaxSize = CGSize(width: config.size.width, height: .greatestFiniteMagnitude)
+        case .titled:
             window.toolbarStyle = .unified
         }
         window.setContentSize(config.size)
@@ -115,15 +113,30 @@ final class WindowRuntime {
 }
 
 @MainActor
-private final class WindowCloseDelegate: NSObject {
+private final class PetalWindowDelegate: NSObject {
+    let style: WindowStyle
+    let width: CGFloat
     let onClose: () -> Void
 
-    init(onClose: @escaping () -> Void) {
+    init(style: WindowStyle, width: CGFloat, onClose: @escaping () -> Void) {
+        self.style = style
+        self.width = width
         self.onClose = onClose
     }
 }
 
-extension WindowCloseDelegate: NSWindowDelegate {
+extension PetalWindowDelegate: NSWindowDelegate {
+    /// SwiftUI clears the size limits of the window, so they apply here.
+    func windowWillResize(_ window: NSWindow, to size: NSSize) -> NSSize {
+        guard case let .titled(minimumHeight) = style else { return size }
+        return NSSize(width: width, height: max(size.height, minimumHeight))
+    }
+
+    func windowWillUseStandardFrame(_ window: NSWindow, defaultFrame: NSRect) -> NSRect {
+        guard case .titled = style else { return defaultFrame }
+        return NSRect(x: window.frame.minX, y: defaultFrame.minY, width: width, height: defaultFrame.height)
+    }
+
     func windowWillClose(_ notification: Notification) {
         (notification.object as? NSWindow)?.delegate = nil
         onClose()

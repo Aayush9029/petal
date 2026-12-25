@@ -14,6 +14,7 @@ public final class ModelDownloadModel {
     public var onDownloadCompleted: (@MainActor (ModelOption) -> Void)?
 
     public private(set) var downloadingModelOption: ModelOption?
+    public private(set) var queuedModelOptions: [ModelOption] = []
     public private(set) var deletingModelOptions: Set<ModelOption> = []
     private var installedModels: Set<ModelOption>?
 
@@ -46,6 +47,15 @@ public final class ModelDownloadModel {
         await startDownload(option)
     }
 
+    /// Downloads the model after the ones before it, or takes it out of the queue again.
+    public func toggleQueued(_ option: ModelOption) {
+        if let index = queuedModelOptions.firstIndex(of: option) {
+            queuedModelOptions.remove(at: index)
+        } else {
+            queuedModelOptions.append(option)
+        }
+    }
+
     public func pauseButtonTapped() {
         guard state.isActive else { return }
         downloadClient.pauseDownload()
@@ -63,6 +73,7 @@ public final class ModelDownloadModel {
         downloadClient.cancelDownload(downloadingModelOption)
         refreshInstalledModels()
         resetToIdle()
+        startNextInQueue()
     }
 
     public func isModelDownloaded(_ option: ModelOption) -> Bool {
@@ -137,6 +148,7 @@ public final class ModelDownloadModel {
             }
             onDownloadCompleted?(option)
             lastError = nil
+            startNextInQueue()
         } catch {
             refreshInstalledModels()
             guard attempt == current else { return }
@@ -148,6 +160,12 @@ public final class ModelDownloadModel {
         }
     }
 
+    private func startNextInQueue() {
+        guard !queuedModelOptions.isEmpty else { return }
+        let next = queuedModelOptions.removeFirst()
+        Task { await startDownload(next) }
+    }
+
     private func handleDownloadFailure(_ failure: DownloadClientFailure) {
         switch failure {
         case .paused:
@@ -157,6 +175,7 @@ public final class ModelDownloadModel {
         case .cancelled:
             resetToIdle()
         case .aria2BinaryMissing, .failed:
+            queuedModelOptions = []
             let message = failure.errorDescription ?? "Download failed."
             state = .failed(message)
             lastError = message

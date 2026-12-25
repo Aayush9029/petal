@@ -39,6 +39,8 @@ struct AppFeatureRecordingTests {
             $0.audioClient.isRecording = { true }
             $0.audioClient.stopRecording = { capture }
             $0.systemContextClient.focusedApp = { nil }
+            $0.transcriptionClient.prepareModelIfNeeded = { _ in }
+            $0.transcriptionClient.unloadModel = {}
             $0.transcriptionClient.audioDurationSeconds = { _ in 1 }
             $0.transcriptionClient.transcribe = { _, option, _ in
                 capturedModels.withLock { $0.append(option) }
@@ -87,6 +89,27 @@ struct AppFeatureRecordingTests {
 
         expectNoDifference(displayed.withLock { $0 }, ["current words"])
         await model.handleDeepLink(.stop)
+    }
+
+    @Test
+    func `a model picked during a recording loads when that recording ends, and its download stays in the menu`() async throws {
+        let prepared = AsyncStream<ModelOption>.makeStream()
+        defer { prepared.continuation.finish() }
+        let model = makeModel {
+            $0.downloadClient.modelDirectoryURL = { _ in URL.temporaryDirectory }
+            $0.transcriptionClient.unloadModel = {}
+            $0.transcriptionClient.prepareModelIfNeeded = { prepared.continuation.yield($0) }
+        }
+        await model.pushToTalkKeyDown(at: pressTime)
+        model.selectedModelID = ModelOption.nemotronUnified06B.rawValue
+        model.modelDownloadViewModel.state = .downloading(.init(fraction: 0.4, statusText: ""))
+        #expect(!model.isWarmingModel)
+        #expect(MenuBarContentViewModel(appModel: model).download?.fraction == 0.4)
+        #expect(model.menuBarIconState == .recording)
+
+        await model.handleDeepLink(.stop)
+        var models = prepared.stream.makeAsyncIterator()
+        #expect(await models.next() == .nemotronUnified06B)
     }
 
     @Test

@@ -339,6 +339,7 @@ extension AppModel {
         defer {
             recordingSession = nil
             recordingTransition = nil
+            recordingLifecycleEnded()
         }
         clearCancelRecordingConfirmation()
         sendNowChordStart = nil

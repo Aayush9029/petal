@@ -123,7 +123,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let tab { settings.selectedTab = tab }
         Task {
             await windowClient.show(.settings, {
-                NSHostingView(rootView: SettingsView(viewModel: settings))
+                NSHostingView(windowContent: SettingsView(viewModel: settings))
             }, {
                 Self.leaveDockIfNoWindowIsOpen()
             })
@@ -151,7 +151,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let updatesModel = self.updatesModel
         Task {
             await windowClient.show(.about, {
-                NSHostingView(rootView: AboutView(updatesModel: updatesModel))
+                NSHostingView(windowContent: AboutView(updatesModel: updatesModel))
             }, {
                 Self.leaveDockIfNoWindowIsOpen()
             })

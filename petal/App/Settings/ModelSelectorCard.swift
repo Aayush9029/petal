@@ -9,7 +9,6 @@ struct ModelSelectorCard: View {
     let isSelected: Bool
     var isWarming = false
     let downloadState: SettingsViewModel.DownloadState
-    var canDownload = true
     private var isEnabled: Bool { downloadState != .deleting }
     let onDeleteDownloadedModel: () -> Void
     let onPauseDownload: () -> Void
@@ -132,6 +131,7 @@ struct ModelSelectorCard: View {
 
     private var statusText: String? {
         switch downloadState {
+        case .queued: "Waiting for the current download"
         case .preparing: "Preparing the download…"
         case let .downloading(progress): [percent(progress), progress.speedText].compactMap(\.self).joined(separator: " · ")
         case let .paused(progress): "Paused at \(percent(progress))"
@@ -162,6 +162,7 @@ struct ModelSelectorCard: View {
             return option.requiresDownload ? "Downloaded" : "Ready"
         case .needsDownload: return "Not downloaded"
         case .deleting: return "Deleting"
+        case .queued: return "Waiting to download"
         case .preparing: return "Preparing"
         case let .downloading(progress): return "Downloading, \(Int((progress.fraction * 100).rounded())) percent"
         case .paused: return "Paused"
@@ -215,9 +216,9 @@ struct ModelSelectorCard: View {
                 .padding(.horizontal, 10)
                 .frame(height: 22)
                 .background(.primary, in: .capsule)
-                .opacity(canDownload ? 1 : 0.5)
-                .help(canDownload ? "Download this model" : "Wait for the current download to finish")
-                .allowsHitTesting(!canDownload)
+                .allowsHitTesting(false)
+        case .queued:
+            ModelDownloadButton(title: "Remove from Queue", symbol: "xmark", action: action)
         case .deleting, .preparing:
             ProgressView()
                 .controlSize(.small)

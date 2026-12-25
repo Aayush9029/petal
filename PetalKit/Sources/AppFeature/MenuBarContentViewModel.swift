@@ -58,7 +58,6 @@ public final class MenuBarContentViewModel {
     public var notice: Notice? {
         if case let .error(message) = appModel.sessionState { return .problem(message) }
         if isRecording { return nil }
-        if let download { return .download(download) }
         if appModel.isProcessing { return .activity("\(appModel.statusTitle)…") }
         if !shouldShowPermissionsSection, let message = appModel.menuTransientMessage { return .problem(message) }
         if appModel.isWarmingModel {
@@ -70,7 +69,8 @@ public final class MenuBarContentViewModel {
     /// Grows each time the user should learn that Petal cannot hear them.
     public var microphoneReminders: Int { appModel.microphoneReminders }
 
-    private var download: Download? {
+    /// Stays in the menu during a recording and after an error, because the transfer goes on.
+    public var download: Download? {
         let downloads = appModel.modelDownloadViewModel
         guard let model = downloads.downloadingModelOption ?? appModel.selectedModelOption else { return nil }
         return switch downloads.state {
