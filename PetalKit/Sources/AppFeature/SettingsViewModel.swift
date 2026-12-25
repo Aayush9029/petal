@@ -308,10 +308,6 @@ public final class SettingsViewModel {
             $fileTranscriptionModelID.withLock { $0 = "" }
         }
         appModel.refreshModelCatalog()
-
-        if selectedModelID == option.rawValue {
-            ensureReadySelectedModel(excluding: option)
-        }
     }
 
     private func ensureReadySelectedModel(excluding excludedOption: ModelOption) {
