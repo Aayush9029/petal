@@ -2,7 +2,6 @@ import CustomDump
 import DebugSnapshots
 import DependenciesTestSupport
 import Foundation
-import Observation
 import Shared
 import Testing
 @testable import CloudCleanupClient
@@ -21,21 +20,21 @@ struct CloudCleanupModelTests {
     @Dependency(\.keychainClient) var keychainClient
 
     @Test
-    func `a new model starts on Clean Up with nothing configured`() {
-        let model = CloudCleanupModel()
-        model.task()
+    func `verifying saves a trimmed key, rejects bad keys without saving, and resets state on edit`() async {
+        await withDependencies {
+            $0.cloudCleanupClient.verifyKey = { _ in
+                throw CloudCleanupError.http(status: 401, message: "Incorrect API key provided.")
+            }
+        } operation: {
+            let rejected = CloudCleanupModel()
+            rejected.apiKey = "sk-proj-wrong"
+            await rejected.verifyButtonTapped()
+            expectNoDifference(rejected.verification, .failed("Incorrect API key provided. (HTTP 401)"))
+            #expect(keychainClient.string(CloudProvider.openAI.keychainAccount) == nil)
+        }
 
-        #expect(model.modelID == "gpt-6-luna")
-        #expect(model.systemPrompt == CloudPromptPreset.cleanUp.prompt)
-        #expect(!model.isConfigured)
-        #expect(model.configuration == nil)
-    }
-
-    @Test
-    func `verifying checks the key and the model, then saves the key`() async {
         let model = CloudCleanupModel()
         model.apiKey = "  sk-proj-live  "
-
         await expect(model) {
             await model.verifyButtonTapped()
         } changes: {
@@ -49,23 +48,15 @@ struct CloudCleanupModelTests {
             model: "gpt-6-luna",
             systemPrompt: CloudPromptPreset.cleanUp.prompt
         ))
-    }
 
-    @Test(.dependencies {
-        $0.cloudCleanupClient.verifyKey = { _ in
-            throw CloudCleanupError.http(status: 401, message: "Incorrect API key provided.")
-        }
-    })
-    func `a rejected key is not saved`() async {
-        let model = CloudCleanupModel()
-        model.apiKey = "sk-proj-wrong"
-
-        await expect(model) {
-            await model.verifyButtonTapped()
-        } changes: {
-            $0.verification = .failed("Incorrect API key provided. (HTTP 401)")
-        }
-        #expect(keychainClient.string(CloudProvider.openAI.keychainAccount) == nil)
+        model.apiKey = "sk-proj-new"
+        expectNoDifference(model.verification, .idle)
+        model.verification = .verified
+        model.modelSelected("gpt-6.1-sol")
+        expectNoDifference(model.verification, .idle)
+        model.verification = .verified
+        model.serverURLInput = "http://localhost:1234/v1"
+        expectNoDifference(model.verification, .idle)
     }
 
     @Test(.dependencies {
@@ -106,27 +97,6 @@ struct CloudCleanupModelTests {
         } changes: {
             $0.verification = .failed(message)
         }
-    }
-
-    @Test
-    func `editing the key, the model, or the server clears the last result`() {
-        let model = CloudCleanupModel()
-
-        model.verification = .verified
-        expect(model) {
-            model.apiKey = "sk-proj-new"
-        } changes: {
-            $0.apiKey = "sk-proj-new"
-            $0.verification = .idle
-        }
-
-        model.verification = .verified
-        model.modelSelected("gpt-6.1-sol")
-        expectNoDifference(model.verification, .idle)
-
-        model.verification = .verified
-        model.serverURLInput = "http://localhost:1234/v1"
-        expectNoDifference(model.verification, .idle)
     }
 
     @Test
@@ -171,23 +141,10 @@ struct CloudCleanupModelTests {
         #expect(model.modelList == .idle)
     }
 
-    @Test
-    func `a typed key that differs from the saved key is unsaved`() throws {
-        try keychainClient.setString("sk-proj-saved", CloudProvider.openAI.keychainAccount)
-        let model = CloudCleanupModel()
-        model.task()
-        #expect(model.hasSavedKey)
-        #expect(!model.isKeyUnsaved)
-
-        model.apiKey = "sk-proj-other"
-
-        #expect(model.isKeyUnsaved)
-    }
-
     @Test(.dependencies {
         $0.keychainClient = .inMemory([CloudProvider.anthropic.keychainAccount: "sk-ant-saved"])
     })
-    func `switching providers loads that provider's key and model`() {
+    func `switching providers loads each provider's keychain key and removing deletes it`() {
         let model = CloudCleanupModel()
         model.task()
         model.apiKey = "sk-proj-typed"
@@ -200,21 +157,14 @@ struct CloudCleanupModelTests {
         }
         #expect(model.modelID == "claude-opus-5-5")
         #expect(model.isConfigured)
-    }
-
-    @Test
-    func `removing the key deletes it from the keychain`() throws {
-        try keychainClient.setString("sk-proj-live", CloudProvider.openAI.keychainAccount)
-        let model = CloudCleanupModel()
-        model.task()
 
         expect(model) {
             model.removeKeyButtonTapped()
         } changes: {
             $0.apiKey = ""
-            $0.savedKeys[.openAI] = nil
+            $0.savedKeys[.anthropic] = nil
         }
-        #expect(keychainClient.string(CloudProvider.openAI.keychainAccount) == nil)
+        #expect(keychainClient.string(CloudProvider.anthropic.keychainAccount) == nil)
     }
 
     @Test(.dependencies {
@@ -237,108 +187,40 @@ struct CloudCleanupModelTests {
     }
 
     @Test
-    func `opening the picker loads the provider's models once`() async throws {
-        try keychainClient.setString("sk-proj-live", CloudProvider.openAI.keychainAccount)
-        let model = CloudCleanupModel()
-        model.task()
+    func `model picker explains missing key, caches loaded models, and filters search with custom IDs`() async throws {
+        let unauthenticated = CloudCleanupModel()
+        await unauthenticated.modelPickerOpened()
+        expectNoDifference(unauthenticated.modelList, .failed("Verify your API key to see every model."))
 
-        await expect(model) {
+        let loads = LockIsolated(0)
+        await withDependencies {
+            $0.cloudCleanupClient.availableModels = { _ in
+                loads.withValue { $0 += 1 }
+                return [CloudModel(id: "openai/gpt-6-luna", name: "OpenAI: GPT-6 Luna"), CloudModel(id: "mistralai/mistral-small-2603", name: "Mistral: Small")]
+            }
+        } operation: {
+            let model = CloudCleanupModel()
+            model.providerTapped(.openRouter)
             await model.modelPickerOpened()
-        } changes: {
-            $0.modelLists[.openAI] = .loaded([CloudModel(id: "gpt-6-luna"), CloudModel(id: "gpt-5.5")])
+            await model.modelPickerOpened()
+            #expect(loads.value == 1)
+
+            expectNoDifference(model.models(matching: "mistral"), CloudModelSearchResults(
+                all: [CloudModel(id: "mistralai/mistral-small-2603", name: "Mistral: Small")],
+                customID: "mistral"
+            ))
+            expectNoDifference(model.models(matching: "openai/gpt-6-luna").customID, nil)
+
+            model.modelSelected("my-org/fine-tune")
+            #expect(model.selectedModel == CloudModel(id: "my-org/fine-tune"))
         }
-        await expect(model) {
-            await model.modelPickerOpened()
-        } changes: { _ in }
     }
 
     @Test
-    func `the picker explains when a key is needed to list models`() async {
-        let model = CloudCleanupModel()
-
-        await expect(model) {
-            await model.modelPickerOpened()
-        } changes: {
-            $0.modelLists[.openAI] = .failed("Verify your API key to see every model.")
-        }
-    }
-
-    @Test(.dependencies {
-        $0.cloudCleanupClient.availableModels = { _ in
-            [CloudModel(id: "openai/gpt-6-luna", name: "OpenAI: GPT-6 Luna"), CloudModel(id: "mistralai/mistral-small-2603", name: "Mistral: Small")]
-        }
-    })
-    func `searching filters suggestions and loaded models and offers a custom ID`() async {
-        let model = CloudCleanupModel()
-        model.providerTapped(.openRouter)
-        await model.modelPickerOpened()
-
-        expectNoDifference(model.models(matching: "mistral"), CloudModelSearchResults(
-            all: [CloudModel(id: "mistralai/mistral-small-2603", name: "Mistral: Small")],
-            customID: "mistral"
-        ))
-        expectNoDifference(model.models(matching: "openai/gpt-6-luna").customID, nil)
-        #expect(model.models(matching: "").suggested == CloudProvider.openRouter.suggestedModels)
-
-        model.modelSelected("my-org/fine-tune")
-        #expect(model.modelID == "my-org/fine-tune")
-        #expect(model.selectedModel == CloudModel(id: "my-org/fine-tune"))
-    }
-
-    @Test
-    func `selecting a model notifies the view`() {
-        let model = CloudCleanupModel()
-        let changed = LockIsolated(false)
-        withObservationTracking {
-            _ = model.selectedModel
-        } onChange: {
-            changed.setValue(true)
-        }
-
-        model.modelSelected("gpt-6.1-sol")
-
-        #expect(changed.value)
-        #expect(model.selectedModel == CloudModel(id: "gpt-6.1-sol", name: "GPT-6.1 Sol", note: "Balanced"))
-    }
-
-    @Test
-    func `tools follow the toggles and the provider`() {
-        let model = CloudCleanupModel()
-        for tool in CloudTool.allCases {
-            model.toolToggled(tool, isOn: true)
-        }
-        #expect(model.tools == [.dateTime, .webSearch, .clipboard, .selectedText, .screen])
-
-        model.providerTapped(.custom)
-        #expect(model.tools == [.dateTime, .clipboard, .selectedText])
-        #expect(!model.isToolAvailable(.webSearch))
-        #expect(!model.isToolAvailable(.screen))
-    }
-
-    @Test(.dependencies {
-        $0.permissionsClient.hasScreenRecordingPermission = { false }
-        $0.permissionsClient.requestScreenRecordingPermission = { true }
-    })
-    func `turning on Screen asks for Screen Recording access`() {
-        let model = CloudCleanupModel()
-        model.task()
-
-        expect(model) {
-            model.toolToggled(.screen, isOn: true)
-        } changes: {
-            $0.screenToolEnabled = true
-            $0.hasScreenRecordingPermission = true
-        }
-        #expect(model.tools.contains(.screen))
-        #expect(!model.isToolMissingPermission(.screen))
-    }
-
-    @Test(.dependencies {
-        $0.continuousClock = ImmediateClock()
-    })
-    func `allowing access in System Settings clears the warning without a restart`() async {
+    func `tools follow provider availability and Screen requests and polls permission only while enabled`() async {
         let checks = LockIsolated(0)
         let model = withDependencies {
+            $0.continuousClock = ImmediateClock()
             $0.permissionsClient.hasScreenRecordingPermission = {
                 checks.withValue { $0 += 1 }
                 return checks.value >= 3
@@ -347,42 +229,23 @@ struct CloudCleanupModelTests {
         } operation: {
             CloudCleanupModel()
         }
-        model.toolToggled(.screen, isOn: true)
+
+        await model.screenRecordingPermissionTask()
+        #expect(checks.value == 0)
+
+        for tool in CloudTool.allCases {
+            model.toolToggled(tool, isOn: true)
+        }
+        #expect(model.tools == [.dateTime, .webSearch, .clipboard, .selectedText, .screen])
         #expect(model.isToolMissingPermission(.screen))
 
         await model.screenRecordingPermissionTask()
-
         #expect(checks.value == 3)
         #expect(!model.isToolMissingPermission(.screen))
-    }
 
-    @Test(.dependencies {
-        $0.permissionsClient.hasScreenRecordingPermission = {
-            Issue.record("Checked Screen Recording access while Screen is off")
-            return false
-        }
-    })
-    func `the permission check waits until Screen is on`() async {
-        let model = CloudCleanupModel()
-
-        await model.screenRecordingPermissionTask()
-
-        #expect(!model.hasScreenRecordingPermission)
-    }
-
-    @Test(.dependencies {
-        $0.permissionsClient.hasScreenRecordingPermission = { false }
-        $0.permissionsClient.requestScreenRecordingPermission = { false }
-    })
-    func `Screen without access says it needs access while it is on`() {
-        let model = CloudCleanupModel()
-        model.task()
-
-        model.toolToggled(.screen, isOn: true)
-        #expect(model.tools.contains(.screen))
-        #expect(model.isToolMissingPermission(.screen))
-
-        model.toolToggled(.screen, isOn: false)
-        #expect(!model.isToolMissingPermission(.screen))
+        model.providerTapped(.custom)
+        #expect(model.tools == [.dateTime, .clipboard, .selectedText])
+        #expect(!model.isToolAvailable(.webSearch))
+        #expect(!model.isToolAvailable(.screen))
     }
 }

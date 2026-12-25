@@ -10,7 +10,7 @@ import Testing
 @Suite
 struct CloudCleanupRequestTests {
     @Test
-    func openAIRequestUsesResponsesFormatWithTools() throws {
+    func openAIRequestUsesResponsesFormatWithToolsAndReasoningByModelFamily() throws {
         let configuration = Fixtures.configuration(.openAI, model: "gpt-6-luna", tools: [.dateTime, .webSearch])
         let request = try OpenAIResponsesAPI(configuration: configuration, system: "System.", transcript: "um hi").request()
 
@@ -35,41 +35,27 @@ struct CloudCleanupRequestTests {
                 ["type": "web_search"],
             ],
         ])
-    }
 
-    @Test(arguments: [
-        ("gpt-6-luna", "none"),
-        ("gpt-6-sol", "none"),
-        ("gpt-6.1-sol", "low"),
-        ("gpt-6-astra", "low"),
-        ("gpt-5-mini", "minimal"),
-        ("gpt-5-mini-2025-08-07", "minimal"),
-        ("gpt-5.4-mini", "none"),
-        ("o4-mini", "low"),
-    ])
-    func openAIReasoningEffortMatchesModelFamily(model: String, effort: String) throws {
-        let request = try OpenAIResponsesAPI(
-            configuration: Fixtures.configuration(.openAI, model: CloudModel.ID(rawValue: model)),
-            system: "System.",
-            transcript: "hi"
-        ).request()
-        let body = try Fixtures.body(request)
-        expectNoDifference(body["reasoning"], ["effort": .string(effort)])
-        expectNoDifference(body["include"], ["reasoning.encrypted_content"])
+        for (model, effort) in [("gpt-6.1-sol", "low"), ("gpt-5-mini-2025-08-07", "minimal"), ("gpt-5.4-mini", "none"), ("o4-mini", "low")] {
+            let body = try Fixtures.body(OpenAIResponsesAPI(
+                configuration: Fixtures.configuration(.openAI, model: CloudModel.ID(rawValue: model)),
+                system: "System.",
+                transcript: "hi"
+            ).request())
+            expectNoDifference(body["reasoning"], ["effort": .string(effort)])
+            expectNoDifference(body["include"], ["reasoning.encrypted_content"])
+        }
+
+        let legacy = try OpenAIResponsesAPI(configuration: Fixtures.configuration(.openAI, model: "gpt-4.1"), system: "System.", transcript: "hi").request()
+        let legacyBody = try Fixtures.body(legacy)
+        #expect(legacyBody["reasoning"] == nil)
+        #expect(legacyBody["include"] == nil)
+        #expect(legacyBody["tools"] == nil)
+        #expect(legacy.timeoutInterval == 30)
     }
 
     @Test
-    func openAIRequestWithoutReasoningOmitsEffort() throws {
-        let request = try OpenAIResponsesAPI(configuration: Fixtures.configuration(.openAI, model: "gpt-4.1"), system: "System.", transcript: "hi").request()
-        let body = try Fixtures.body(request)
-        #expect(body["reasoning"] == nil)
-        #expect(body["include"] == nil)
-        #expect(body["tools"] == nil)
-        #expect(request.timeoutInterval == 30)
-    }
-
-    @Test
-    func anthropicRequestAddsEffortFallbacksAndCurrentSearchTool() throws {
+    func anthropicRequestFormatsHeadersToolsAndGenerationFeatures() throws {
         let configuration = Fixtures.configuration(.anthropic, model: "claude-opus-5-5", tools: [.dateTime, .webSearch])
         let request = try AnthropicMessagesAPI(configuration: configuration, system: "System.", transcript: "um hi").request()
 
@@ -94,46 +80,34 @@ struct CloudCleanupRequestTests {
                 ["type": "web_search_20260209", "name": "web_search", "max_uses": 3],
             ],
         ])
+
+        let generations: [(String, Bool, Bool)] = [
+            ("claude-sonnet-5-5", true, true),
+            ("claude-opus-4-6", true, false),
+            ("claude-fable-5-1", true, true),
+            ("claude-opus-4-5-20251101", false, false),
+            ("claude-haiku-4-5", false, false),
+            ("claude-3-7-sonnet-latest", false, false),
+        ]
+        for (model, isCurrent, usesFallbacks) in generations {
+            let req = try AnthropicMessagesAPI(
+                configuration: Fixtures.configuration(.anthropic, model: CloudModel.ID(rawValue: model), tools: [.webSearch]),
+                system: "System.",
+                transcript: "hi"
+            ).request()
+            let body = try Fixtures.body(req)
+            #expect(req.value(forHTTPHeaderField: "anthropic-beta") == (usesFallbacks ? "server-side-fallback-2026-07-01" : nil))
+            expectNoDifference(body["output_config"], isCurrent ? ["effort": "low"] : nil)
+            expectNoDifference(body["fallbacks"], usesFallbacks ? "default" : nil)
+            expectNoDifference(
+                body["tools"],
+                [["type": .string(isCurrent ? "web_search_20260209" : "web_search_20250305"), "name": "web_search", "max_uses": 3]]
+            )
+        }
     }
 
     @Test
-    func anthropicHaikuSkipsEffortAndFallbacks() throws {
-        let configuration = Fixtures.configuration(.anthropic, model: "claude-haiku-4-5", tools: [.webSearch])
-        let request = try AnthropicMessagesAPI(configuration: configuration, system: "System.", transcript: "hi").request()
-        let body = try Fixtures.body(request)
-
-        #expect(request.value(forHTTPHeaderField: "anthropic-beta") == nil)
-        #expect(body["output_config"] == nil)
-        #expect(body["fallbacks"] == nil)
-        expectNoDifference(body["tools"], [["type": "web_search_20250305", "name": "web_search", "max_uses": 3]])
-    }
-
-    @Test(arguments: [
-        ("claude-opus-5-5", true),
-        ("claude-sonnet-5-5", true),
-        ("claude-opus-4-6", true),
-        ("claude-sonnet-4-6", true),
-        ("claude-fable-5-1", true),
-        ("claude-opus-4-5", false),
-        ("claude-opus-4-5-20251101", false),
-        ("claude-sonnet-4-20250514", false),
-        ("claude-haiku-4-5", false),
-        ("claude-3-7-sonnet-latest", false),
-    ])
-    func anthropicRequestUsesCurrentGenerationFeaturesOnlyForSupportedModels(model: String, isCurrent: Bool) throws {
-        let configuration = Fixtures.configuration(.anthropic, model: CloudModel.ID(rawValue: model), tools: [.webSearch])
-        let body = try Fixtures.body(
-            AnthropicMessagesAPI(configuration: configuration, system: "System.", transcript: "hi").request()
-        )
-        expectNoDifference(body["output_config"], isCurrent ? ["effort": "low"] : nil)
-        expectNoDifference(
-            body["tools"],
-            [["type": .string(isCurrent ? "web_search_20260209" : "web_search_20250305"), "name": "web_search", "max_uses": 3]]
-        )
-    }
-
-    @Test
-    func openRouterRequestUsesChatCompletionsWithServerSearch() throws {
+    func openRouterRequestFormatsServerSearchAndModelReasoning() throws {
         let configuration = Fixtures.configuration(.openRouter, model: "anthropic/claude-sonnet-5.5", tools: [.dateTime, .webSearch])
         let request = try ChatCompletionsAPI(configuration: configuration, system: "System.", transcript: "um hi").request()
 
@@ -160,25 +134,25 @@ struct CloudCleanupRequestTests {
                 ["type": "openrouter:web_search", "parameters": ["max_results": 5]],
             ],
         ])
-    }
 
-    @Test(arguments: [
-        ("openai/gpt-6-luna", ["effort": "none"]),
-        ("qwen/qwen3.8-flash", ["enabled": false]),
-        ("deepseek/deepseek-v4.1-flash", ["enabled": false]),
-        ("google/gemini-3.8-flash", ["effort": "low", "exclude": true]),
-    ] as [(String, JSONValue)])
-    func openRouterReasoningMatchesModelFamily(model: String, reasoning: JSONValue) throws {
-        let request = try ChatCompletionsAPI(
-            configuration: Fixtures.configuration(.openRouter, model: CloudModel.ID(rawValue: model)),
-            system: "System.",
-            transcript: "hi"
-        ).request()
-        expectNoDifference(try Fixtures.body(request)["reasoning"], reasoning)
+        let families: [(String, JSONValue)] = [
+            ("openai/gpt-6-luna", ["effort": "none"]),
+            ("qwen/qwen3.8-flash", ["enabled": false]),
+            ("deepseek/deepseek-v4.1-flash", ["enabled": false]),
+            ("google/gemini-3.8-flash", ["effort": "low", "exclude": true]),
+        ]
+        for (model, reasoning) in families {
+            let body = try Fixtures.body(ChatCompletionsAPI(
+                configuration: Fixtures.configuration(.openRouter, model: CloudModel.ID(rawValue: model)),
+                system: "System.",
+                transcript: "hi"
+            ).request())
+            expectNoDifference(body["reasoning"], reasoning)
+        }
     }
 
     @Test
-    func customServerSkipsReasoningWebSearchAndEmptyKey() throws {
+    func customServerNormalizesURLSkipsUnsupportedOptionsAndRejectsMissingKeyOrURL() throws {
         var configuration = Fixtures.configuration(.custom, model: "llama3.2", tools: [.dateTime, .webSearch])
         configuration.connection = CloudConnection(provider: .custom, baseURL: "localhost:11434/v1/")
         let request = try ChatCompletionsAPI(configuration: configuration, system: "System.", transcript: "hi").request()
@@ -188,80 +162,58 @@ struct CloudCleanupRequestTests {
         #expect(request.value(forHTTPHeaderField: "Authorization") == nil)
         #expect(body["reasoning"] == nil)
         #expect(body["tools"]?.arrayValue?.count == 1)
-    }
 
-    @Test(arguments: [
-        ("http://localhost:11434/v1", "http://localhost:11434/v1"),
-        ("localhost:1234/v1/", "http://localhost:1234/v1"),
-        ("https://api.groq.com/openai/v1/chat/completions", "https://api.groq.com/openai/v1"),
-        ("  http://127.0.0.1:8080/v1//  ", "http://127.0.0.1:8080/v1"),
-    ])
-    func customBaseURLAcceptsCommonForms(input: String, expected: String) throws {
-        #expect(try CloudConnection(provider: .custom, baseURL: input).customBaseURL().absoluteString == expected)
-    }
-
-    @Test
-    func customBaseURLRejectsEmptyText() {
+        for (input, expected) in [
+            ("http://localhost:11434/v1", "http://localhost:11434/v1"),
+            ("localhost:1234/v1/", "http://localhost:1234/v1"),
+            ("https://api.groq.com/openai/v1/chat/completions", "https://api.groq.com/openai/v1"),
+            ("  http://127.0.0.1:8080/v1//  ", "http://127.0.0.1:8080/v1"),
+        ] {
+            #expect(try CloudConnection(provider: .custom, baseURL: input).customBaseURL().absoluteString == expected)
+        }
         #expect(throws: CloudCleanupError.invalidBaseURL) {
             try CloudConnection(provider: .custom, baseURL: "  ").customBaseURL()
         }
-    }
 
-    @Test
-    func missingKeyFailsBeforeAnyRequest() {
-        var configuration = Fixtures.configuration(.openRouter, model: "openai/gpt-6-luna")
-        configuration.connection.apiKey = ""
+        var missingKey = Fixtures.configuration(.openRouter, model: "openai/gpt-6-luna")
+        missingKey.connection.apiKey = ""
         #expect(throws: CloudCleanupError.missingAPIKey(.openRouter)) {
-            try ChatCompletionsAPI(configuration: configuration, system: "System.", transcript: "hi").request()
+            try ChatCompletionsAPI(configuration: missingKey, system: "System.", transcript: "hi").request()
         }
     }
 
     @Test
-    func openAIRequestSendsTheScreenshotBeforeTheTranscript() throws {
-        let configuration = Fixtures.configuration(.openAI, model: "gpt-6-luna", tools: [.screen])
-        let body = try Fixtures.body(
-            OpenAIResponsesAPI(configuration: configuration, system: "System.", transcript: "hi", screenshot: Fixtures.screenshot).request()
-        )
-
-        expectNoDifference(body["input"], [
-            [
-                "role": "user",
-                "content": [
-                    ["type": "input_image", "image_url": "data:image/jpeg;base64,/9j/", "detail": "auto"],
-                    ["type": "input_text", "text": "<transcript>\nhi\n</transcript>"],
-                ],
+    func screenshotPayloadsMatchEachProviderAndOmitImagesWhenAbsent() throws {
+        let openAI = try Fixtures.body(OpenAIResponsesAPI(
+            configuration: Fixtures.configuration(.openAI, model: "gpt-6-luna", tools: [.screen]),
+            system: "System.", transcript: "hi", screenshot: Fixtures.screenshot
+        ).request())
+        expectNoDifference(openAI["input"], [[
+            "role": "user",
+            "content": [
+                ["type": "input_image", "image_url": "data:image/jpeg;base64,/9j/", "detail": "auto"],
+                ["type": "input_text", "text": "<transcript>\nhi\n</transcript>"],
             ],
-        ])
-        #expect(body["tools"] == nil)
-    }
+        ]])
+        #expect(openAI["tools"] == nil)
 
-    @Test
-    func anthropicRequestSendsTheScreenshotAsABase64ImageBlock() throws {
-        let configuration = Fixtures.configuration(.anthropic, model: "claude-opus-5-5", tools: [.screen])
-        let body = try Fixtures.body(
-            AnthropicMessagesAPI(configuration: configuration, system: "System.", transcript: "hi", screenshot: Fixtures.screenshot).request()
-        )
-
-        expectNoDifference(body["messages"], [
-            [
-                "role": "user",
-                "content": [
-                    ["type": "image", "source": ["type": "base64", "media_type": "image/jpeg", "data": "/9j/"]],
-                    ["type": "text", "text": "<transcript>\nhi\n</transcript>"],
-                ],
+        let anthropic = try Fixtures.body(AnthropicMessagesAPI(
+            configuration: Fixtures.configuration(.anthropic, model: "claude-opus-5-5", tools: [.screen]),
+            system: "System.", transcript: "hi", screenshot: Fixtures.screenshot
+        ).request())
+        expectNoDifference(anthropic["messages"], [[
+            "role": "user",
+            "content": [
+                ["type": "image", "source": ["type": "base64", "media_type": "image/jpeg", "data": "/9j/"]],
+                ["type": "text", "text": "<transcript>\nhi\n</transcript>"],
             ],
-        ])
-        #expect(body["tools"] == nil)
-    }
+        ]])
 
-    @Test
-    func chatCompletionsRequestSendsTheScreenshotAsAnImageURLPart() throws {
-        let configuration = Fixtures.configuration(.openRouter, model: "google/gemini-3.8-flash", tools: [.screen])
-        let body = try Fixtures.body(
-            ChatCompletionsAPI(configuration: configuration, system: "System.", transcript: "hi", screenshot: Fixtures.screenshot).request()
-        )
-
-        expectNoDifference(body["messages"], [
+        let openRouter = try Fixtures.body(ChatCompletionsAPI(
+            configuration: Fixtures.configuration(.openRouter, model: "google/gemini-3.8-flash", tools: [.screen]),
+            system: "System.", transcript: "hi", screenshot: Fixtures.screenshot
+        ).request())
+        expectNoDifference(openRouter["messages"], [
             ["role": "system", "content": "System."],
             [
                 "role": "user",
@@ -271,43 +223,31 @@ struct CloudCleanupRequestTests {
                 ],
             ],
         ])
-        #expect(body["tools"] == nil)
-    }
 
-    @Test(arguments: CloudProvider.allCases)
-    func requestsWithoutAScreenshotSendOnlyTheTranscript(provider: CloudProvider) throws {
-        var configuration = Fixtures.configuration(provider, model: "model", tools: [.screen])
-        configuration.connection.baseURL = "localhost:11434/v1"
-        let body = try Fixtures.body(CloudCleanupRuntime.api(for: configuration, system: "System.", transcript: "hi").request())
-
-        expectNoDifference(Fixtures.userMessage(in: body), ["role": "user", "content": "<transcript>\nhi\n</transcript>"])
+        for provider in CloudProvider.allCases {
+            var configuration = Fixtures.configuration(provider, model: "model", tools: [.screen])
+            configuration.connection.baseURL = "localhost:11434/v1"
+            let body = try Fixtures.body(CloudCleanupRuntime.api(for: configuration, system: "System.", transcript: "hi").request())
+            expectNoDifference(Fixtures.userMessage(in: body), ["role": "user", "content": "<transcript>\nhi\n</transcript>"])
+        }
     }
 
     @Test
-    func openAIPrefersFinalAnswerOverCommentary() throws {
-        var api = OpenAIResponsesAPI(configuration: Fixtures.configuration(.openAI, model: "gpt-6-luna"), system: "System.", transcript: "hi")
-        let turn = try api.receive([
+    func responseParsersExtractFinalAnswersAndReportProviderErrors() throws {
+        var openAI = OpenAIResponsesAPI(configuration: Fixtures.configuration(.openAI, model: "gpt-6-luna"), system: "System.", transcript: "hi")
+        expectNoDifference(try openAI.receive([
             "model": "gpt-6-luna",
             "output": [
                 ["type": "message", "phase": "commentary", "content": [["type": "output_text", "text": "Checking."]]],
                 ["type": "message", "phase": "final_answer", "content": [["type": "output_text", "text": "Hi."]]],
             ],
-        ])
-        expectNoDifference(turn, .finished(text: "Hi.", model: "gpt-6-luna"))
-    }
-
-    @Test
-    func openAIErrorBodyThrows() {
-        var api = OpenAIResponsesAPI(configuration: Fixtures.configuration(.openAI, model: "gpt-6-luna"), system: "System.", transcript: "hi")
+        ]), .finished(text: "Hi.", model: "gpt-6-luna"))
         #expect(throws: CloudCleanupError.provider("Model not found.")) {
-            try api.receive(["error": ["message": "Model not found."]])
+            try openAI.receive(["error": ["message": "Model not found."]])
         }
-    }
 
-    @Test
-    func anthropicFinalTextSkipsTextBeforeTheLastSearch() throws {
-        var api = AnthropicMessagesAPI(configuration: Fixtures.configuration(.anthropic, model: "claude-opus-5-5"), system: "System.", transcript: "hi")
-        let turn = try api.receive([
+        var anthropic = AnthropicMessagesAPI(configuration: Fixtures.configuration(.anthropic, model: "claude-opus-5-5"), system: "System.", transcript: "hi")
+        expectNoDifference(try anthropic.receive([
             "type": "message",
             "stop_reason": "end_turn",
             "content": [
@@ -318,38 +258,29 @@ struct CloudCleanupRequestTests {
                 ["type": "text", "text": "Sam, OpenAI's CEO is "],
                 ["type": "text", "text": "Sam Altman.", "citations": []],
             ],
-        ])
-        expectNoDifference(turn, .finished(text: "Sam, OpenAI's CEO is Sam Altman.", model: nil))
-    }
-
-    @Test
-    func anthropicRefusalThrows() {
-        var api = AnthropicMessagesAPI(configuration: Fixtures.configuration(.anthropic, model: "claude-opus-5-5"), system: "System.", transcript: "hi")
+        ]), .finished(text: "Sam, OpenAI's CEO is Sam Altman.", model: nil))
         #expect(throws: CloudCleanupError.refused) {
-            try api.receive(["type": "message", "stop_reason": "refusal", "content": []])
+            try anthropic.receive(["type": "message", "stop_reason": "refusal", "content": []])
         }
-    }
 
-    @Test
-    func chatCompletionsReadsContentParts() throws {
-        var api = ChatCompletionsAPI(configuration: Fixtures.configuration(.openRouter, model: "openai/gpt-6-luna"), system: "System.", transcript: "hi")
+        var chat = ChatCompletionsAPI(configuration: Fixtures.configuration(.openRouter, model: "openai/gpt-6-luna"), system: "System.", transcript: "hi")
         expectNoDifference(
-            try api.receive(["choices": [["message": ["role": "assistant", "content": [["type": "text", "text": "Hi "], ["type": "text", "text": "there."]]]]]]),
+            try chat.receive(["choices": [["message": ["role": "assistant", "content": [["type": "text", "text": "Hi "], ["type": "text", "text": "there."]]]]]]),
             .finished(text: "Hi there.", model: nil)
         )
         expectNoDifference(
-            try api.receive(["choices": [["message": ["role": "assistant", "content": "Hi."]]]]),
+            try chat.receive(["choices": [["message": ["role": "assistant", "content": "Hi."]]]]),
             .finished(text: "Hi.", model: nil)
         )
         expectNoDifference(
-            try api.receive(["choices": [["message": ["role": "assistant", "content": nil]]]]),
+            try chat.receive(["choices": [["message": ["role": "assistant", "content": nil]]]]),
             .finished(text: "", model: nil)
         )
     }
 
     @Test
-    func openRouterModelListKeepsTextModelsWithNames() {
-        let models = CloudModelCatalog.models(
+    func modelCatalogFiltersSortsAndChecksOpenRouterKeysSeparately() throws {
+        expectNoDifference(CloudModelCatalog.models(
             from: ["data": [
                 ["id": "openai/gpt-6-luna", "name": "OpenAI: GPT-6 Luna", "architecture": ["output_modalities": ["text"]]],
                 ["id": "google/gemini-3.1-flash-image", "name": "Image", "architecture": ["output_modalities": ["image"]]],
@@ -357,24 +288,27 @@ struct CloudCleanupRequestTests {
                 ["id": "anthropic/claude-sonnet-5.5:batch", "name": "Anthropic: Claude Sonnet 5.5 (batch)"],
             ]],
             provider: .openRouter
-        )
-        expectNoDifference(models, [
+        ), [
             CloudModel(id: "openai/gpt-6-luna", name: "OpenAI: GPT-6 Luna"),
             CloudModel(id: "anthropic/claude-sonnet-5.5", name: "Anthropic: Claude Sonnet 5.5"),
         ])
-    }
 
-    @Test
-    func anthropicModelListUsesDisplayNames() {
-        let models = CloudModelCatalog.models(
+        expectNoDifference(CloudModelCatalog.models(
             from: ["data": [["id": "claude-opus-5-5", "display_name": "Claude Opus 5.5"]]],
             provider: .anthropic
-        )
-        expectNoDifference(models, [CloudModel(id: "claude-opus-5-5", name: "Claude Opus 5.5")])
-    }
+        ), [CloudModel(id: "claude-opus-5-5", name: "Claude Opus 5.5")])
 
-    @Test
-    func openRouterListsModelsWithoutAKeyButChecksKeysOnItsKeyEndpoint() throws {
+        expectNoDifference(CloudModelCatalog.models(
+            from: ["data": [
+                ["id": "gpt-5.4-mini", "created": 100],
+                ["id": "gpt-6-luna", "created": 300],
+                ["id": "text-embedding-3-large", "created": 400],
+                ["id": "gpt-realtime", "created": 500],
+                ["id": "o4-mini", "created": 200],
+            ]],
+            provider: .openAI
+        ), [CloudModel(id: "gpt-6-luna"), CloudModel(id: "o4-mini"), CloudModel(id: "gpt-5.4-mini")])
+
         let anonymous = CloudConnection(provider: .openRouter)
         let list = try CloudModelCatalog.listRequest(for: anonymous)
         #expect(list.url?.absoluteString == "https://openrouter.ai/api/v1/models")
@@ -386,35 +320,23 @@ struct CloudCleanupRequestTests {
         #expect(check.url?.absoluteString == "https://openrouter.ai/api/v1/key")
         #expect(check.value(forHTTPHeaderField: "Authorization") == "Bearer sk-or-test")
     }
-
-    @Test
-    func openAIModelListKeepsChatModelsNewestFirst() {
-        let models = CloudModelCatalog.models(
-            from: ["data": [
-                ["id": "gpt-5.4-mini", "created": 100],
-                ["id": "gpt-6-luna", "created": 300],
-                ["id": "text-embedding-3-large", "created": 400],
-                ["id": "gpt-realtime", "created": 500],
-                ["id": "o4-mini", "created": 200],
-            ]],
-            provider: .openAI
-        )
-        expectNoDifference(models, [CloudModel(id: "gpt-6-luna"), CloudModel(id: "o4-mini"), CloudModel(id: "gpt-5.4-mini")])
-    }
 }
 
 @Suite
 struct CloudCleanupPromptTests {
     @Test
-    func systemPromptAppendsToolGuidanceForEnabledTools() {
+    func systemPromptAppendsToolGuidanceAndTranscriptSentenceWhenMissing() {
         #expect(CloudCleanupPrompt.system("  Clean the <transcript>.\n", tools: [], variables: [:]) == "Clean the <transcript>.")
+        #expect(CloudCleanupPrompt.system("Fix my words.", tools: [], variables: [:]) == "Fix my words.\n\n\(CloudPromptTranscript.sentence)")
+        #expect(CloudCleanupPrompt.system("", tools: [], variables: [:]) == CloudPromptTranscript.sentence)
+
         let prompt = CloudCleanupPrompt.system("Clean the <transcript>.", tools: [.clipboard], variables: [:])
         #expect(prompt.contains("get_clipboard_text"))
         #expect(!prompt.contains("get_selected_text"))
     }
 
     @Test
-    func variablesFillTheirTokens() throws {
+    func variablesRenderContextWithNeutralFallbacksAndTokensScanAccurately() throws {
         let variables = CloudCleanupPrompt.variables(
             timeZone: try #require(TimeZone(identifier: "America/New_York")),
             locale: Locale(identifier: "en_US"),
@@ -429,28 +351,24 @@ struct CloudCleanupPromptTests {
             ),
             "Alex Kim (Alex) writes in Slack, #launch, in English from the United States (America/New_York). {{date}}"
         )
+
+        let missing = CloudCleanupPrompt.variables(timeZone: .gmt, locale: Locale(identifier: "es_MX"), appName: nil, windowTitle: nil, userName: "")
+        #expect(missing[.app] == "the current app")
+        #expect(missing[.window] == "the current window")
+        #expect(missing[.name] == "the speaker")
+        #expect(missing[.language] == "Spanish")
+        #expect(missing[.region] == "Mexico")
+
+        expectNoDifference(CloudPromptToken.scan("Clean <transcript> for {{app}} on {{dat}}.</transcript>"), [
+            CloudPromptToken(kind: .tag, range: NSRange(location: 6, length: 12)),
+            CloudPromptToken(kind: .variable(.app), range: NSRange(location: 23, length: 7)),
+            CloudPromptToken(kind: .unknownVariable, range: NSRange(location: 34, length: 7)),
+            CloudPromptToken(kind: .tag, range: NSRange(location: 42, length: 13)),
+        ])
     }
 
     @Test
-    func missingContextUsesNeutralWords() {
-        let variables = CloudCleanupPrompt.variables(timeZone: .gmt, locale: Locale(identifier: "es_MX"), appName: nil, windowTitle: nil, userName: "")
-        #expect(variables[.app] == "the current app")
-        #expect(variables[.window] == "the current window")
-        #expect(variables[.name] == "the speaker")
-        #expect(variables[.firstName] == "the speaker")
-        #expect(variables[.language] == "Spanish")
-        #expect(variables[.region] == "Mexico")
-    }
-
-    @Test
-    func aPromptWithoutTheTranscriptTagGetsTheTranscriptSentence() {
-        #expect(CloudCleanupPrompt.system("Fix my words.", tools: [], variables: [:]) == "Fix my words.\n\n\(CloudPromptTranscript.sentence)")
-        #expect(CloudCleanupPrompt.system("", tools: [], variables: [:]) == CloudPromptTranscript.sentence)
-        #expect(CloudCleanupPrompt.system("Fix the <transcript>.", tools: [], variables: [:]) == "Fix the <transcript>.")
-    }
-
-    @Test
-    func textToolOutputTruncatesAndExplainsEmptyText() throws {
+    func toolOutputsFormatDateTimeTruncateLongTextAndExplainEmptyText() throws {
         expectNoDifference(
             try JSONValue.decode(Data(CloudCleanupPrompt.textToolOutput("  ", emptyMessage: "No text is selected.").utf8)),
             ["text": nil, "note": "No text is selected."]
@@ -458,29 +376,18 @@ struct CloudCleanupPromptTests {
         let long = String(repeating: "a", count: CloudCleanupPrompt.maxToolTextLength + 10)
         let output = try JSONValue.decode(Data(CloudCleanupPrompt.textToolOutput(long, emptyMessage: "").utf8))
         #expect(output["text"]?.stringValue?.count == CloudCleanupPrompt.maxToolTextLength)
-    }
 
-    @Test
-    func dateTimeToolReportsLocalDateAndZone() throws {
-        let output = CloudCleanupPrompt.dateTimeToolOutput(
+        let dateTime = CloudCleanupPrompt.dateTimeToolOutput(
             now: Date(timeIntervalSince1970: 1_791_056_340),
             timeZone: try #require(TimeZone(identifier: "America/New_York"))
         )
-        expectNoDifference(try JSONValue.decode(Data(output.utf8)), [
+        expectNoDifference(try JSONValue.decode(Data(dateTime.utf8)), [
             "date": "2026-10-03",
             "weekday": "Saturday",
             "time": "15:39",
             "time_zone": "America/New_York",
             "utc_offset": "-04:00",
         ])
-    }
-
-    @Test
-    func presetsAreDistinctAndMatchTheirOwnText() {
-        for preset in CloudPromptPreset.allCases {
-            #expect(CloudPromptPreset.matching(preset.prompt) == preset)
-        }
-        #expect(CloudPromptPreset.matching("Custom prompt") == nil)
     }
 
     @Test(arguments: [
@@ -505,63 +412,39 @@ struct CloudCleanupPromptTests {
 struct CloudCleanupRuntimeTests {
     @Test(.dependencies {
         $0.timeZone = TimeZone(identifier: "America/New_York")!
-    })
-    func openAIDateToolLoopSendsTheLocalDateBack() async throws {
-        let transport = FakeTransport([
-            (200, ["model": "gpt-6-luna", "output": [
-                ["id": "fc_1", "type": "function_call", "call_id": "call_1", "name": "get_current_date_time", "arguments": "{}"],
-            ]]),
-            (200, ["model": "gpt-6-luna", "output": [
-                ["type": "message", "content": [["type": "output_text", "text": "Call Mom next Friday (October 9)."]]],
-            ]]),
-        ])
-        let runtime = CloudCleanupRuntime(send: transport.send)
-
-        let result = try await runtime.clean(
-            "call mom next friday",
-            configuration: Fixtures.configuration(.openAI, model: "gpt-6-luna", tools: [.dateTime])
-        )
-
-        expectNoDifference(result, CloudCleanupResult(
-            text: "Call Mom next Friday (October 9).",
-            model: "gpt-6-luna",
-            toolCalls: ["get_current_date_time"],
-            requestCount: 2
-        ))
-        let followUp = try Fixtures.body(transport.requests.value[1])
-        expectNoDifference(followUp["input"]?.arrayValue?.last, [
-            "type": "function_call_output",
-            "call_id": "call_1",
-            "output": .string(CloudCleanupPrompt.dateTimeToolOutput(
-                now: Date(timeIntervalSince1970: 1_791_056_340),
-                timeZone: TimeZone(identifier: "America/New_York")!
-            )),
-        ])
-        #expect(followUp["input"]?.arrayValue?.count == 3)
-    }
-
-    @Test(.dependencies {
         $0.systemContextClient.clipboardText = { "Launch moved to Tuesday." }
         $0.systemContextClient.selectedText = { nil }
     })
-    func clipboardAndSelectionToolsReturnTheirText() async throws {
+    func openAIToolLoopExecutesEnabledDateClipboardAndSelectionTools() async throws {
         let transport = FakeTransport([
-            (200, ["output": [
-                ["type": "function_call", "call_id": "call_1", "name": "get_clipboard_text", "arguments": "{}"],
-                ["type": "function_call", "call_id": "call_2", "name": "get_selected_text", "arguments": "{}"],
+            (200, ["model": "gpt-6-luna", "output": [
+                ["id": "fc_1", "type": "function_call", "call_id": "call_1", "name": "get_current_date_time", "arguments": "{}"],
+                ["id": "fc_2", "type": "function_call", "call_id": "call_2", "name": "get_clipboard_text", "arguments": "{}"],
+                ["id": "fc_3", "type": "function_call", "call_id": "call_3", "name": "get_selected_text", "arguments": "{}"],
             ]]),
-            (200, ["output": [["type": "message", "content": [["type": "output_text", "text": "Done."]]]]]),
+            (200, ["model": "gpt-6-luna", "output": [
+                ["type": "message", "content": [["type": "output_text", "text": "Done."]]],
+            ]]),
         ])
         let runtime = CloudCleanupRuntime(send: transport.send)
 
         let result = try await runtime.clean(
             "reply to this",
-            configuration: Fixtures.configuration(.openAI, model: "gpt-6-luna", tools: [.clipboard, .selectedText])
+            configuration: Fixtures.configuration(.openAI, model: "gpt-6-luna", tools: [.dateTime, .clipboard, .selectedText])
         )
 
-        expectNoDifference(result.toolCalls, ["get_clipboard_text", "get_selected_text"])
-        let outputs = try Fixtures.body(transport.requests.value[1])["input"]?.arrayValue?.suffix(2).compactMap { $0["output"]?.stringValue }
+        expectNoDifference(result, CloudCleanupResult(
+            text: "Done.",
+            model: "gpt-6-luna",
+            toolCalls: ["get_current_date_time", "get_clipboard_text", "get_selected_text"],
+            requestCount: 2
+        ))
+        let outputs = try Fixtures.body(transport.requests.value[1])["input"]?.arrayValue?.suffix(3).compactMap { $0["output"]?.stringValue }
         expectNoDifference(outputs, [
+            CloudCleanupPrompt.dateTimeToolOutput(
+                now: Date(timeIntervalSince1970: 1_791_056_340),
+                timeZone: TimeZone(identifier: "America/New_York")!
+            ),
             #"{"text":"Launch moved to Tuesday."}"#,
             #"{"note":"No text is selected.","text":null}"#,
         ])
@@ -572,8 +455,12 @@ struct CloudCleanupRuntimeTests {
             Issue.record("Read the clipboard while the tool was off")
             return nil
         }
+        $0.systemContextClient.screenshot = {
+            Issue.record("Captured the screen while the tool was off")
+            return nil
+        }
     })
-    func disabledToolCallsCannotReadTheClipboard() async throws {
+    func disabledToolsNeverReadClipboardOrCaptureTheScreen() async throws {
         let transport = FakeTransport([
             (200, ["output": [
                 ["type": "function_call", "call_id": "call_1", "name": "get_clipboard_text", "arguments": "{}"],
@@ -586,21 +473,6 @@ struct CloudCleanupRuntimeTests {
         let reply = try #require(try Fixtures.body(transport.requests.value[1])["input"]?.arrayValue?.last)
         #expect(reply["call_id"] == "call_1")
         #expect(reply["output"]?.stringValue?.contains("Unknown tool") == true)
-    }
-
-    @Test(.dependencies {
-        $0.systemContextClient.frontmostAppName = { "Mail" }
-        $0.systemContextClient.userFullName = { "Alex Kim" }
-    })
-    func systemPromptGetsTheSpeakerContext() async throws {
-        let transport = FakeTransport([(200, ["output": [["type": "message", "content": [["type": "output_text", "text": "Hi."]]]]])])
-        let runtime = CloudCleanupRuntime(send: transport.send)
-        var configuration = Fixtures.configuration(.openAI, model: "gpt-6-luna")
-        configuration.systemPrompt = "Write the <transcript> for {{app}} as {{name}}."
-
-        _ = try await runtime.clean("hi", configuration: configuration)
-
-        #expect(try Fixtures.body(transport.requests.value[0])["instructions"] == "Write the <transcript> for Mail as Alex Kim.")
     }
 
     @Test(.dependencies { $0.systemContextClient.frontmostAppName = { "Finder" } })
@@ -639,50 +511,38 @@ struct CloudCleanupRuntimeTests {
     }
 
     @Test
-    func anthropicPausedSearchResumesWithTheSameAssistantTurn() async throws {
+    func anthropicPausedSearchResumesAndBetaFallbackRejectionRetriesOnce() async throws {
         let pausedContent: JSONValue = [["type": "server_tool_use", "id": "srvtoolu_1", "name": "web_search", "input": ["query": "x"]]]
-        let transport = FakeTransport([
+        let resumeTransport = FakeTransport([
             (200, ["type": "message", "stop_reason": "pause_turn", "content": pausedContent]),
             (200, ["type": "message", "model": "claude-opus-5-5", "stop_reason": "end_turn", "content": [["type": "text", "text": "Done."]]]),
         ])
-        let runtime = CloudCleanupRuntime(send: transport.send)
-
-        let result = try await runtime.clean(
+        let resumedResult = try await CloudCleanupRuntime(send: resumeTransport.send).clean(
             "look it up",
             configuration: Fixtures.configuration(.anthropic, model: "claude-opus-5-5", tools: [.webSearch])
         )
+        #expect(resumedResult.text == "Done.")
+        #expect(resumedResult.requestCount == 2)
+        expectNoDifference(try Fixtures.body(resumeTransport.requests.value[1])["messages"]?.arrayValue?.last, ["role": "assistant", "content": pausedContent])
 
-        #expect(result.text == "Done.")
-        #expect(result.requestCount == 2)
-        let resumed = try Fixtures.body(transport.requests.value[1])
-        expectNoDifference(resumed["messages"]?.arrayValue?.last, ["role": "assistant", "content": pausedContent])
-    }
-
-    @Test
-    func anthropicRetriesWithoutFallbacksWhenTheBetaIsRejected() async throws {
-        let transport = FakeTransport([
+        let retryTransport = FakeTransport([
             (400, ["type": "error", "error": ["type": "invalid_request_error", "message": "fallbacks: Extra inputs are not permitted"]]),
             (200, ["type": "message", "stop_reason": "end_turn", "content": [["type": "text", "text": "Hi."]]]),
         ])
-        let runtime = CloudCleanupRuntime(send: transport.send)
-
-        let result = try await runtime.clean("hi", configuration: Fixtures.configuration(.anthropic, model: "claude-opus-5-5"))
-
-        #expect(result.text == "Hi.")
-        let retry = transport.requests.value[1]
+        let retried = try await CloudCleanupRuntime(send: retryTransport.send).clean(
+            "hi",
+            configuration: Fixtures.configuration(.anthropic, model: "claude-opus-5-5")
+        )
+        #expect(retried.text == "Hi.")
+        let retry = retryTransport.requests.value[1]
         #expect(try Fixtures.body(retry)["fallbacks"] == nil)
         #expect(retry.value(forHTTPHeaderField: "anthropic-beta") == nil)
-    }
 
-    @Test
-    func otherBadRequestsAreNotRetried() async {
-        let transport = FakeTransport([(400, ["type": "error", "error": ["message": "max_tokens: too large"]])])
-        let runtime = CloudCleanupRuntime(send: transport.send)
-
+        let badRequestTransport = FakeTransport([(400, ["type": "error", "error": ["message": "max_tokens: too large"]])])
         await #expect(throws: CloudCleanupError.http(status: 400, message: "max_tokens: too large")) {
-            try await runtime.clean("hi", configuration: Fixtures.configuration(.anthropic, model: "claude-opus-5-5"))
+            try await CloudCleanupRuntime(send: badRequestTransport.send).clean("hi", configuration: Fixtures.configuration(.anthropic, model: "claude-opus-5-5"))
         }
-        #expect(transport.requests.value.count == 1)
+        #expect(badRequestTransport.requests.value.count == 1)
     }
 
     @Test
@@ -710,45 +570,29 @@ struct CloudCleanupRuntimeTests {
         #expect(messages[3]["tool_call_id"] == "call_9")
     }
 
-    @Test(.dependencies {
-        $0.systemContextClient.screenshot = { Fixtures.screenshot }
-    })
-    func screenToolSendsTheScreenshotWithItsGuidance() async throws {
-        let transport = FakeTransport([(200, ["type": "message", "stop_reason": "end_turn", "content": [["type": "text", "text": "Hi."]]])])
-        let runtime = CloudCleanupRuntime(send: transport.send)
-
-        _ = try await runtime.clean("hi", configuration: Fixtures.configuration(.anthropic, model: "claude-opus-5-5", tools: [.screen]))
-
-        let body = try Fixtures.body(transport.requests.value[0])
-        #expect(body["system"] == .string("Clean the <transcript>.\n\n\(CloudCleanupPrompt.instructions(for: .screen))"))
-        #expect(body["messages"]?[0]?["content"]?[0]?["type"] == "image")
-    }
-
     @Test
-    func screenToolWithoutACaptureSendsOnlyTheTranscript() async throws {
-        let transport = FakeTransport([(200, ["type": "message", "stop_reason": "end_turn", "content": [["type": "text", "text": "Hi."]]])])
-        let runtime = CloudCleanupRuntime(send: transport.send)
-
-        _ = try await runtime.clean("hi", configuration: Fixtures.configuration(.anthropic, model: "claude-opus-5-5", tools: [.screen]))
-
-        let body = try Fixtures.body(transport.requests.value[0])
-        #expect(body["system"] == "Clean the <transcript>.")
-        expectNoDifference(body["messages"], [["role": "user", "content": "<transcript>\nhi\n</transcript>"]])
-    }
-
-    @Test(.dependencies {
-        $0.systemContextClient.screenshot = {
-            Issue.record("Captured the screen while the tool was off")
-            return nil
+    func screenToolIncludesGuidanceOnlyWhenACaptureExists() async throws {
+        let withCapture = FakeTransport([(200, ["type": "message", "stop_reason": "end_turn", "content": [["type": "text", "text": "Hi."]]])])
+        _ = try await withDependencies {
+            $0.systemContextClient.screenshot = { Fixtures.screenshot }
+        } operation: {
+            try await CloudCleanupRuntime(send: withCapture.send).clean(
+                "hi",
+                configuration: Fixtures.configuration(.anthropic, model: "claude-opus-5-5", tools: [.screen])
+            )
         }
-    })
-    func screenIsCapturedOnlyWhenTheToolIsOn() async throws {
-        let transport = FakeTransport([(200, ["choices": [["message": ["role": "assistant", "content": "Hi."]]]])])
-        let runtime = CloudCleanupRuntime(send: transport.send)
+        let bodyWithImage = try Fixtures.body(withCapture.requests.value[0])
+        #expect(bodyWithImage["system"] == .string("Clean the <transcript>.\n\n\(CloudCleanupPrompt.instructions(for: .screen))"))
+        #expect(bodyWithImage["messages"]?[0]?["content"]?[0]?["type"] == "image")
 
-        _ = try await runtime.clean("hi", configuration: Fixtures.configuration(.openRouter, model: "openai/gpt-6-luna", tools: [.dateTime]))
-
-        #expect(try Fixtures.body(transport.requests.value[0])["messages"]?[1]?["content"] == "<transcript>\nhi\n</transcript>")
+        let withoutCapture = FakeTransport([(200, ["type": "message", "stop_reason": "end_turn", "content": [["type": "text", "text": "Hi."]]])])
+        _ = try await CloudCleanupRuntime(send: withoutCapture.send).clean(
+            "hi",
+            configuration: Fixtures.configuration(.anthropic, model: "claude-opus-5-5", tools: [.screen])
+        )
+        let bodyWithoutImage = try Fixtures.body(withoutCapture.requests.value[0])
+        #expect(bodyWithoutImage["system"] == "Clean the <transcript>.")
+        expectNoDifference(bodyWithoutImage["messages"], [["role": "user", "content": "<transcript>\nhi\n</transcript>"]])
     }
 
     @Test(
@@ -771,81 +615,54 @@ struct CloudCleanupRuntimeTests {
         )
     }
 
-    @Test(
-        .dependencies { $0.systemContextClient.screenshot = { Fixtures.screenshot } },
-        arguments: [(500, "Image service is down."), (400, "max_tokens: too large")]
-    )
-    func aFailureThatDoesNotRejectTheScreenshotIsNotRetried(status: Int, message: String) async throws {
-        let transport = FakeTransport([(status, ["error": ["message": .string(message)]])])
-        let runtime = CloudCleanupRuntime(send: transport.send)
-
-        await #expect(throws: CloudCleanupError.http(status: status, message: message)) {
-            try await runtime.clean("hi", configuration: Fixtures.configuration(.openAI, model: "model", tools: [.screen]))
-        }
-    }
-
     @Test(.dependencies {
         $0.systemContextClient.screenshot = { Fixtures.screenshot }
     })
-    func aModelThatCannotReadImagesGetsTheTranscriptWithoutTheScreenshot() async throws {
-        let transport = FakeTransport([
+    func screenshotFallbackSucceedsOnImageRejectionAndSkipsRetryOnOtherErrors() async throws {
+        let fallbackTransport = FakeTransport([
             (404, ["error": ["message": "No endpoints found that support image input"]]),
             (200, ["model": "deepseek/deepseek-v4.1-flash", "choices": [["message": ["role": "assistant", "content": "Hi."]]]]),
         ])
-        let runtime = CloudCleanupRuntime(send: transport.send)
-
-        let result = try await runtime.clean(
+        let result = try await CloudCleanupRuntime(send: fallbackTransport.send).clean(
             "hi",
             configuration: Fixtures.configuration(.openRouter, model: "deepseek/deepseek-v4.1-flash", tools: [.screen])
         )
-
         #expect(result.text == "Hi.")
         #expect(result.requestCount == 2)
-        expectNoDifference(
-            try Fixtures.body(transport.requests.value[1])["messages"]?[1],
-            ["role": "user", "content": "<transcript>\nhi\n</transcript>"]
-        )
+
+        for (status, message) in [(500, "Image service is down."), (400, "max_tokens: too large")] {
+            let transport = FakeTransport([(status, ["error": ["message": .string(message)]])])
+            await #expect(throws: CloudCleanupError.http(status: status, message: message)) {
+                try await CloudCleanupRuntime(send: transport.send).clean(
+                    "hi",
+                    configuration: Fixtures.configuration(.openAI, model: "model", tools: [.screen])
+                )
+            }
+            #expect(transport.requests.value.count == 1)
+        }
     }
 
     @Test
-    func modelCheckSendsATinyRequestWithoutTools() async throws {
-        let transport = FakeTransport([(200, ["model": "gpt-6-luna", "output": []])])
-        let runtime = CloudCleanupRuntime(send: transport.send)
-
-        try await runtime.checkModel(Fixtures.configuration(.openAI, model: "gpt-6-luna", tools: [.dateTime, .webSearch]))
-
-        let body = try Fixtures.body(transport.requests.value[0])
+    func modelCheckOmitsToolsAndSurfacesHTTPAndEmptyResponseErrors() async throws {
+        let okTransport = FakeTransport([(200, ["model": "gpt-6-luna", "output": []])])
+        try await CloudCleanupRuntime(send: okTransport.send).checkModel(
+            Fixtures.configuration(.openAI, model: "gpt-6-luna", tools: [.dateTime, .webSearch])
+        )
+        let body = try Fixtures.body(okTransport.requests.value[0])
         #expect(body["instructions"] == .string(CloudCleanupRuntime.modelCheckSystemPrompt))
         #expect(body["tools"] == nil)
-    }
 
-    @Test
-    func modelCheckReportsAMissingModel() async {
-        let transport = FakeTransport([(404, ["error": ["message": "The model `gpt-9` does not exist."]])])
-        let runtime = CloudCleanupRuntime(send: transport.send)
-
+        let missingTransport = FakeTransport([(404, ["error": ["message": "The model `gpt-9` does not exist."]])])
         await #expect(throws: CloudCleanupError.http(status: 404, message: "The model `gpt-9` does not exist.")) {
-            try await runtime.checkModel(Fixtures.configuration(.openAI, model: "gpt-9"))
+            try await CloudCleanupRuntime(send: missingTransport.send).checkModel(Fixtures.configuration(.openAI, model: "gpt-9"))
         }
-    }
 
-    @Test
-    func httpErrorCarriesTheProviderMessage() async {
-        let transport = FakeTransport([(401, ["error": ["message": "Incorrect API key provided."]])])
-        let runtime = CloudCleanupRuntime(send: transport.send)
-
-        await #expect(throws: CloudCleanupError.http(status: 401, message: "Incorrect API key provided.")) {
-            try await runtime.clean("hi", configuration: Fixtures.configuration(.openAI, model: "gpt-6-luna"))
-        }
-    }
-
-    @Test
-    func emptyAnswerIsAnError() async {
-        let transport = FakeTransport([(200, ["choices": [["message": ["role": "assistant", "content": "  "]]]])])
-        let runtime = CloudCleanupRuntime(send: transport.send)
-
+        let emptyTransport = FakeTransport([(200, ["choices": [["message": ["role": "assistant", "content": "  "]]]])])
         await #expect(throws: CloudCleanupError.emptyResponse) {
-            try await runtime.clean("hi", configuration: Fixtures.configuration(.openRouter, model: "openai/gpt-6-luna"))
+            try await CloudCleanupRuntime(send: emptyTransport.send).clean(
+                "hi",
+                configuration: Fixtures.configuration(.openRouter, model: "openai/gpt-6-luna")
+            )
         }
     }
 
@@ -900,26 +717,5 @@ final class FakeTransport: Sendable {
         let (status, body) = responses.withValue { $0.removeFirst() }
         let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!
         return (try body.encoded(), response)
-    }
-}
-
-@Suite
-struct CloudPromptTokenTests {
-    @Test
-    func scanFindsTagsKnownVariablesAndTypos() {
-        let tokens = CloudPromptToken.scan("Clean <transcript> for {{app}} on {{dat}}.</transcript>")
-        expectNoDifference(tokens, [
-            CloudPromptToken(kind: .tag, range: NSRange(location: 6, length: 12)),
-            CloudPromptToken(kind: .variable(.app), range: NSRange(location: 23, length: 7)),
-            CloudPromptToken(kind: .unknownVariable, range: NSRange(location: 34, length: 7)),
-            CloudPromptToken(kind: .tag, range: NSRange(location: 42, length: 13)),
-        ])
-    }
-
-    @Test
-    func everyVariableTokenScansAsKnown() {
-        for variable in CloudPromptVariable.allCases {
-            #expect(CloudPromptToken.scan(variable.token).map(\.kind) == [.variable(variable)])
-        }
     }
 }

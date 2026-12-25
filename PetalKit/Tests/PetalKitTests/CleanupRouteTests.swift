@@ -2,19 +2,19 @@ import Foundation
 import Shared
 import Testing
 
-@Test(arguments: [
-    ("github.com", "github.com"),
-    ("https://www.GitHub.com/apple/swift", "github.com"),
-    ("  mail.google.com/mail/u/0  ", "mail.google.com"),
-    ("localhost:3000", "localhost"),
-])
-func websiteInputKeepsOnlyTheHost(input: String, domain: String) {
-    #expect(CleanupRoute.domain(from: input) == domain)
-}
-
-@Test(arguments: ["", "   ", "github", "https://"])
-func websiteInputWithoutAHostIsRejected(input: String) {
-    #expect(CleanupRoute.domain(from: input) == nil)
+@Test
+func websiteDomainParsingKeepsValidHostsAndRejectsInvalidInput() {
+    for (input, domain) in [
+        ("github.com", "github.com"),
+        ("https://www.GitHub.com/apple/swift", "github.com"),
+        ("  mail.google.com/mail/u/0  ", "mail.google.com"),
+        ("localhost:3000", "localhost"),
+    ] {
+        #expect(CleanupRoute.domain(from: input) == domain)
+    }
+    for invalid in ["", "   ", "github", "https://"] {
+        #expect(CleanupRoute.domain(from: invalid) == nil)
+    }
 }
 
 @Test
@@ -32,17 +32,7 @@ func aWebsiteRouteWinsOverItsBrowserRoute() {
 }
 
 @Test
-func newRoutesStartOnAStyleThatFitsTheApp() {
-    #expect(CloudPromptPreset.suggested(for: .app(.mail)) == .email)
-    #expect(CloudPromptPreset.suggested(for: .app(.terminal)) == .aiPrompt)
-    #expect(CloudPromptPreset.suggested(for: .app(.notes)) == .notes)
-    #expect(CloudPromptPreset.suggested(for: .app(.slack)) == .cleanUp)
-    #expect(CloudPromptPreset.suggested(for: .website("chatgpt.com")) == .aiPrompt)
-    #expect(CloudPromptPreset.suggested(for: .website("mycompany.atlassian.net")) == .professional)
-}
-
-@Test
-func historyKeepsTheTranscriptAndTheCleanupApart() {
+func historyEntriesKeepTranscriptAndCleanupApartAndDecodeWithOrWithoutApp() throws {
     let cleaned = TranscriptHistoryEntry(
         id: UUID(), timestamp: .now, modelID: "m", audioDurationSeconds: 1,
         variants: [
@@ -55,19 +45,13 @@ func historyKeepsTheTranscriptAndTheCleanupApart() {
 
     let plain = TranscriptHistoryEntry(
         id: UUID(), timestamp: .now, modelID: "m", audioDurationSeconds: 1,
+        app: FocusedApp(app: .safari, website: "github.com"),
         variants: [TranscriptHistoryVariant(mode: "verbatim", transcriptionElapsedSeconds: 1, characterCount: 5, pasteResult: "pasted", transcriptRelativePath: "raw.txt")]
     )
     #expect(plain.transcriptVariant?.transcriptRelativePath == "raw.txt")
     #expect(plain.cleanupVariant == nil)
-}
 
-@Test
-func historyEntriesRememberTheirApp() throws {
-    let entry = TranscriptHistoryEntry(
-        id: UUID(), timestamp: Date(timeIntervalSince1970: 1_000), modelID: "m", audioDurationSeconds: 1,
-        app: FocusedApp(app: .safari, website: "github.com")
-    )
-    let decoded = try JSONDecoder().decode(TranscriptHistoryEntry.self, from: JSONEncoder().encode(entry))
+    let decoded = try JSONDecoder().decode(TranscriptHistoryEntry.self, from: JSONEncoder().encode(plain))
     #expect(decoded.app == FocusedApp(app: .safari, website: "github.com"))
 
     let legacy = #"{"id":"\#(UUID().uuidString)","timestamp":0,"modelID":"m","variants":[]}"#
@@ -75,36 +59,19 @@ func historyEntriesRememberTheirApp() throws {
 }
 
 @Test
-func aRouteSavedBeforeEnginePicksStillDecodes() throws {
-    let id = UUID()
-    let json = """
-    {"id":"\(id.uuidString)","trigger":{"website":{"_0":"github.com"}},"action":"cleanUp","prompt":"Hi"}
+func cleanupRoutesPreserveEngineAndDecodeOlderAndNewerVersions() throws {
+    let older = """
+    {"id":"\(UUID().uuidString)","trigger":{"website":{"_0":"github.com"}},"action":"cleanUp","prompt":"Hi"}
     """
-    let route = try JSONDecoder().decode(CleanupRoute.self, from: Data(json.utf8))
+    #expect(try JSONDecoder().decode(CleanupRoute.self, from: Data(older.utf8)).cleanupModel == nil)
 
-    #expect(route.cleanupModel == nil)
-}
-
-@Test
-func aRouteFromANewerVersionKeepsItsPromptAndUsesTheDefaultEngine() throws {
-    let json = """
+    let newer = """
     {"id":"\(UUID().uuidString)","trigger":{"website":{"_0":"github.com"}},"action":"cleanUp","prompt":"Hi","cleanupModel":"petal-w2"}
     """
-    let route = try JSONDecoder().decode(CleanupRoute.self, from: Data(json.utf8))
+    let decodedNewer = try JSONDecoder().decode(CleanupRoute.self, from: Data(newer.utf8))
+    #expect(decodedNewer.prompt == "Hi")
+    #expect(decodedNewer.cleanupModel == nil)
 
-    #expect(route.prompt == "Hi")
-    #expect(route.cleanupModel == nil)
-}
-
-@Test
-func aRouteKeepsItsEngineWhenSaved() throws {
-    let route = CleanupRoute(
-        id: CleanupRoute.ID(UUID()),
-        trigger: .app(.mail),
-        prompt: "Hi",
-        cleanupModel: .cloud
-    )
-    let decoded = try JSONDecoder().decode(CleanupRoute.self, from: JSONEncoder().encode(route))
-
-    #expect(decoded == route)
+    let route = CleanupRoute(id: CleanupRoute.ID(UUID()), trigger: .app(.mail), prompt: "Hi", cleanupModel: .cloud)
+    #expect(try JSONDecoder().decode(CleanupRoute.self, from: JSONEncoder().encode(route)) == route)
 }

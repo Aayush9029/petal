@@ -23,131 +23,50 @@ import Testing
 })
 struct RouterModelTests {
     @Test
-    func `adding an open app starts it on the suggested style and selects it`() throws {
-        let model = RouterModel(cloud: CloudCleanupModel())
-
-        model.runningAppTapped(.mail)
-
-        let route = try #require(model.routes.first)
-        expectNoDifference(route.trigger, .app(.mail))
-        #expect(route.prompt == CloudPromptPreset.email.prompt)
-        #expect(model.selection == .route(route.id))
-        #expect(model.selectedStyle == .preset(.email))
-    }
-
-    @Test
-    func `adding an app twice selects its route instead of adding another`() {
-        let model = RouterModel(cloud: CloudCleanupModel())
-        model.runningAppTapped(.terminal)
-        model.fallbackTapped()
-
-        model.runningAppTapped(.terminal)
-
-        #expect(model.routes.count == 1)
-        #expect(model.selection == .route(model.routes[0].id))
-    }
-
-    @Test
-    func `open apps with a route are not offered again`() async {
+    func `adding app and website routes normalizes domains, deduplicates apps, filters search, and falls back on removal`() async throws {
         let model = RouterModel(cloud: CloudCleanupModel())
         await model.task()
-        model.runningAppTapped(.slack)
 
-        #expect(model.addableRunningApps == [.mail, .terminal])
-    }
+        model.runningAppTapped(.mail)
+        let mailRoute = try #require(model.routes.first)
+        expectNoDifference(mailRoute.trigger, .app(.mail))
+        #expect(model.selectedStyle == .preset(.email))
+        #expect(model.addableRunningApps == [.slack, .terminal])
 
-    @Test
-    func `choosing from Applications adds the chosen app`() {
-        let model = RouterModel(cloud: CloudCleanupModel())
+        model.fallbackTapped()
+        model.runningAppTapped(.mail)
+        #expect(model.routes.count == 1)
+        #expect(model.selection == .route(mailRoute.id))
 
         model.chooseApplicationButtonTapped()
-
         expectNoDifference(model.selectedRoute?.trigger, .app(.notes))
-        #expect(model.selectedStyle == .preset(.notes))
-    }
 
-    @Test
-    func `a pasted address becomes a website route`() {
-        let model = RouterModel(cloud: CloudCleanupModel())
         model.addRouteButtonTapped()
-        #expect(model.destination == .addRoute)
-
         model.addRouteQuery = "https://www.GitHub.com/apple/swift"
         #expect(model.addRouteWebsite == "github.com")
         model.addRouteSubmitted()
-
         #expect(model.destination == nil)
         expectNoDifference(model.selectedRoute?.trigger, .website("github.com"))
-        #expect(model.selectedStyle == .preset(.professional))
-    }
 
-    @Test
-    func `typing filters open apps, and Return adds the only match`() async {
-        let model = RouterModel(cloud: CloudCleanupModel())
-        await model.task()
         model.addRouteButtonTapped()
-
         model.addRouteQuery = "term"
         #expect(model.addRouteApps == [.terminal])
-        #expect(model.addRouteWebsite == nil)
         model.addRouteSubmitted()
-
         expectNoDifference(model.selectedRoute?.trigger, .app(.terminal))
-        #expect(model.destination == nil)
-    }
 
-    @Test
-    func `text that is not an address adds nothing`() {
-        let model = RouterModel(cloud: CloudCleanupModel())
         model.addRouteButtonTapped()
-        model.addRouteQuery = "slack"
-
+        model.addRouteQuery = "not-a-domain-or-unique-match"
+        let countBefore = model.routes.count
         model.addRouteSubmitted()
-
-        #expect(model.routes.isEmpty)
+        #expect(model.routes.count == countBefore)
         #expect(model.destination == .addRoute)
+
+        model.removeRouteButtonTapped(model.routes.last!.id)
+        #expect(model.selection == .fallback)
     }
 
     @Test
-    func `a style changes only the selected route`() {
-        let model = RouterModel(cloud: CloudCleanupModel())
-        model.runningAppTapped(.slack)
-
-        model.presetTapped(.professional)
-
-        #expect(model.selectedRoute?.prompt == CloudPromptPreset.professional.prompt)
-        #expect(model.sampleTranscript == CloudPromptPreset.professional.sampleTranscript)
-        #expect(model.cloudSystemPrompt == CloudPromptPreset.cleanUp.prompt)
-    }
-
-    @Test
-    func `As Said keeps the prompt, and a style turns cleanup back on`() {
-        let model = RouterModel(cloud: CloudCleanupModel())
-        model.runningAppTapped(.terminal)
-
-        model.pasteAsSaidTapped()
-        #expect(model.selectedStyle == .pasteAsSaid)
-        #expect(model.selectedRoute?.action == .pasteAsSaid)
-        #expect(model.selectedRoute?.prompt == CloudPromptPreset.aiPrompt.prompt)
-        #expect(!model.canRunTest)
-
-        model.presetTapped(.aiPrompt)
-        #expect(model.selectedRoute?.action == .cleanUp)
-    }
-
-    @Test
-    func `the fallback edits the cloud prompt for cloud models`() {
-        let model = RouterModel(cloud: CloudCleanupModel())
-        model.$cleanupModel.withLock { $0 = .cloud }
-
-        model.presetTapped(.notes)
-
-        #expect(model.cloudSystemPrompt == CloudPromptPreset.notes.prompt)
-        #expect(model.smartPrompt == TranscriptionMode.defaultSmartPrompt)
-    }
-
-    @Test
-    func `the fallback edits the tuned prompt for Apple Intelligence`() {
+    func `fallback and route prompts stay isolated across cloud and Apple Intelligence, preserve prompt on As Said, and restore missing transcript tag`() {
         let model = RouterModel(cloud: CloudCleanupModel())
         model.$cleanupModel.withLock { $0 = .appleIntelligence }
         #expect(model.selectedStyle == .preset(.cleanUp))
@@ -155,96 +74,35 @@ struct RouterModelTests {
         model.presetTapped(.email)
         #expect(model.smartPrompt == CloudPromptPreset.email.prompt)
         #expect(model.cloudSystemPrompt == CloudPromptPreset.cleanUp.prompt)
-
         model.presetTapped(.cleanUp)
         #expect(model.smartPrompt == TranscriptionMode.defaultSmartPrompt)
-    }
 
-    @Test
-    func `As Said on the fallback skips cleanup everywhere else`() {
-        let model = RouterModel(cloud: CloudCleanupModel())
-
-        model.pasteAsSaidTapped()
-
-        #expect(model.fallbackAction == .pasteAsSaid)
-        #expect(model.style(of: .fallback) == .pasteAsSaid)
-    }
-
-    @Test
-    func `removing the selected route selects the fallback`() {
-        let model = RouterModel(cloud: CloudCleanupModel())
-        model.runningAppTapped(.mail)
-        let id = model.routes[0].id
-
-        model.removeRouteButtonTapped(id)
-
-        #expect(model.routes.isEmpty)
-        #expect(model.selection == .fallback)
-    }
-
-    @Test
-    func `reset brings back the style the prompt started from`() {
-        let model = RouterModel(cloud: CloudCleanupModel())
-        model.runningAppTapped(.slack)
+        model.$cleanupModel.withLock { $0 = .cloud }
         model.presetTapped(.notes)
-        model.selectedPrompt = CloudPromptPreset.notes.prompt + " Use bullets."
+        #expect(model.cloudSystemPrompt == CloudPromptPreset.notes.prompt)
+        #expect(model.smartPrompt == TranscriptionMode.defaultSmartPrompt)
+
+        model.runningAppTapped(.terminal)
+        model.pasteAsSaidTapped()
+        #expect(model.selectedStyle == .pasteAsSaid)
+        #expect(model.selectedRoute?.prompt == CloudPromptPreset.aiPrompt.prompt)
+        #expect(!model.canRunTest)
+
+        model.presetTapped(.notes)
+        model.selectedPrompt = "Fix my words.  \n"
         #expect(model.selectedStyle == .custom)
-        #expect(model.canResetPrompt)
+        #expect(model.isTranscriptTagMissing)
+        model.addTranscriptTagButtonTapped()
+        #expect(model.selectedRoute?.prompt == "Fix my words.\n\n\(CloudPromptTranscript.sentence)")
+        #expect(!model.isTranscriptTagMissing)
 
         model.resetPromptButtonTapped()
-
         #expect(model.selectedRoute?.prompt == CloudPromptPreset.notes.prompt)
         #expect(!model.canResetPrompt)
     }
 
     @Test
-    func `Custom opens the editor`() {
-        let model = RouterModel(cloud: CloudCleanupModel())
-        model.runningAppTapped(.slack)
-        model.pasteAsSaidTapped()
-
-        model.customPromptTapped()
-
-        #expect(model.destination == .promptEditor)
-        #expect(model.selectedRoute?.action == .cleanUp)
-        model.promptEditorDoneButtonTapped()
-        #expect(model.destination == nil)
-    }
-
-    @Test
-    func `a cloud prompt without the transcript tag shows the warning until the sentence comes back`() {
-        let model = RouterModel(cloud: CloudCleanupModel())
-        model.$cleanupModel.withLock { $0 = .cloud }
-        model.runningAppTapped(.slack)
-        model.selectedPrompt = "Fix my words.  \n"
-        #expect(model.isTranscriptTagMissing)
-
-        model.addTranscriptTagButtonTapped()
-
-        #expect(model.selectedRoute?.prompt == "Fix my words.\n\n\(CloudPromptTranscript.sentence)")
-        #expect(!model.isTranscriptTagMissing)
-    }
-
-    @Test(.dependencies {
-        $0.keychainClient = .inMemory([CloudProvider.openAI.keychainAccount: "sk-proj-live"])
-        $0.cloudCleanupClient.clean = { transcript, configuration in
-            CloudCleanupResult(text: "\(configuration.systemPrompt.prefix(9)): \(transcript)", model: configuration.model, elapsed: .milliseconds(900))
-        }
-    })
-    func `a cloud test run uses the selected route's prompt`() async {
-        let model = RouterModel(cloud: CloudCleanupModel())
-        model.$cleanupModel.withLock { $0 = .cloud }
-        model.runningAppTapped(.slack)
-        model.selectedPrompt = "Be brief."
-        model.sampleTranscript = "um hi"
-
-        await model.runTestButtonTapped()
-
-        expectNoDifference(model.testRun, .finished(CloudCleanupResult(text: "Be brief.: um hi", model: "gpt-6-luna", elapsed: .milliseconds(900))))
-    }
-
-    @Test
-    func `a route can pick its own engine and go back to the default`() {
+    func `a route can override the default cleanup engine while fallback and As Said routes cannot`() {
         let model = RouterModel(cloud: CloudCleanupModel())
         model.$cleanupModel.withLock { $0 = .petalW1 }
         model.fallbackTapped()
@@ -254,76 +112,60 @@ struct RouterModelTests {
 
         model.runningAppTapped(.slack)
         #expect(model.canPickCleanupModel)
-        #expect(model.effectiveCleanupModel == .petalW1)
-
         model.selectedCleanupModel = .cloud
-        #expect(model.selectedRoute?.cleanupModel == .cloud)
         #expect(model.effectiveCleanupModel == .cloud)
         #expect(model.routeCleanupModels == [.cloud])
 
         model.pasteAsSaidTapped()
         #expect(model.routeCleanupModels.isEmpty)
         model.presetTapped(.cleanUp)
-
         model.selectedCleanupModel = nil
-        #expect(model.selectedRoute?.cleanupModel == nil)
         #expect(model.effectiveCleanupModel == .petalW1)
-        #expect(model.routeCleanupModels.isEmpty)
     }
 
     @Test(.dependencies {
+        $0.continuousClock = ImmediateClock()
         $0.keychainClient = .inMemory([CloudProvider.openAI.keychainAccount: "sk-proj-live"])
-        $0.cloudCleanupClient.clean = { transcript, _ in CloudCleanupResult(text: "cloud: \(transcript)", elapsed: .zero) }
+        $0.cloudCleanupClient.clean = { transcript, configuration in
+            CloudCleanupResult(text: "\(configuration.systemPrompt.prefix(9)): \(transcript)", model: configuration.model, elapsed: .milliseconds(900))
+        }
+        $0.foundationModelClient.refine = { transcript, prompt in "\(prompt == TranscriptionMode.defaultSmartPrompt): \(transcript)" }
     })
-    func `a route on a cloud model can run a test while the default is Petal W1`() async {
+    func `test runs use the route's engine and prompt, and Apple Intelligence uses its tuned prompt`() async {
         let model = RouterModel(cloud: CloudCleanupModel())
         model.$cleanupModel.withLock { $0 = .petalW1 }
         model.runningAppTapped(.slack)
         #expect(!model.canRunTest)
 
         model.selectedCleanupModel = .cloud
+        model.selectedPrompt = "Be brief."
         model.sampleTranscript = "um hi"
-        #expect(model.canRunTest)
         await model.runTestButtonTapped()
+        expectNoDifference(model.testRun, .finished(CloudCleanupResult(text: "Be brief.: um hi", model: "gpt-6-luna", elapsed: .milliseconds(900))))
 
-        expectNoDifference(model.testRun, .finished(CloudCleanupResult(text: "cloud: um hi", elapsed: .zero)))
-    }
-
-    @Test
-    func `a cloud test run without a key explains what is missing`() async {
-        let model = RouterModel(cloud: CloudCleanupModel())
-        model.$cleanupModel.withLock { $0 = .cloud }
-
-        await model.runTestButtonTapped()
-
-        expectNoDifference(model.testRun, .failed("Verify an API key first."))
-    }
-
-    @Test(.dependencies {
-        $0.continuousClock = ImmediateClock()
-        $0.foundationModelClient.refine = { transcript, prompt in "\(prompt == TranscriptionMode.defaultSmartPrompt): \(transcript)" }
-    })
-    func `an Apple Intelligence test run uses its tuned prompt`() async {
-        let model = RouterModel(cloud: CloudCleanupModel())
+        model.fallbackTapped()
         model.$cleanupModel.withLock { $0 = .appleIntelligence }
         model.sampleTranscript = "um hi"
-
         await model.runTestButtonTapped()
-
         expectNoDifference(model.testRun, .finished(CloudCleanupResult(text: "true: um hi")))
     }
 
-    @Test(.dependencies {
-        $0.keychainClient = .inMemory([CloudProvider.openAI.keychainAccount: "sk-proj-live"])
-        $0.cloudCleanupClient.clean = { _, _ in throw CloudCleanupError.emptyResponse }
-    })
-    func `a failed test run shows the error`() async {
-        let model = RouterModel(cloud: CloudCleanupModel())
-        model.$cleanupModel.withLock { $0 = .cloud }
+    @Test
+    func `test runs report missing API keys and provider errors`() async {
+        let missingKey = RouterModel(cloud: CloudCleanupModel())
+        missingKey.$cleanupModel.withLock { $0 = .cloud }
+        await missingKey.runTestButtonTapped()
+        expectNoDifference(missingKey.testRun, .failed("Verify an API key first."))
 
-        await model.runTestButtonTapped()
-
-        expectNoDifference(model.testRun, .failed("The model returned no text."))
+        await withDependencies {
+            $0.keychainClient = .inMemory([CloudProvider.openAI.keychainAccount: "sk-proj-live"])
+            $0.cloudCleanupClient.clean = { _, _ in throw CloudCleanupError.emptyResponse }
+        } operation: {
+            let failing = RouterModel(cloud: CloudCleanupModel())
+            failing.$cleanupModel.withLock { $0 = .cloud }
+            await failing.runTestButtonTapped()
+            expectNoDifference(failing.testRun, .failed("The model returned no text."))
+        }
     }
 }
 

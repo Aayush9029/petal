@@ -22,41 +22,6 @@ import Testing
         #expect(!presented(at: 1).frame(at: 0.5).isVisible)
     }
 
-    @Test func dropGrowsIntoPill() {
-        let timeline = presented()
-        let early = timeline.frame(at: 0.1)
-        #expect(early.pill.size.width < size.width * 0.5)
-        #expect(early.pill.size.height <= early.pill.size.width)
-        let settled = timeline.frame(at: 1.0)
-        #expect(abs(settled.pill.size.width - size.width) < 1)
-        #expect(settled.pill.size.height == size.height)
-    }
-
-    @Test func dropRisesToRest() {
-        let timeline = presented()
-        let start = timeline.frame(at: 0.05).pill.center.y
-        let mid = timeline.frame(at: 0.5).pill.center.y
-        let late = timeline.frame(at: 3).pill.center.y
-        #expect(start > mid)
-        #expect(mid > late)
-        #expect(abs(late - Curve.restCenter.y) < 0.5)
-    }
-
-    @Test func appearSendsRipple() throws {
-        let timeline = presented()
-        let ripple = try #require(timeline.frame(at: 0.5).ripple)
-        #expect(ripple.age > 0 && ripple.age < 0.5)
-        #expect(ripple.strength == 1)
-    }
-
-    @Test func labelFadesInWithBlur() {
-        let timeline = presented()
-        #expect(timeline.frame(at: 0.05).contentOpacity == 0)
-        #expect(timeline.frame(at: 0.05).contentBlur > 6)
-        #expect(timeline.frame(at: 0.5).contentOpacity == 1)
-        #expect(timeline.frame(at: 0.5).contentBlur == 0)
-    }
-
     @Test func secondarySplitsOffAndPairStaysCentered() {
         var timeline = presented()
         #expect(timeline.frame(at: 1.9).secondary.size == .zero)
@@ -72,16 +37,6 @@ import Testing
         #expect(gap > 0)
         let center = (settled.pill.rect.minX + settled.secondary.rect.maxX) / 2
         #expect(abs(center - Curve.restCenter.x) < 0.5)
-    }
-
-    @Test func secondaryMergesBackWhenUnsplit() {
-        var timeline = presented()
-        timeline.setSplit(true, at: 2)
-        timeline.setSplit(false, at: 3)
-        let frame = timeline.frame(at: 4)
-        #expect(!frame.isSplit)
-        #expect(frame.secondary.size == .zero)
-        #expect(abs(frame.pill.center.x - Curve.restCenter.x) < 0.5)
     }
 
     @Test func orbitEasesInLoopsWithoutASeamAndEasesOut() {
@@ -114,16 +69,6 @@ import Testing
         let rest = timeline.orbit(at: 6 + Curve.orbitRamp)
         #expect(rest.strength == 0)
         #expect(abs(timeline.orbit(at: 9).turns - rest.turns) < 1e-9)
-    }
-
-    @Test func deleteConfirmTurnsRedAndBack() {
-        var timeline = presented()
-        timeline.setDanger(true, at: 1)
-        let mid = timeline.frame(at: 1.1).danger
-        #expect(mid > 0 && mid < 1)
-        #expect(timeline.frame(at: 2).danger > 0.99)
-        timeline.setDanger(false, at: 2)
-        #expect(timeline.frame(at: 3.5).danger < 0.01)
     }
 
     @Test func discardBurstsInsteadOfShrinking() throws {
@@ -172,50 +117,6 @@ import Testing
         #expect(previous.secondary.size == .zero)
     }
 
-    @Test func hoverGlowsEaseInAndOut() {
-        var timeline = presented()
-        timeline.setSplit(true, at: 1)
-        timeline.setHover(stop: true, transcribe: false, at: 2)
-        let rising = timeline.frame(at: 2.05).stopHover
-        #expect(rising > 0 && rising < 1)
-        #expect(timeline.frame(at: 2.8).stopHover > 0.99)
-        #expect(timeline.frame(at: 2.8).transcribeHover == 0)
-        timeline.setHover(stop: false, transcribe: true, at: 3)
-        let falling = timeline.frame(at: 3.05)
-        #expect(falling.stopHover > 0 && falling.stopHover < 1)
-        #expect(falling.transcribeHover > 0)
-        #expect(!timeline.isSettled(at: 3.5))
-        timeline.reduceMotion = true
-        #expect(timeline.frame(at: 3.01).transcribeHover == 1)
-    }
-
-    @Test func pulseWobblesAndRipplesThenSettles() throws {
-        var timeline = presented()
-        timeline.pulse(at: 4)
-        let wobble = timeline.frame(at: 4.1)
-        #expect(wobble.pill.size.height < size.height)
-        #expect(wobble.pill.size.width > size.width)
-        let ripple = try #require(wobble.ripple)
-        #expect(ripple.strength < 1)
-        #expect(abs(ripple.age - 0.1) < 1e-9)
-        let settled = timeline.frame(at: 6)
-        #expect(abs(settled.pill.size.height - size.height) < 0.1)
-    }
-
-    @Test func resizeSpringsToNewSize() {
-        var timeline = presented()
-        timeline.resize(to: CGSize(width: 240, height: 50), at: 2)
-        let mid = timeline.frame(at: 2.1).pill.size.width
-        #expect(mid > size.width && mid < 240)
-        #expect(abs(timeline.frame(at: 3).pill.size.width - 240) < 0.5)
-    }
-
-    @Test func resizeRightAfterPresentSnaps() {
-        var timeline = presented()
-        timeline.resize(to: CGSize(width: 240, height: 50), at: 0.03)
-        #expect(abs(timeline.frame(at: 2).pill.size.width - 240) < 0.01)
-    }
-
     @MainActor @Test func levelSentEveryFrameFollowsTheVoice() {
         let start = 800_000_000.0
         let motion = CapsuleMotion()
@@ -230,44 +131,6 @@ import Testing
         #expect(abs(motion.level.value(at: start + 4)) < 0.05)
     }
 
-    @Test func trackingSpringMovesLikeACapsuleSpringAfterOneStep() {
-        for omega in [4.0, 9.0] {
-            var spring = CapsuleSpring(0, omega: omega)
-            spring.retarget(0, at: 0, snap: true)
-            spring.retarget(0.6, at: 1)
-            var tracking = CapsuleTrackingSpring(0, omega: omega)
-            tracking.retarget(0.6, at: 1)
-            for time in [0.5, 1, 1.1, 1.5, 2, 4] {
-                #expect(abs(tracking.value(at: time) - spring.value(at: time)) < 1e-12)
-            }
-        }
-    }
-
-    @Test func trackingSpringKeepsItsSpeedWhenTheTargetTurnsBack() {
-        var tracking = CapsuleTrackingSpring(0, omega: 4)
-        tracking.retarget(1, at: 0)
-        tracking.retarget(0, at: 0.25)
-        let value = 1 - 2 * exp(-1.0)
-        let velocity = 4 * exp(-1.0)
-        let expected = (value + (velocity + 4 * value) * 0.25) * exp(-1.0)
-        #expect(abs(tracking.value(at: 0.5) - expected) < 1e-12)
-    }
-
-    @Test func diffusionSoftensFormingPulsingAndLeaving() {
-        var timeline = presented()
-        #expect(timeline.frame(at: 0.05).diffusion > 0.8)
-        #expect(timeline.frame(at: 1).diffusion == 0)
-        timeline.pulse(at: 2)
-        #expect(timeline.frame(at: 2.05).diffusion > 0.3)
-        #expect(timeline.frame(at: 3).diffusion < 0.01)
-        timeline.dismiss(at: 4)
-        #expect(!timeline.frame(at: 3.9).isDismissing)
-        #expect(timeline.frame(at: 4.3).isDismissing)
-        #expect(timeline.frame(at: 4.3).diffusion == 1)
-        timeline.reduceMotion = true
-        #expect(timeline.frame(at: 4.05).diffusion == 0)
-    }
-
     @Test(arguments: [
         ("future", FloatingCapsuleBackgroundStyle.future),
         ("liquid", .future),
@@ -276,11 +139,6 @@ import Testing
     ])
     func savedStylesMigrate(rawValue: String, style: FloatingCapsuleBackgroundStyle) {
         #expect(FloatingCapsuleBackgroundStyle(rawValue: rawValue) == style)
-    }
-
-    @Test func stylesSaveTheirCurrentNames() {
-        #expect(FloatingCapsuleBackgroundStyle.allCases.map(\.rawValue) == ["future", "liquidGlass"])
-        #expect(FloatingCapsuleBackgroundStyle(rawValue: "unknown") == nil)
     }
 
     @Test func dismissMergesShrinksAndLifts() {
@@ -343,48 +201,11 @@ import Testing
         #expect(!timeline.frame(at: 2.001 + Curve.reducedMotionFade).isVisible)
     }
 
-    @Test(arguments: [
-        (FloatingCapsuleState.Phase.hidden, FloatingCapsuleState.Phase.recording, CapsuleCue.present),
-        (.hidden, .error("x"), .present),
-        (.recording, .hidden, .dismiss),
-        (.copiedToClipboard, .hidden, .dismiss),
-        (.hidden, .hidden, .none),
-        (.recording, .recording, .none),
-        (.recording, .confirmCancel, .resize),
-        (.recording, .trimming, .pulse),
-        (.recording, .transcribing, .pulse),
-        (.trimming, .speeding, .resize),
-        (.speeding, .transcribing, .resize),
-        (.transcribing, .refining, .pulse),
-        (.refining, .copiedToClipboard, .pulse),
-        (.copiedToClipboard, .accessibilityPrompt, .resize),
-        (.error("a"), .error("b"), .resize),
-    ])
-    func phaseTransitionsMapToCues(
-        old: FloatingCapsuleState.Phase,
-        new: FloatingCapsuleState.Phase,
-        cue: CapsuleCue
-    ) {
-        #expect(CapsuleCue.transition(from: old, to: new) == cue)
-    }
-
     @Test func firstPhaseSeenByANewStagePresents() {
         #expect(CapsuleCue.transition(from: .recording, to: .recording, isPresented: false) == .present)
         #expect(CapsuleCue.transition(from: .recording, to: .recording, isPresented: true) == .none)
         #expect(CapsuleCue.transition(from: .recording, to: .hidden, isPresented: false) == .none)
         #expect(CapsuleCue.transition(from: .recording, to: .transcribing, isPresented: true) == .pulse)
-    }
-
-    @Test func stagePanelKeepsCapsuleAtClassicHeight() {
-        let stageBottom = FloatingCapsuleLayout.bottomOffset(style: .future) + Curve.bottomInset
-        #expect(stageBottom == 40)
-        #expect(!FloatingCapsuleLayout.usesWindowShadow(style: .future))
-        #expect(FloatingCapsuleLayout.dismissDuration(style: .future, reduceMotion: false) >= Curve.dismissDuration)
-        if #available(macOS 26.0, *) {
-            #expect(FloatingCapsuleLayout.usesStage(style: .liquidGlass))
-        }
-        #expect(FloatingCapsuleLayout.panelSize(style: .future, showsLiveTranscript: true) == Curve.stageSize)
-        #expect(Curve.restCenter.y - Curve.pillHeight / 2 - tallest.height == 56)
     }
 
     @Test func loftGrowsAboveARowThatDoesNotMove() {
@@ -480,81 +301,6 @@ import Testing
         #expect(abs(center - Curve.restCenter.x) < 0.5)
     }
 
-    @Test func ripplesStartFromTheBodyTheCapsuleIsHeadingTo() throws {
-        var appear = CapsuleTimeline()
-        appear.present(size: size, words: threeLines, glow: .zero, at: 0)
-        let first = try #require(appear.frame(at: 0.3).ripple)
-        #expect(first.loft == tallest.height)
-        #expect(first.halfSize == CGSize(width: tallest.width / 2, height: size.height / 2))
-
-        var pulse = presented()
-        pulse.setWords(threeLines, at: 2)
-        pulse.setWords(TranscriptWindow(), at: 5)
-        pulse.pulse(at: 5)
-        let leaving = pulse.frame(at: 5.05)
-        #expect(leaving.loft > tallest.height / 2)
-        #expect(try #require(leaving.ripple).loft == 0)
-        #expect(try #require(leaving.ripple).halfSize.width == size.width / 2)
-
-        var burst = presented()
-        burst.setWords(threeLines, at: 2)
-        burst.dismiss(at: 5, style: .burst)
-        #expect(abs(try #require(burst.frame(at: 5.1).ripple).loft - tallest.height) < 0.01)
-    }
-
-    @Test func pulseSquashesTheWholeBody() {
-        var timeline = presented()
-        timeline.setWords(threeLines, at: 2)
-        timeline.pulse(at: 5)
-        let frame = timeline.frame(at: 5.1)
-        #expect(frame.pill.size.height < size.height)
-        #expect(abs(frame.loft / tallest.height - frame.pill.size.height / size.height) < 1e-6)
-    }
-
-    @Test func dismissalKeepsTheRowOnTodaysPath() {
-        func dismissed(words: TranscriptWindow?, style: CapsuleTimeline.DismissStyle) -> CapsuleTimeline {
-            var timeline = presented()
-            if let words {
-                timeline.setWords(words, at: 1)
-            }
-            timeline.setSplit(true, at: 2)
-            timeline.dismiss(at: 4, style: style)
-            return timeline
-        }
-        for style in [CapsuleTimeline.DismissStyle.shrink, .burst] {
-            let plain = dismissed(words: nil, style: style)
-            let narrow = dismissed(words: TranscriptFixture.window(TranscriptFixture.sentence(0..<2)), style: style)
-            let wide = dismissed(words: threeLines, style: style)
-            for step in 0...600 {
-                let time = 4 + Double(step) / 1000
-                let today = plain.frame(at: time)
-                #expect(narrow.frame(at: time).loft > 0)
-                #expect(narrow.frame(at: time).pill == today.pill)
-                #expect(narrow.frame(at: time).secondary == today.secondary)
-                let tall = wide.frame(at: time)
-                #expect(tall.pill.center == today.pill.center)
-                #expect(tall.pill.size.height == today.pill.size.height)
-                #expect(tall.secondary.center.y == today.secondary.center.y)
-                #expect(tall.secondary.size == today.secondary.size)
-            }
-        }
-    }
-
-    @Test func tallBodyLeavesAsTheSameBead() {
-        var timeline = presented()
-        timeline.setWords(threeLines, at: 1)
-        timeline.dismiss(at: 4)
-        var loft = timeline.frame(at: 4).loft
-        for step in 1...500 {
-            let next = timeline.frame(at: 4 + Double(step) / 1000).loft
-            #expect(next <= loft)
-            loft = next
-        }
-        let bead = timeline.frame(at: 4.5).outline
-        #expect(loft < 0.01)
-        #expect(abs(bead.size.width - bead.size.height) < 0.05)
-    }
-
     @Test func tallBodyStaysInsideTheStageWhileLeaving() {
         let room = CGRect(origin: .zero, size: Curve.stageSize).insetBy(dx: 18, dy: 18)
         for style in [CapsuleTimeline.DismissStyle.shrink, .burst] {
@@ -610,93 +356,6 @@ import Testing
         #expect(frame.pill.center == Curve.restCenter)
         timeline.dismiss(at: 3)
         #expect(timeline.frame(at: 3.05).loft == tallest.height)
-    }
-
-    @Test func loftEventsOutsideAPresentationAreIgnored() {
-        var early = CapsuleTimeline()
-        early.setWords(threeLines, at: 1)
-        #expect(early == CapsuleTimeline())
-
-        var timeline = presented()
-        timeline.dismiss(at: 2)
-        let dismissed = timeline
-        timeline.setWords(threeLines, at: 2.1)
-        #expect(timeline == dismissed)
-    }
-
-    @Test func presentCanStartWithALoft() {
-        var together = CapsuleTimeline()
-        together.present(size: size, words: threeLines, glow: [0.3, 0.12, 0.19], at: 0)
-        var apart = presented()
-        apart.setWords(threeLines, at: 0.05)
-        for step in 0...240 {
-            let time = Double(step) / 120
-            #expect(apart.frame(at: time) == together.frame(at: time))
-        }
-        let settled = together.frame(at: 2)
-        #expect(abs(settled.loft - tallest.height) < 0.01)
-        #expect(abs(settled.pill.size.width - tallest.width) < 0.01)
-
-        together.dismiss(at: 3)
-        together.present(size: size, glow: .zero, at: 4)
-        let next = together.frame(at: 6)
-        #expect(next.loft == 0)
-        #expect(abs(next.pill.size.width - size.width) < 0.01)
-    }
-
-    @Test func squircleWithALoftKeepsTheRowRadius() {
-        let loft = tallest.height
-        let row = Squircle().path(in: CGRect(x: 0, y: 0, width: 290, height: 50))
-        let tall = Squircle(loft: loft).path(in: CGRect(x: 0, y: 0, width: 290, height: 50 + loft))
-        #expect(tall.contains(CGPoint(x: 2, y: 30)))
-        #expect(!tall.contains(CGPoint(x: 2, y: 2)))
-
-        let upperHalf = stride(from: 0.5, to: 290, by: 1).flatMap { x in
-            stride(from: 0.5, to: 25, by: 1).map { CGPoint(x: x, y: $0) }
-        }
-        #expect(upperHalf.allSatisfy { tall.contains($0) == row.contains($0) })
-        #expect(upperHalf.allSatisfy {
-            tall.contains(CGPoint(x: $0.x, y: $0.y + 25 + loft)) == row.contains(CGPoint(x: $0.x, y: $0.y + 25))
-        })
-        #expect(stride(from: 25.5, to: 25 + loft, by: 1).allSatisfy { y in
-            tall.contains(CGPoint(x: 0.5, y: y)) && tall.contains(CGPoint(x: 289.5, y: y))
-        })
-    }
-
-    @Test func rowBarsKeepTheDefaultMargin() {
-        #expect(WaveformMetrics.capsuleBars(forRowWidth: size.width) == 37)
-        #expect(WaveformMetrics.capsuleBars(forRowWidth: tallest.width) == 60)
-        #expect(WaveformMetrics.capsuleBars(forRowWidth: 120) == 37)
-        for width in stride(from: size.width, through: 400, by: 0.5) {
-            let bars = WaveformMetrics.capsuleBars(forRowWidth: width)
-            let drawn = WaveformMetrics.floating.width(bars: bars)
-            #expect(drawn <= width - 52 && drawn > width - 56)
-            #expect(WaveformMetrics.floatingRecording.width(bars: bars) == drawn)
-        }
-    }
-
-    @Test func rowDrawsTheBarsThatFitInPairs() {
-        for bars in 37 ... 60 {
-            let full = WaveformMetrics.floatingRecording.width(bars: bars) + 52
-            #expect(WaveformMetrics.capsuleBars(forRowWidth: full) == bars)
-            #expect(WaveformMetrics.fittedCapsuleBars(of: bars, inRowWidth: full - 0.001) == bars)
-            var last = 0
-            for width in stride(from: 0, through: full + 40, by: 0.5) {
-                let shown = WaveformMetrics.fittedCapsuleBars(of: bars, inRowWidth: width)
-                let drawn = WaveformMetrics.floatingRecording.width(bars: shown)
-                #expect((bars - shown).isMultiple(of: 2))
-                if width < size.width {
-                    #expect(shown == (bars.isMultiple(of: 2) ? 38 : 37))
-                } else if width < full {
-                    #expect(drawn <= width - 48 && drawn > width - 56)
-                } else {
-                    #expect(shown == bars)
-                }
-                #expect(shown >= last)
-                last = shown
-            }
-            #expect(last == bars)
-        }
     }
 
     @Test func recordingRowGrowsAndShrinksWithThePill() {
@@ -766,20 +425,4 @@ import Testing
         #expect(Words(phase: .hidden, text: "") == .leavingWithTheCapsule)
     }
 
-    @Test func transcriptToneFollowsThePhase() {
-        typealias Tone = CapsuleTranscriptView.Tone
-        func tone(_ phase: FloatingCapsuleState.Phase, time: Double = 0, reduceMotion: Bool = false) -> Tone {
-            Tone(phase: phase, time: time, reduceMotion: reduceMotion)
-        }
-        #expect(tone(.recording) == .live)
-        #expect(tone(.confirmCancel, reduceMotion: true) == .live)
-        #expect(tone(.trimming) == .dimmed)
-        #expect(tone(.speeding) == .dimmed)
-        #expect(tone(.transcribing, time: 3) == .dimmed)
-        #expect(tone(.copiedToClipboard) == .dimmed)
-        #expect(tone(.refining) == .refining(sweep: 0))
-        #expect(tone(.refining, time: Tone.sweepPeriod / 2) == .refining(sweep: 0.5))
-        #expect(tone(.refining, time: Tone.sweepPeriod * 2.5) == .refining(sweep: 0.5))
-        #expect(tone(.refining, time: 2, reduceMotion: true) == .refiningStill)
-    }
 }

@@ -50,30 +50,21 @@ struct LegacyShortcutMigrationTests {
     }
 
     @Test
-    func `a fresh install gets Option-Space and stores it`() throws {
-        let migrated = try readingSharedKey { _ in }
+    func `fresh install stores Option-Space, unreadable legacy combo stays off, and future-release JSON is preserved`() throws {
+        let fresh = try readingSharedKey { _ in }
+        #expect(fresh.setting == optionSpace)
+        #expect(fresh.stored.flatMap(ShortcutSetting.init(rawValue:)) == optionSpace)
 
-        #expect(migrated.setting == optionSpace)
-        #expect(migrated.stored.flatMap(ShortcutSetting.init(rawValue:)) == optionSpace)
-    }
+        let unreadable = try readingSharedKey { $0.set(true, forKey: "KeyboardShortcuts_pushToTalk") }
+        #expect(unreadable.setting == .off)
 
-    @Test
-    func `a stored combo that the old release could not read stays without a shortcut`() throws {
-        let migrated = try readingSharedKey { $0.set(true, forKey: "KeyboardShortcuts_pushToTalk") }
-
-        #expect(migrated.setting == .off)
-    }
-
-    @Test
-    func `a setting written by a later release is kept, and the legacy shortcut serves until it can be read`() throws {
         let later = #"{"kind":"chord","modifiers":{"option":"either","function":false},"button":3}"#
-        let migrated = try readingSharedKey {
+        let future = try readingSharedKey {
             $0.set(later, forKey: "push_to_talk_shortcut")
             $0.set(#"{"carbonKeyCode":96,"carbonModifiers":256}"#, forKey: "KeyboardShortcuts_pushToTalk")
         }
-
-        #expect(migrated.setting == chord(ModifierSet(command: .either), kVK_F5))
-        #expect(migrated.stored == later)
+        #expect(future.setting == chord(ModifierSet(command: .either), kVK_F5))
+        #expect(future.stored == later)
     }
 
     @Test

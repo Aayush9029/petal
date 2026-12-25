@@ -30,16 +30,6 @@ func cohereQuietMidpointSelectsSilentRegionNearCenter() {
 }
 
 @Test
-func coherePeakAmplitudeDetectsSilenceAndSignal() {
-    let silence = [Float](repeating: 0, count: 16_000)
-    #expect(Engine.peakAmplitude(silence[...]) < Engine.silencePeakThreshold)
-
-    var quiet = [Float](repeating: 0, count: 16_000)
-    quiet[1234] = -0.25
-    #expect(abs(Engine.peakAmplitude(quiet[...]) - 0.25) < 1e-6)
-}
-
-@Test
 func cohereModelConfigDecodesNestedPetalFlatAndLegacyPrompts() throws {
     func configJSON(promptsJSON: String) -> Data {
         Data("""

@@ -5,15 +5,12 @@ import Testing
 @Suite
 struct PetalCLIParsingTests {
     @Test
-    func appLaunchArgumentsDoNotStartTheCLI() {
+    func detectsCLIInvocationsAndParsesFlagsStdinAndDoubleDash() throws {
         #expect(!CLICommand.isInvocation([]))
         #expect(!CLICommand.isInvocation(["-NSDocumentRevisionsDebugMode", "YES"]))
         #expect(CLICommand.isInvocation(["transcribe", "a.wav"]))
         #expect(CLICommand.isInvocation(["--version"]))
-    }
 
-    @Test
-    func transcribeParsesFlagsInAnyOrder() throws {
         let command = try CLICommand.parse(["transcribe", "-o", "out.txt", "memo.m4a", "--model=whisper-large-v3-turbo", "--json"])
         #expect(command == .transcribe(TranscribeOptions(
             input: .file("memo.m4a"),
@@ -21,10 +18,6 @@ struct PetalCLIParsingTests {
             outputPath: "out.txt",
             json: true
         )))
-    }
-
-    @Test
-    func dashReadsStandardInputAndDoubleDashEndsOptions() throws {
         #expect(try CLICommand.parse(["transcribe", "-"]) == .transcribe(TranscribeOptions(input: .standardInput)))
         #expect(try CLICommand.parse(["transcribe", "--", "-odd.wav"]) == .transcribe(TranscribeOptions(input: .file("-odd.wav"))))
     }
@@ -44,48 +37,35 @@ struct PetalCLIModelResolutionTests {
     let available: [ModelOption] = [.parakeetTDTCTC110M, .qwen3ASR17B8bit, .orukFourier2B8bit, .whisperLargeV3Turbo]
 
     @Test
-    func orukFourierResolvesWhenRequestedAndDownloaded() throws {
-        let model = try ModelResolution.resolve(
+    func resolvesExplicitFileDictationAndRetiredModelIDsInPriorityOrder() throws {
+        #expect(try ModelResolution.resolve(
             requestedID: "oruk-fourier-2b-8bit",
             selectedModelID: ModelOption.qwen3ASR17B8bit.rawValue,
             fileTranscriptionModelID: "",
             available: available,
             isDownloaded: { $0 == .orukFourier2B8bit }
-        )
-        #expect(model == .orukFourier2B8bit)
-    }
+        ) == .orukFourier2B8bit)
 
-    @Test
-    func readyFileModelWinsOverDictationModel() throws {
-        let model = try ModelResolution.resolve(
+        #expect(try ModelResolution.resolve(
             requestedID: nil,
             selectedModelID: ModelOption.parakeetTDTCTC110M.rawValue,
             fileTranscriptionModelID: ModelOption.whisperLargeV3Turbo.rawValue,
             available: available,
             isDownloaded: { _ in true }
-        )
-        #expect(model == .whisperLargeV3Turbo)
-    }
+        ) == .whisperLargeV3Turbo)
 
-    @Test
-    func missingFileModelFallsBackToDictationModel() throws {
-        let model = try ModelResolution.resolve(
+        #expect(try ModelResolution.resolve(
             requestedID: nil,
             selectedModelID: ModelOption.qwen3ASR17B8bit.rawValue,
             fileTranscriptionModelID: ModelOption.whisperLargeV3Turbo.rawValue,
             available: available,
             isDownloaded: { $0 == .qwen3ASR17B8bit }
-        )
-        #expect(model == .qwen3ASR17B8bit)
-    }
+        ) == .qwen3ASR17B8bit)
 
-    @Test
-    func retiredDictationModelResolvesToItsReplacement() throws {
-        let model = try ModelResolution.resolve(
+        #expect(try ModelResolution.resolve(
             requestedID: nil, selectedModelID: "qwen3-asr-0.6b-4bit", fileTranscriptionModelID: "",
             available: available, isDownloaded: { _ in true }
-        )
-        #expect(model == .qwen3ASR17B8bit)
+        ) == .qwen3ASR17B8bit)
     }
 
     @Test

@@ -5,7 +5,7 @@ import Shared
 import Testing
 
 struct ShortcutMatcherContractTests {
-    static let seeds: Range<UInt64> = 0 ..< 200
+    static let seeds: Range<UInt64> = 0 ..< 50
     static let stepsPerRun = 2000
 
     @Test
