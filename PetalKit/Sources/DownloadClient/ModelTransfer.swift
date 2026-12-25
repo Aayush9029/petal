@@ -30,7 +30,7 @@ package final class ModelTransfer {
                     if let reason = stopReason.value {
                         Self.stopDaemon(reason)
                     } else {
-                        progress(.init(fraction: fraction, statusText: status))
+                        progress(.init(fraction: fraction, statusText: status, speedText: Self.speed(in: status)))
                     }
                 }
             } catch {
@@ -59,6 +59,12 @@ package final class ModelTransfer {
         guard let attempt else { return }
         attempt.setValue(reason)
         if running === attempt { Self.stopDaemon(reason) }
+    }
+
+    /// The vendored downloader reports the speed only in its status text: "Downloading model files... 42% (12 MB/s)".
+    private nonisolated static func speed(in status: String) -> String? {
+        guard status.hasSuffix("/s)"), let start = status.lastIndex(of: "(") else { return nil }
+        return String(status[status.index(after: start)...].dropLast())
     }
 
     private nonisolated static func stopDaemon(_ reason: DownloadClientFailure) {

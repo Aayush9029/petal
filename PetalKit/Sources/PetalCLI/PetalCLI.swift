@@ -53,7 +53,7 @@ public enum PetalCLI {
 
     static func modelsReport(json: Bool) throws -> String {
         @Dependency(\.downloadClient) var downloadClient
-        let defaultModel = try? defaultModel()
+        let defaultModel = try? resolveModel(requestedID: nil)
         let rows = ModelOption.allCases.map { option in
             ModelRow(
                 id: option.rawValue,
@@ -66,9 +66,7 @@ public enum PetalCLI {
         }
 
         if json {
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-            return String(decoding: try encoder.encode(rows), as: UTF8.self) + "\n"
+            return try jsonText(rows)
         }
 
         let table = [["", "ID", "NAME", "SIZE", "STATUS"]] + rows.map { row in
@@ -104,7 +102,7 @@ public enum PetalCLI {
         }
     }
 
-    static func defaultModel(requestedID: String? = nil) throws -> ModelOption {
+    static func resolveModel(requestedID: String?) throws -> ModelOption {
         @Dependency(\.downloadClient) var downloadClient
         @Shared(.selectedModelID) var selectedModelID
         @Shared(.fileTranscriptionModelID) var fileTranscriptionModelID
@@ -119,7 +117,7 @@ public enum PetalCLI {
     static func transcribe(_ options: TranscribeOptions, output: Int32) async throws {
         @Dependency(\.transcriptionClient) var transcriptionClient
 
-        let model = try defaultModel(requestedID: options.modelID)
+        let model = try resolveModel(requestedID: options.modelID)
         let sourceURL = try inputURL(for: options.input)
         let status = StatusLine()
         defer { status.clear() }
@@ -157,10 +155,7 @@ public enum PetalCLI {
 
         let result: String
         if options.json {
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-            let payload = TranscriptPayload(model: model.rawValue, durationSeconds: duration, text: text)
-            result = String(decoding: try encoder.encode(payload), as: UTF8.self) + "\n"
+            result = try jsonText(TranscriptPayload(model: model.rawValue, durationSeconds: duration, text: text))
         } else {
             result = text + "\n"
         }
@@ -204,6 +199,12 @@ public enum PetalCLI {
 
     static func formattedDuration(_ seconds: Double) -> String {
         Duration.seconds(seconds.rounded()).formatted(.time(pattern: seconds >= 3600 ? .hourMinuteSecond : .minuteSecond))
+    }
+
+    private static func jsonText(_ value: some Encodable) throws -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        return String(decoding: try encoder.encode(value), as: UTF8.self) + "\n"
     }
 
     static func write(_ text: String, to fd: Int32) throws {

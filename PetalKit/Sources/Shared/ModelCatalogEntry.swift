@@ -19,7 +19,7 @@ public struct ModelCatalogEntry: Codable, Equatable, Identifiable, Sendable {
                 provider: option.providerDisplayName,
                 size: option.sizeLabel,
                 isRecommended: option.isRecommended,
-                isDownloaded: !option.requiresDownload || isDownloaded(option),
+                isDownloaded: isDownloaded(option),
                 supportsLiveTranscription: option.supportsStreamingTranscription
             )
         })

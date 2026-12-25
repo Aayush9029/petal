@@ -2,6 +2,7 @@ import CustomDump
 import Dependencies
 import DependenciesTestSupport
 import Foundation
+import LocalCleanupClient
 import Shared
 import Testing
 @testable import DownloadClient
@@ -10,6 +11,7 @@ import Testing
 @Test
 func modelCompletesDownloadAndTransitionsToDownloadedState() async {
     await withDependencies {
+        $0.downloadClient.modelDirectoryURL = { _ in URL.temporaryDirectory }
         $0.downloadClient.downloadModel = { _, progress in
             progress(.init(fraction: 0.4, statusText: "Downloading model files... 40%", speedText: "12.0 MB/s"))
             progress(.init(fraction: 0.9, statusText: "Downloading model files... 90%", speedText: "11.0 MB/s"))
@@ -29,6 +31,7 @@ func modelHandlesPauseAndResumeAcrossRetries() async {
     let attempts = AttemptCounter()
 
     await withDependencies {
+        $0.downloadClient.modelDirectoryURL = { _ in URL.temporaryDirectory }
         $0.downloadClient.downloadModel = { _, progress in
             let attempt = await attempts.next()
             if attempt == 1 {
@@ -91,6 +94,7 @@ func lateProgressAndCompletionFromACancelledDownloadCannotReplaceItsRetry() asyn
 @Test
 func modelTransitionsToFailedStateForTypedFailures() async {
     await withDependencies {
+        $0.downloadClient.modelDirectoryURL = { _ in nil }
         $0.downloadClient.downloadModel = { _, _ in
             throw DownloadClientFailure.failed("network failure")
         }
@@ -147,6 +151,83 @@ func deletingModelMarksOptionUnavailableUntilDeletionFinishes() async {
 
         #expect(!model.isDeletingModel(.whisperLargeV3Turbo))
         expectNoDifference(model.lastError, nil)
+    }
+}
+
+@Test
+func installedModelsFollowDownloadsAndDeletesWithoutReadingTheDiskAgain() async {
+    let onDisk = LockIsolated<Set<ModelOption>>([.whisperLargeV3Turbo])
+    let diskChecks = LockIsolated(0)
+
+    await withDependencies {
+        $0.downloadClient.modelDirectoryURL = { option in
+            diskChecks.withValue { $0 += 1 }
+            return onDisk.value.contains(option) ? URL.temporaryDirectory : nil
+        }
+        $0.downloadClient.downloadModel = { option, _ in onDisk.withValue { _ = $0.insert(option) } }
+        $0.downloadClient.deleteModel = { option in onDisk.withValue { _ = $0.remove(option) } }
+    } operation: { @MainActor in
+        let model = ModelDownloadModel()
+        @MainActor func installed() -> Set<ModelOption> {
+            Set(ModelOption.allCases.filter { $0.requiresDownload && model.isModelDownloaded($0) })
+        }
+        model.task()
+        let checksAfterTask = diskChecks.value
+        expectNoDifference(installed(), [.whisperLargeV3Turbo])
+        #expect(diskChecks.value == checksAfterTask)
+
+        await model.downloadModel(.qwen3ASR17B8bit)
+        expectNoDifference(installed(), [.whisperLargeV3Turbo, .qwen3ASR17B8bit])
+
+        await model.deleteModel(.whisperLargeV3Turbo)
+        expectNoDifference(installed(), [.qwen3ASR17B8bit])
+
+        onDisk.setValue([])
+        model.task()
+        expectNoDifference(installed(), [])
+    }
+}
+
+@Test
+func aFailedDownloadDoesNotTakeTheStateOfTheNextSelectedModel() async {
+    await withDependencies {
+        $0.downloadClient.modelDirectoryURL = { $0 == .parakeetTDTCTC110M ? URL.temporaryDirectory : nil }
+        $0.downloadClient.downloadModel = { _, _ in throw DownloadClientFailure.failed("network failure") }
+    } operation: { @MainActor in
+        let model = ModelDownloadModel()
+        await model.downloadModel(.qwen3ASR17B8bit)
+        #expect(model.downloadingModelOption == .qwen3ASR17B8bit)
+
+        model.$selectedModelID.withLock { $0 = ModelOption.parakeetTDTCTC110M.rawValue }
+        model.selectedModelChanged()
+        expectNoDifference(model.state, .downloaded)
+        #expect(model.downloadingModelOption == nil)
+    }
+}
+
+@Test
+func cleanupModelStaysInstalledWhileItUpdates() async {
+    let onDisk = LockIsolated(true)
+    let gate = AsyncGate()
+
+    await withDependencies {
+        $0.localCleanupClient.isDownloaded = { onDisk.value }
+        $0.localCleanupClient.isOutdated = { true }
+        $0.localCleanupClient.download = { _ in await gate.wait() }
+        $0.localCleanupClient.deleteModel = { onDisk.setValue(false) }
+    } operation: { @MainActor in
+        let model = LocalCleanupDownloadModel()
+        let update = Task { await model.updateIfOutdated() }
+        await gate.waitUntilWaiting()
+        #expect(model.isInstalled)
+        #expect(!model.state.isDownloaded)
+
+        await gate.open()
+        await update.value
+        #expect(model.state.isDownloaded)
+
+        await model.deleteButtonTapped()
+        #expect(!model.isInstalled)
     }
 }
 

@@ -80,6 +80,15 @@ struct PetalCLIModelResolutionTests {
     }
 
     @Test
+    func retiredDictationModelResolvesToItsReplacement() throws {
+        let model = try ModelResolution.resolve(
+            requestedID: nil, selectedModelID: "qwen3-asr-0.6b-4bit", fileTranscriptionModelID: "",
+            available: available, isDownloaded: { _ in true }
+        )
+        #expect(model == .qwen3ASR17B8bit)
+    }
+
+    @Test
     func requestedModelMustExistAndBeDownloaded() {
         #expect(throws: ModelResolutionError.self) {
             try ModelResolution.resolve(

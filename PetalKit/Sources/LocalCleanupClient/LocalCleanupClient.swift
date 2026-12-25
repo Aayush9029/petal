@@ -14,7 +14,7 @@ public struct LocalCleanupClient: Sendable {
     public var removeRetiredModels: @Sendable () async -> Void = {}
     public var unload: @Sendable () async -> Void = {}
 
-    public static var sizeLabel: String { LocalCleanupModelFiles.info.size }
+    public static var sizeLabel: String { LocalCleanupModelFiles.sizeLabel }
 }
 
 extension LocalCleanupClient: DependencyKey {

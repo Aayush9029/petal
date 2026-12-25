@@ -18,22 +18,4 @@ public enum TranscriptionMode: String, CaseIterable, Identifiable, Sendable, Cod
         'run npm install dash dash save dev' -> 'Run npm install --save-dev.'
         'we're gonna need python three point twelve on mac os lol' -> 'We're gonna need Python 3.12 on macOS, lol.'
         """
-
-    public var displayName: String {
-        switch self {
-        case .verbatim:
-            return "Verbatim"
-        case .smart:
-            return "Smart"
-        }
-    }
-
-    public var description: String {
-        switch self {
-        case .verbatim:
-            return "Word-for-word transcription"
-        case .smart:
-            return "Refine transcription with a custom prompt"
-        }
-    }
 }

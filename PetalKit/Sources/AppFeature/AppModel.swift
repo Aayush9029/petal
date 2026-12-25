@@ -347,7 +347,7 @@ public final class AppModel {
         switch model {
         case .off: false
         case .appleIntelligence: foundationModelClient.isAvailable()
-        case .petalW1: localCleanupClient.isDownloaded()
+        case .petalW1: cleanupDownload.isInstalled
         case .cloud: cloudCleanup.configuration != nil
         }
     }

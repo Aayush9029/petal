@@ -51,7 +51,7 @@ func partialWeightsAndMissingTokenizersDoNotMakeAnInstallationReady(model: Model
 @Test
 func cohereCoreMLInstallationRequiresReceiptAndAllCompiledArtifacts() throws {
     let files = try #require(SpeechModelFiles(.cohereTranscribe))
-    let artifacts = CohereModelArtifacts.q8
+    let receipt = CohereModelArtifacts.q8.receipt
     let directory = URL.temporaryDirectory.appending(path: UUID().uuidString)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: directory) }
@@ -63,18 +63,18 @@ func cohereCoreMLInstallationRequiresReceiptAndAllCompiledArtifacts() throws {
     }
 
     #expect(!files.isComplete(at: directory))
-    #expect(artifacts.includes("q8/cohere_encoder.mlmodelc/weights/weight.bin"))
-    #expect(artifacts.includes("q8/cohere_decoder_cache_external_v3.mlmodelc/weights/weight.bin"))
-    #expect(artifacts.includes("vocab.json"))
-    #expect(!artifacts.includes("q8/cohere_decoder_cache_external_v2.mlmodelc/weights/weight.bin"))
-    #expect(!artifacts.includes("q8/cohere_encoder.mlpackage/Data/com.apple.CoreML/weights/weight.bin"))
+    #expect(receipt.includes("q8/cohere_encoder.mlmodelc/weights/weight.bin"))
+    #expect(receipt.includes("q8/cohere_decoder_cache_external_v3.mlmodelc/weights/weight.bin"))
+    #expect(receipt.includes("vocab.json"))
+    #expect(!receipt.includes("q8/cohere_decoder_cache_external_v2.mlmodelc/weights/weight.bin"))
+    #expect(!receipt.includes("q8/cohere_encoder.mlpackage/Data/com.apple.CoreML/weights/weight.bin"))
 
     try write("q8/cohere_encoder.mlmodelc/weights/weight.bin", "enc")
     try write("q8/cohere_decoder_cache_external_v3.mlmodelc/weights/weight.bin", "dec")
     try write("vocab.json", #"{"0":"<unk>"}"#)
     #expect(!files.isComplete(at: directory))
 
-    try artifacts.recordCompletedDownload(at: directory)
+    try receipt.record(at: directory)
     #expect(files.isComplete(at: directory))
 
     try write("q8/cohere_encoder.mlmodelc/weights/weight.bin.aria2", "partial")

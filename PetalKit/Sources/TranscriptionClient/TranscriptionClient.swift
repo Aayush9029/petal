@@ -38,7 +38,6 @@ extension TranscriptionClient: DependencyKey {
                 try await mlx.prepareModelIfNeeded(option)
             },
             keepWarm: { option in
-                guard option == .cohereTranscribe2Nano else { return }
                 @Dependency(\.mlxClient) var mlx
                 await mlx.keepWarm(option)
             },

@@ -6,6 +6,11 @@ package enum ModelWeights {
         return values.isRegularFile == true && (values.fileSize ?? 0) > 0
     }
 
+    /// The files to download for `areComplete` and the tokenizer.
+    package static func isModelFile(_ path: String) -> Bool {
+        ["json", "safetensors", "txt"].contains((path as NSString).pathExtension)
+    }
+
     package static func areComplete(at directory: URL) -> Bool {
         guard hasContents(directory.appending(path: "config.json")),
               let files = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
