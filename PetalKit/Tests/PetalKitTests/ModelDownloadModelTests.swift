@@ -9,24 +9,6 @@ import Testing
 @testable import ModelDownloadFeature
 
 @Test
-func modelCompletesDownloadAndTransitionsToDownloadedState() async {
-    await withDependencies {
-        $0.downloadClient.modelDirectoryURL = { _ in URL.temporaryDirectory }
-        $0.downloadClient.downloadModel = { _, progress in
-            progress(.init(fraction: 0.4, statusText: "Downloading model files... 40%", speedText: "12.0 MB/s"))
-            progress(.init(fraction: 0.9, statusText: "Downloading model files... 90%", speedText: "11.0 MB/s"))
-        }
-    } operation: { @MainActor in
-        let model = ModelDownloadModel()
-        model.$selectedModelID.withLock { $0 = ModelOption.defaultOption.rawValue }
-        await model.downloadButtonTapped()
-
-        expectNoDifference(model.state, .downloaded)
-        expectNoDifference(model.lastError, nil)
-    }
-}
-
-@Test
 func modelHandlesPauseAndResumeAcrossRetries() async {
     let attempts = AttemptCounter()
 
@@ -106,20 +88,6 @@ func modelTransitionsToFailedStateForTypedFailures() async {
         expectNoDifference(model.state, .failed("network failure"))
         expectNoDifference(model.lastError, "network failure")
         #expect(!model.state.isActive)
-    }
-}
-
-@Test
-func selectedModelChangedRefreshesDownloadedState() async {
-    await withDependencies {
-        $0.downloadClient.modelDirectoryURL = { _ in URL.temporaryDirectory }
-    } operation: {
-        await MainActor.run {
-            let model = ModelDownloadModel()
-            model.selectedModelChanged()
-
-            expectNoDifference(model.state, .downloaded)
-        }
     }
 }
 

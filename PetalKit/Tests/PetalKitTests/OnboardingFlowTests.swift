@@ -12,10 +12,10 @@ import Testing
 @Suite(.dependencies)
 struct OnboardingFlowTests {
     @Test
-    func `Onboarding stays on the permissions page until both permissions are allowed`() async {
+    func `Onboarding gates permissions and model download and completes from the ready page`() async {
         let microphone = LockIsolated(MicrophonePermissionState.notDetermined)
         let accessibility = LockIsolated(false)
-        let model = makeModel(page: .permissions) {
+        let permissionsModel = makeModel(page: .permissions) {
             $0.permissionsClient.microphonePermissionState = { microphone.value }
             $0.permissionsClient.requestMicrophonePermission = {
                 microphone.setValue(.authorized)
@@ -27,34 +27,24 @@ struct OnboardingFlowTests {
                 return true
             }
         }
-        #expect(model.primaryDisabled)
+        #expect(permissionsModel.primaryDisabled)
+        await permissionsModel.microphonePermissionButtonTapped()
+        #expect(permissionsModel.primaryDisabled)
+        await permissionsModel.accessibilityPermissionButtonTapped()
+        #expect(!permissionsModel.primaryDisabled)
 
-        await model.microphonePermissionButtonTapped()
-        #expect(model.primaryDisabled)
+        let modelPage = makeModel(page: .model) { _ in }
+        modelPage.selectedModelID = ModelOption.parakeetTDTCTC110M.rawValue
+        modelPage.modelDownloadViewModel.state = .notDownloaded
+        #expect(modelPage.primaryDisabled)
+        modelPage.modelDownloadViewModel.state = .downloaded
+        #expect(!modelPage.primaryDisabled)
 
-        await model.accessibilityPermissionButtonTapped()
-        #expect(!model.primaryDisabled)
-    }
-
-    @Test
-    func `Onboarding stays on the model page until the selected model is downloaded`() {
-        let model = makeModel(page: .model) { _ in }
-        model.selectedModelID = ModelOption.parakeetTDTCTC110M.rawValue
-        model.modelDownloadViewModel.state = .notDownloaded
-        #expect(model.primaryDisabled)
-
-        model.modelDownloadViewModel.state = .downloaded
-        #expect(!model.primaryDisabled)
-    }
-
-    @Test
-    func `Setup completes from the ready page, the last page of the flow`() async {
-        let model = makeModel(page: .ready) { _ in }
+        let ready = makeModel(page: .ready) { _ in }
         var completions = 0
-        model.onCompleted = { completions += 1 }
-
-        #expect(model.pageOrder.last == .ready)
-        await model.primaryActionTapped()
+        ready.onCompleted = { completions += 1 }
+        #expect(ready.pageOrder.last == .ready)
+        await ready.primaryActionTapped()
         #expect(completions == 1)
     }
 

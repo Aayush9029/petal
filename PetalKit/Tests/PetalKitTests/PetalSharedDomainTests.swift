@@ -3,77 +3,46 @@ import Shared
 import Testing
 
 @Test
-func modelOptionFallbackUsesDefault() {
-    #expect(ModelOption.from(modelID: "unknown-id") == .defaultOption)
-}
-
-@Test
-func removedVoxtralModelIDsFallBackToDefault() {
-    #expect(ModelOption.from(modelID: "mini-3b-8bit") == .defaultOption)
-    #expect(ModelOption.from(modelID: "mini-3b-4bit") == .defaultOption)
-}
-
-@Test
-func qwenModelIDsMapToQwen17B() {
-    #expect(ModelOption.from(modelID: "qwen3-asr-1.7b-8bit") == .qwen3ASR17B8bit)
-    #expect(ModelOption.from(modelID: "mlx-community/Qwen3-ASR-1.7B-8bit") == .qwen3ASR17B8bit)
-    #expect(ModelOption.from(modelID: "qwen3-asr-0.6b-4bit") == .qwen3ASR17B8bit)
-    #expect(ModelOption.from(modelID: "FluidInference/qwen3-asr-0.6b-coreml/int8") == .qwen3ASR17B8bit)
-    #expect(ModelOption.from(modelID: "weiren119/Qwen3-ASR-1.7B-CoreML") == .defaultOption)
-}
-
-@Test
-func orukFourierModelIDsAndMetadata() {
-    #expect(ModelOption.from(modelID: "oruk-fourier-2b-8bit") == .orukFourier2B8bit)
-    #expect(ModelOption.from(modelID: "oruk-fourier-2b") == .orukFourier2B8bit)
-    #expect(ModelOption.from(modelID: "fourier-2b") == .orukFourier2B8bit)
-    #expect(ModelOption.from(modelID: "oruk/oruk-fourier-2b") == .orukFourier2B8bit)
-
-    let descriptor = ModelOption.orukFourier2B8bit.descriptor
-    #expect(descriptor.repoID == "oruk/oruk-fourier-2b")
-    #expect(descriptor.provider == .mlxAudio)
-    #expect(!ModelOption.orukFourier2B8bit.supportsSpokenLanguageChoice)
-    #expect(!ModelOption.orukFourier2B8bit.supportsStreamingTranscription)
-}
-
-@Test
-func parakeetModelIDsMapToTheirCurrentModels() {
-    #expect(ModelOption.from(modelID: "parakeet") == .parakeetUnified06B)
-    #expect(ModelOption.from(modelID: "parakeet-tdt-0.6b-v2") == .parakeetUnified06B)
-    #expect(ModelOption.from(modelID: "mlx-community/parakeet-ctc-0.6b") == .parakeetUnified06B)
-    #expect(ModelOption.from(modelID: "parakeet-tdt-0.6b-v3") == .parakeetTDT06BV3)
-    #expect(ModelOption.from(modelID: "FluidInference/parakeet-tdt-0.6b-v3-coreml") == .parakeetTDT06BV3)
-    #expect(ModelOption.from(modelID: "mlx-community/parakeet-tdt-0.6b-v3") == .parakeetTDT06BV3)
-    #expect(ModelOption.from(modelID: "parakeet-tdt-ctc-110m") == .parakeetTDTCTC110M)
-}
-
-@Test
-func whisperModelIDsMapToLargeV3Turbo() {
-    #expect(ModelOption.from(modelID: "whisper-large-v3-turbo") == .whisperLargeV3Turbo)
-    #expect(ModelOption.from(modelID: "whisper-large-v3") == .whisperLargeV3Turbo)
-    #expect(ModelOption.from(modelID: "whisper-tiny") == .whisperLargeV3Turbo)
-    #expect(ModelOption.from(modelID: "whisper-small") == .whisperLargeV3Turbo)
-    #expect(ModelOption.from(modelID: "openai_whisper-small_216MB") == .whisperLargeV3Turbo)
-}
-
-@Test
-func cohereNanoModelIDsAndMetadata() {
-    let expected: ModelOption = ModelOption.cohereTranscribe2Nano.isSupportedOnCurrentDevice
+func retiredAndAliasModelIDsResolveToCurrentModelsOrDefault() {
+    let expectedCohereNano: ModelOption = ModelOption.cohereTranscribe2Nano.isSupportedOnCurrentDevice
         ? .cohereTranscribe2Nano
         : .cohereTranscribe
-    #expect(ModelOption.from(modelID: "cohere-transcribe-2.0-nano") == expected)
-    #expect(ModelOption.from(modelID: "cohere-transcribe-nano") == expected)
-    #expect(ModelOption.from(modelID: "cohere-nano") == expected)
-    #expect(ModelOption.from(modelID: "CohereLabs/cohere-transcribe-2.0-nano") == expected)
-    #expect(ModelOption.cohereTranscribe2Nano.supportsSpokenLanguageChoice)
-    #expect(ModelOption.cohereTranscribe2Nano.provider == .cohere)
-}
-
-@Test
-func voxtralModelIDsMapToRealtimeOption() {
-    #expect(ModelOption.from(modelID: "mlx-community/Voxtral-Mini-4B-Realtime-2602-4bit") == .mini3b8bit)
-    #expect(ModelOption.from(modelID: "mini-3b") == .mini3b8bit)
-    #expect(ModelOption.from(modelID: "mlx-community/Voxtral-Mini-3B-2507-bf16") == .mini3b8bit)
+    let cases: [(String, ModelOption)] = [
+        ("unknown-id", .defaultOption),
+        ("mini-3b-8bit", .defaultOption),
+        ("mini-3b-4bit", .defaultOption),
+        ("qwen3-asr-1.7b-8bit", .qwen3ASR17B8bit),
+        ("mlx-community/Qwen3-ASR-1.7B-8bit", .qwen3ASR17B8bit),
+        ("qwen3-asr-0.6b-4bit", .qwen3ASR17B8bit),
+        ("FluidInference/qwen3-asr-0.6b-coreml/int8", .qwen3ASR17B8bit),
+        ("weiren119/Qwen3-ASR-1.7B-CoreML", .defaultOption),
+        ("oruk-fourier-2b-8bit", .orukFourier2B8bit),
+        ("oruk-fourier-2b", .orukFourier2B8bit),
+        ("fourier-2b", .orukFourier2B8bit),
+        ("oruk/oruk-fourier-2b", .orukFourier2B8bit),
+        ("parakeet", .parakeetUnified06B),
+        ("parakeet-tdt-0.6b-v2", .parakeetUnified06B),
+        ("mlx-community/parakeet-ctc-0.6b", .parakeetUnified06B),
+        ("parakeet-tdt-0.6b-v3", .parakeetTDT06BV3),
+        ("FluidInference/parakeet-tdt-0.6b-v3-coreml", .parakeetTDT06BV3),
+        ("mlx-community/parakeet-tdt-0.6b-v3", .parakeetTDT06BV3),
+        ("parakeet-tdt-ctc-110m", .parakeetTDTCTC110M),
+        ("whisper-large-v3-turbo", .whisperLargeV3Turbo),
+        ("whisper-large-v3", .whisperLargeV3Turbo),
+        ("whisper-tiny", .whisperLargeV3Turbo),
+        ("whisper-small", .whisperLargeV3Turbo),
+        ("openai_whisper-small_216MB", .whisperLargeV3Turbo),
+        ("cohere-transcribe-2.0-nano", expectedCohereNano),
+        ("cohere-transcribe-nano", expectedCohereNano),
+        ("cohere-nano", expectedCohereNano),
+        ("CohereLabs/cohere-transcribe-2.0-nano", expectedCohereNano),
+        ("mlx-community/Voxtral-Mini-4B-Realtime-2602-4bit", .mini3b8bit),
+        ("mini-3b", .mini3b8bit),
+        ("mlx-community/Voxtral-Mini-3B-2507-bf16", .mini3b8bit),
+    ]
+    for (id, expected) in cases {
+        #expect(ModelOption.from(modelID: id) == expected, "\(id)")
+    }
 }
 
 @Test

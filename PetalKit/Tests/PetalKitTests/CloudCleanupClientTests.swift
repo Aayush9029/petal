@@ -81,24 +81,24 @@ struct CloudCleanupRequestTests {
             ],
         ])
 
-        let generations: [(String, Bool)] = [
-            ("claude-sonnet-5-5", true),
-            ("claude-opus-4-6", true),
-            ("claude-fable-5-1", true),
-            ("claude-opus-4-5-20251101", false),
-            ("claude-haiku-4-5", false),
-            ("claude-3-7-sonnet-latest", false),
+        let generations: [(String, Bool, Bool)] = [
+            ("claude-sonnet-5-5", true, true),
+            ("claude-opus-4-6", true, false),
+            ("claude-fable-5-1", true, true),
+            ("claude-opus-4-5-20251101", false, false),
+            ("claude-haiku-4-5", false, false),
+            ("claude-3-7-sonnet-latest", false, false),
         ]
-        for (model, isCurrent) in generations {
+        for (model, isCurrent, usesFallbacks) in generations {
             let req = try AnthropicMessagesAPI(
                 configuration: Fixtures.configuration(.anthropic, model: CloudModel.ID(rawValue: model), tools: [.webSearch]),
                 system: "System.",
                 transcript: "hi"
             ).request()
             let body = try Fixtures.body(req)
-            #expect(req.value(forHTTPHeaderField: "anthropic-beta") == (isCurrent ? "server-side-fallback-2026-07-01" : nil))
+            #expect(req.value(forHTTPHeaderField: "anthropic-beta") == (usesFallbacks ? "server-side-fallback-2026-07-01" : nil))
             expectNoDifference(body["output_config"], isCurrent ? ["effort": "low"] : nil)
-            expectNoDifference(body["fallbacks"], isCurrent ? "default" : nil)
+            expectNoDifference(body["fallbacks"], usesFallbacks ? "default" : nil)
             expectNoDifference(
                 body["tools"],
                 [["type": .string(isCurrent ? "web_search_20260209" : "web_search_20250305"), "name": "web_search", "max_uses": 3]]
