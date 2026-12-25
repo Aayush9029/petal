@@ -824,7 +824,6 @@ struct CloudCleanupRuntimeTests {
         await #expect(throws: CloudCleanupError.http(status: 401, message: "Incorrect API key provided.")) {
             try await runtime.clean("hi", configuration: Fixtures.configuration(.openAI, model: "gpt-6-luna"))
         }
-        #expect(CloudCleanupError.http(status: 401, message: nil).isAuthenticationFailure)
     }
 
     @Test

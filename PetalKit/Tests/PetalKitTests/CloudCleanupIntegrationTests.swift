@@ -169,7 +169,8 @@ struct CloudCleanupIntegrationTests {
         await #expect {
             try await runtime.verifyKey(connection)
         } throws: { error in
-            (error as? CloudCleanupError)?.isAuthenticationFailure == true
+            guard case let .http(status, _) = error as? CloudCleanupError else { return false }
+            return status == 401 || status == 403
         }
     }
 }

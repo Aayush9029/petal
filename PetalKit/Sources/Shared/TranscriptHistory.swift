@@ -69,10 +69,6 @@ public struct TranscriptHistoryEntry: Codable, Identifiable, Equatable, Sendable
         preferredVariant?.transcriptRelativePath
     }
 
-    public var preferredCharacterCount: Int {
-        preferredVariant?.characterCount ?? 0
-    }
-
     public var modeSummary: String {
         if variants.count <= 1 {
             return preferredVariant?.mode ?? "unknown"
