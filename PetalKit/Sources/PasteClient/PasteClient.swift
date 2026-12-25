@@ -5,9 +5,9 @@ import Foundation
 import Sauce
 
 public enum PasteResult: String, Sendable {
-    case pasted
+    case pasted = "pasted"
     case copiedOnly = "copied_only"
-    case skipped
+    case skipped = "skipped"
 }
 
 @DependencyClient

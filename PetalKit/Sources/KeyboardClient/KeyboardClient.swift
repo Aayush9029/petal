@@ -1,8 +1,8 @@
 import AppKit
+import Carbon.HIToolbox
 import Dependencies
 import DependenciesMacros
 import os.log
-import Sauce
 
 private let logger = Logger(subsystem: "com.optimalapps.petal", category: "KeyboardClient")
 
@@ -161,7 +161,7 @@ private final class LiveKeyboardRuntime {
     }
 
     private static func keyPress(from event: NSEvent) -> KeyPress {
-        if Sauce.shared.key(for: Int(event.keyCode)) == .escape { return .escape }
+        if Int(event.keyCode) == kVK_Escape { return .escape }
 
         guard let characters = event.charactersIgnoringModifiers, characters.count == 1 else {
             return .other

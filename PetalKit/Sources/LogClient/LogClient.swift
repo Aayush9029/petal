@@ -80,6 +80,7 @@ private final class LogFileWriter: @unchecked Sendable {
             try? fm.createDirectory(at: Self.logsDirectory, withIntermediateDirectories: true)
             if !fm.fileExists(atPath: self.currentFileURL.path) {
                 _ = fm.createFile(atPath: self.currentFileURL.path, contents: nil)
+                self.fileHandle = nil
             }
             if self.fileHandle == nil {
                 self.fileHandle = try? FileHandle(forWritingTo: self.currentFileURL)
@@ -88,5 +89,4 @@ private final class LogFileWriter: @unchecked Sendable {
             self.fileHandle?.write(data)
         }
     }
-
 }

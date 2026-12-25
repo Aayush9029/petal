@@ -211,7 +211,6 @@ let package = Package(
             dependencies: [
                 .dependencies,
                 .dependenciesMacros,
-                .sauce,
             ]
         ),
         .target(
