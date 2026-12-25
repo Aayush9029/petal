@@ -29,9 +29,6 @@ struct CapsuleTimeline: Equatable, Sendable {
     private var stopHover = CapsuleSpring(0, omega: 14)
     private var transcribeHover = CapsuleSpring(0, omega: 14)
     private var danger = CapsuleSpring(0, omega: 9)
-    private var glowFrom = SIMD3<Double>.zero
-    private var glowTo = SIMD3<Double>.zero
-    private var glowStart = -Double.infinity
     var reduceMotion = false
 
     var isPresented: Bool { presentedAt != nil && dismissedAt == nil }
@@ -39,7 +36,7 @@ struct CapsuleTimeline: Equatable, Sendable {
     var lastEventTime: Double {
         [
             presentedAt, dismissedAt, pulseAt, width.start, height.start, loft.start, split.start,
-            stopHover.start, transcribeHover.start, danger.start, glowStart, words.lastStart,
+            stopHover.start, transcribeHover.start, danger.start, words.lastStart,
         ]
             .compactMap { $0 }
             .filter(\.isFinite)
@@ -63,7 +60,6 @@ struct CapsuleTimeline: Equatable, Sendable {
     mutating func present(
         size: CGSize,
         words window: TranscriptWindow = TranscriptWindow(),
-        glow: SIMD3<Double>,
         at time: Double
     ) {
         presentedAt = time
@@ -80,9 +76,6 @@ struct CapsuleTimeline: Equatable, Sendable {
         dismissStyle = .shrink
         orbitStart = nil
         orbitEnd = nil
-        glowFrom = glow
-        glowTo = glow
-        glowStart = time
     }
 
     mutating func resize(to size: CGSize, at time: Double) {
@@ -164,21 +157,10 @@ struct CapsuleTimeline: Equatable, Sendable {
         pulseAt = time
     }
 
-    mutating func setGlow(_ glow: SIMD3<Double>, at time: Double) {
-        guard glow != glowTo else { return }
-        glowFrom = glowValue(at: time)
-        glowTo = glow
-        glowStart = time
-    }
-
     mutating func dismiss(at time: Double, style: DismissStyle = .shrink) {
         guard isPresented else { return }
         dismissedAt = time
         dismissStyle = style
-    }
-
-    private func glowValue(at time: Double) -> SIMD3<Double> {
-        glowFrom + (glowTo - glowFrom) * Curve.smoothstep(0, 0.35, time - glowStart)
     }
 
     func frame(at time: Double) -> CapsuleFrame {
@@ -304,7 +286,6 @@ struct CapsuleTimeline: Equatable, Sendable {
             loftContentOpacity: contentOpacity * Self.exitOpacity(loftClosingAge),
             loftContentBlur: max(contentBlur, Self.exitBlur(loftClosingAge)),
             ripple: reduceMotion ? nil : burstRipple ?? ripple(at: time, presentedAt: presentedAt, pillX: pillX),
-            glow: glowValue(at: time),
             visibility: visibility,
             diffusion: diffusion,
             glassBlur: glassBlur,

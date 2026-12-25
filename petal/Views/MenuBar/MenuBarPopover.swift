@@ -4,7 +4,7 @@ import SwiftUI
 import UI
 
 struct MenuBarPopover: View {
-    private static let transcriptListHeight: CGFloat = 152
+    private static let transcriptListHeight: CGFloat = 236
     private static let cornerRadius: CGFloat = 14
 
     let viewModel: MenuBarContentViewModel
@@ -14,14 +14,22 @@ struct MenuBarPopover: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            MenuBarStatusLine(viewModel: viewModel)
             permissionSection
+
+            if let notice = viewModel.notice {
+                MenuBarNotice(notice: notice)
+            }
 
             transcriptsSection
 
             Divider().padding(.horizontal, 4)
-
-            actions
+            recordingSection
+            Divider().padding(.horizontal, 4)
+            appSection
+            Divider().padding(.horizontal, 4)
+            PopupMenuRow(title: "Quit Petal", systemImage: "power", shortcut: KeyboardShortcut("q")) {
+                viewModel.quit()
+            }
         }
         .padding(8)
         .frame(width: PopupPanelController.contentWidth)
@@ -128,35 +136,37 @@ struct MenuBarPopover: View {
         viewModel.shouldShowHistoryMenu ? "No transcripts yet" : "History is turned off"
     }
 
-    @ViewBuilder
-    private var actions: some View {
-        if viewModel.isRecording {
-            PopupMenuRow(title: "Stop Recording", systemImage: "stop.fill", hint: viewModel.recordingShortcutHint, isDestructive: true) {
-                viewModel.stopRecording()
+    private var recordingSection: some View {
+        VStack(spacing: 2) {
+            if viewModel.isRecording {
+                PopupMenuRow(title: "Stop Recording", systemImage: "stop.fill", hint: viewModel.recordingShortcutHint, isDestructive: true) {
+                    viewModel.stopRecording()
+                    dismiss()
+                }
+            } else {
+                PopupMenuRow(title: "Start Recording", systemImage: "mic.fill", hint: viewModel.recordingShortcutHint) {
+                    viewModel.startRecording()
+                    dismiss()
+                }
+            }
+
+            PopupMenuRow(title: "Transcribe Audio File…", systemImage: "waveform", shortcut: KeyboardShortcut("o")) {
+                viewModel.chooseAudioFile()
                 dismiss()
             }
-        } else {
-            PopupMenuRow(title: "Start Recording", systemImage: "mic.fill", hint: viewModel.recordingShortcutHint) {
-                viewModel.startRecording()
+        }
+    }
+
+    private var appSection: some View {
+        VStack(spacing: 2) {
+            PopupMenuRow(title: "Petal Settings…", systemImage: "gearshape", shortcut: KeyboardShortcut(",")) {
+                viewModel.openSettings()
                 dismiss()
             }
-        }
-
-        PopupMenuRow(title: "Transcribe Audio File…", systemImage: "waveform", shortcut: KeyboardShortcut("o")) {
-            viewModel.chooseAudioFile()
-            dismiss()
-        }
-
-        PopupMenuRow(title: "Petal Settings…", systemImage: "gearshape", shortcut: KeyboardShortcut(",")) {
-            viewModel.openSettings()
-            dismiss()
-        }
-        PopupMenuRow(title: "About Petal", systemImage: "info.circle") {
-            viewModel.showAbout()
-            dismiss()
-        }
-        PopupMenuRow(title: "Quit Petal", systemImage: "power", shortcut: KeyboardShortcut("q")) {
-            viewModel.quit()
+            PopupMenuRow(title: "About Petal", systemImage: "info.circle") {
+                viewModel.showAbout()
+                dismiss()
+            }
         }
     }
 

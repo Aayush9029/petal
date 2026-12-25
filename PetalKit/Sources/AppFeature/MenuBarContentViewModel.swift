@@ -13,6 +13,18 @@ public final class MenuBarContentViewModel {
         public let title: String
     }
 
+    public struct Notice: Equatable, Sendable {
+        public var text: String
+        public var progress: Double?
+        public var isProblem: Bool
+
+        public init(text: String, progress: Double? = nil, isProblem: Bool = false) {
+            self.text = text
+            self.progress = progress
+            self.isProblem = isProblem
+        }
+    }
+
     public struct DownloadStatus: Equatable {
         public var fraction: Double?
         public var isPaused: Bool
@@ -39,17 +51,23 @@ public final class MenuBarContentViewModel {
         return false
     }
 
-    public var statusHeadline: String {
-        if let statusErrorMessage { return statusErrorMessage }
-        if isRecording { return "Recording" }
-        if let downloadHeadline { return downloadHeadline }
-        if let message = appModel.menuTransientMessage { return message }
-        if appModel.isWarmingModel { return "Warming up \(appModel.selectedModelOption?.displayName ?? "model")…" }
-        if appModel.sessionState == .idle, shouldShowPermissionsSection {
-            return needsMicrophonePermission ? "Needs microphone access" : "Needs Accessibility access to paste"
+    /// Something the menu has to say. A permission that is missing has its own button.
+    public var notice: Notice? {
+        if case let .error(message) = appModel.sessionState { return Notice(text: message, isProblem: true) }
+        if isRecording { return nil }
+        if let downloadHeadline { return Notice(text: downloadHeadline, progress: downloadStatus?.fraction) }
+        if appModel.isProcessing { return Notice(text: "\(appModel.statusTitle)…") }
+        if !shouldShowPermissionsSection, let message = appModel.menuTransientMessage {
+            return Notice(text: message, isProblem: true)
         }
-        return appModel.statusTitle
+        if appModel.isWarmingModel {
+            return Notice(text: "Warming up \(appModel.selectedModelOption?.displayName ?? "model")…")
+        }
+        return nil
     }
+
+    /// Grows each time the user should learn that Petal cannot hear them.
+    public var microphoneReminders: Int { appModel.microphoneReminders }
 
     public var downloadStatus: DownloadStatus? {
         switch appModel.modelDownloadViewModel.state {
@@ -75,11 +93,6 @@ public final class MenuBarContentViewModel {
             return "Downloading \(name), \(percent) at \(speed)"
         }
         return "Downloading \(name), \(percent)"
-    }
-
-    private var statusErrorMessage: String? {
-        guard case let .error(message) = appModel.sessionState else { return nil }
-        return message
     }
 
     public var shouldShowPermissionsSection: Bool { needsMicrophonePermission || needsAccessibilityPermission }

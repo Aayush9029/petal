@@ -12,7 +12,7 @@ import Testing
 
     private func presented(at time: Double = 0) -> CapsuleTimeline {
         var timeline = CapsuleTimeline()
-        timeline.present(size: size, glow: [0.3, 0.12, 0.19], at: time)
+        timeline.present(size: size, at: time)
         return timeline
     }
 
@@ -311,7 +311,7 @@ import Testing
     @Test func presentAgainDuringDismissRestarts() {
         var timeline = presented()
         timeline.dismiss(at: 2)
-        timeline.present(size: size, glow: .zero, at: 2.2)
+        timeline.present(size: size, at: 2.2)
         #expect(timeline.isPresented)
         #expect(timeline.frame(at: 3.5).isVisible)
     }
@@ -482,7 +482,7 @@ import Testing
 
     @Test func ripplesStartFromTheBodyTheCapsuleIsHeadingTo() throws {
         var appear = CapsuleTimeline()
-        appear.present(size: size, words: threeLines, glow: .zero, at: 0)
+        appear.present(size: size, words: threeLines, at: 0)
         let first = try #require(appear.frame(at: 0.3).ripple)
         #expect(first.loft == tallest.height)
         #expect(first.halfSize == CGSize(width: tallest.width / 2, height: size.height / 2))
@@ -586,7 +586,7 @@ import Testing
 
     @Test @MainActor func settledCapsuleStaysSettledWhenAnEventMovesNothing() {
         let motion = CapsuleMotion()
-        motion.update(at: 0) { $0.present(size: size, glow: [0.3, 0.12, 0.19], at: $1) }
+        motion.update(at: 0) { $0.present(size: size, at: $1) }
         motion.update(at: 1) { $0.setWords(TranscriptFixture.window("alpha beta"), at: $1) }
         #expect(!motion.isSettled)
 
@@ -626,7 +626,7 @@ import Testing
 
     @Test func presentCanStartWithALoft() {
         var together = CapsuleTimeline()
-        together.present(size: size, words: threeLines, glow: [0.3, 0.12, 0.19], at: 0)
+        together.present(size: size, words: threeLines, at: 0)
         var apart = presented()
         apart.setWords(threeLines, at: 0.05)
         for step in 0...240 {
@@ -638,7 +638,7 @@ import Testing
         #expect(abs(settled.pill.size.width - tallest.width) < 0.01)
 
         together.dismiss(at: 3)
-        together.present(size: size, glow: .zero, at: 4)
+        together.present(size: size, at: 4)
         let next = together.frame(at: 6)
         #expect(next.loft == 0)
         #expect(abs(next.pill.size.width - size.width) < 0.01)

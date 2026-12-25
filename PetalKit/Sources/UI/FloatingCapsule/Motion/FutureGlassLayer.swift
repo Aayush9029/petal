@@ -25,7 +25,7 @@ struct FutureGlassLayer: View {
         return Self.library.petalFutureGlass(
             Self.shape(frame.pill),
             Self.shape(frame.secondary),
-            .float4(scale, 20 * scale, Float(frame.visibility), Float(frame.secondaryOpacity)),
+            .float3(scale, 20 * scale, Float(frame.visibility)),
             .float4(
                 Float(ripple?.center.x ?? 0),
                 Float(ripple?.center.y ?? 0),
@@ -33,7 +33,6 @@ struct FutureGlassLayer: View {
                 Float(ripple?.strength ?? 0)
             ),
             .float2(Float(ripple?.halfSize.width ?? 0), Float(ripple?.halfSize.height ?? 0)),
-            .float4(Float(frame.glow.x), Float(frame.glow.y), Float(frame.glow.z), Float(frame.contentOpacity)),
             .float2(Float(size.width), Float(size.height)),
             .float4(Float(light.time), Float(light.level), Float(frame.danger), Float(light.strength)),
             .float2(Float(frame.stopHover), Float(frame.transcribeHover)),

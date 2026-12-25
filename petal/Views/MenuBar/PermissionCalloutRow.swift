@@ -9,22 +9,23 @@ struct PermissionCalloutRow: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 8) {
+            HStack(spacing: 10) {
                 Image(systemName: systemImage)
-                    .font(.system(size: 12, weight: .medium))
-                    .frame(width: 16)
+                    .font(.system(size: 13, weight: .semibold))
+                    .frame(width: 18)
                 Text(title)
-                    .font(.system(size: 13, weight: .medium))
+                    .font(.system(size: 13, weight: .semibold))
                 Spacer(minLength: 8)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .bold))
+                    .opacity(0.7)
             }
-            .foregroundStyle(isHovering ? Color.white : .primary)
-            .padding(.horizontal, 8)
-            .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
-            .background(
-                isHovering ? AnyShapeStyle(Color.accentColor.gradient) : AnyShapeStyle(.quaternary),
-                in: .rect(cornerRadius: 8)
-            )
-            .contentShape(.rect(cornerRadius: 8))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 12)
+            .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
+            .background(Color.accentColor.gradient, in: .rect(cornerRadius: 10))
+            .brightness(isHovering ? 0.08 : 0)
+            .contentShape(.rect(cornerRadius: 10))
         }
         .buttonStyle(.plain)
         .animation(.easeOut(duration: 0.14), value: isHovering)

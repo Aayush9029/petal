@@ -82,10 +82,7 @@ struct CapsuleStage: View {
             update { $0.setSplit(interaction.showsSecondary && displayedPhase == .recording, at: $1) }
         }
         .onChange(of: confirmsDelete) { _, confirmsDelete in
-            update { timeline, now in
-                timeline.setDanger(confirmsDelete, at: now)
-                timeline.setGlow(confirmsDelete ? Self.deleteGlow : displayedPhase.capsuleGlow, at: now)
-            }
+            update { $0.setDanger(confirmsDelete, at: $1) }
         }
         .onChange(of: hoverTargets) { _, targets in
             update { $0.setHover(stop: targets.stop, transcribe: targets.transcribe, at: $1) }
@@ -148,8 +145,6 @@ struct CapsuleStage: View {
             transcribe: isRecording && isPillHovered && interaction == .hovered
         )
     }
-
-    private static let deleteGlow: SIMD3<Double> = [0.36, 0.06, 0.08]
 
     private var confirmsDelete: Bool {
         displayedPhase == .confirmCancel || interaction == .confirmingCancel
@@ -298,7 +293,7 @@ struct CapsuleStage: View {
             }
             let size = contentSizes[new.contentID] ?? CapsuleTimeline.defaultSize
             update { timeline, now in
-                timeline.present(size: size, words: shownWords, glow: new.capsuleGlow, at: now)
+                timeline.present(size: size, words: shownWords, at: now)
                 timeline.setOrbit(new.isProcessing, at: now)
             }
         case .resize, .pulse:
@@ -307,7 +302,6 @@ struct CapsuleStage: View {
             }
             update { timeline, now in
                 timeline.setSplit(false, at: now)
-                timeline.setGlow(new.capsuleGlow, at: now)
                 if let size = contentSizes[new.contentID] {
                     timeline.resize(to: size, at: now)
                 }

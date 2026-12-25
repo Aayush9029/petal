@@ -175,6 +175,7 @@ extension AppModel {
                 await microphonePermissionButtonTapped()
                 guard microphoneAuthorized else {
                     sessionState = .error("Microphone permission denied")
+                    remindAboutMicrophone()
                     await showCapsuleError("Microphone denied")
                     return
                 }

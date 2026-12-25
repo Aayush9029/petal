@@ -62,23 +62,4 @@ extension FloatingCapsuleState.Phase {
     var showsTranscript: Bool {
         self == .recording || self == .confirmCancel || isProcessing
     }
-
-    var capsuleGlow: SIMD3<Double> {
-        switch self {
-        case .hidden, .recording, .confirmCancel:
-            return [0.30, 0.12, 0.19]
-        case .trimming, .speeding, .transcribing:
-            return [0.16, 0.14, 0.30]
-        case .refining:
-            return [0.24, 0.10, 0.34]
-        case .noSpeech:
-            return [0.14, 0.15, 0.20]
-        case .copiedToClipboard, .accessibilityEnabled:
-            return [0.08, 0.24, 0.13]
-        case .accessibilityPrompt:
-            return [0.06, 0.14, 0.34]
-        case .error:
-            return [0.32, 0.17, 0.04]
-        }
-    }
 }

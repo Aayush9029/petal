@@ -25,14 +25,14 @@ struct CapsuleRenderTests {
 
     private static func timeline(at time: Double) -> CapsuleTimeline {
         let events: [(Double, (inout CapsuleTimeline, Double) -> Void)] = [
-            (0, { $0.present(size: CapsuleTimeline.defaultSize, glow: FloatingCapsuleState.Phase.recording.capsuleGlow, at: $1) }),
+            (0, { $0.present(size: CapsuleTimeline.defaultSize, at: $1) }),
             (2, { $0.setSplit(true, at: $1) }),
             (2.5, { $0.setHover(stop: false, transcribe: true, at: $1) }),
             (2.8, { $0.setHover(stop: true, transcribe: false, at: $1) }),
             (3.3, { $0.setHover(stop: false, transcribe: false, at: $1) }),
             (3.5, { $0.setSplit(false, at: $1) }),
-            (4, { $0.pulse(at: $1); $0.setGlow(FloatingCapsuleState.Phase.transcribing.capsuleGlow, at: $1) }),
-            (6, { $0.pulse(at: $1); $0.setGlow(FloatingCapsuleState.Phase.copiedToClipboard.capsuleGlow, at: $1) }),
+            (4, { $0.pulse(at: $1) }),
+            (6, { $0.pulse(at: $1) }),
             (8, { $0.dismiss(at: $1) }),
         ]
         var timeline = CapsuleTimeline()
@@ -132,13 +132,12 @@ struct CapsuleRenderTests {
         state.phase = .transcribing
 
         var spin = CapsuleTimeline()
-        spin.present(size: CapsuleTimeline.defaultSize, glow: FloatingCapsuleState.Phase.transcribing.capsuleGlow, at: 0)
+        spin.present(size: CapsuleTimeline.defaultSize, at: 0)
         spin.setOrbit(true, at: 0)
         var confirm = CapsuleTimeline()
-        confirm.present(size: CapsuleTimeline.defaultSize, glow: FloatingCapsuleState.Phase.recording.capsuleGlow, at: 0)
+        confirm.present(size: CapsuleTimeline.defaultSize, at: 0)
         confirm.setSplit(true, at: 1)
         confirm.setDanger(true, at: 2)
-        confirm.setGlow([0.36, 0.06, 0.08], at: 2)
         var burst = confirm
         burst.dismiss(at: 3, style: .burst)
 
@@ -225,7 +224,7 @@ struct CapsuleRenderTests {
             _ events: (inout CapsuleTimeline) -> Void = { _ in }
         ) -> CapsuleTimeline {
             var timeline = CapsuleTimeline()
-            timeline.present(size: CapsuleTimeline.defaultSize, glow: Phase.recording.capsuleGlow, at: 0)
+            timeline.present(size: CapsuleTimeline.defaultSize, at: 0)
             timeline.setWords(window, at: 2)
             events(&timeline)
             return timeline
@@ -233,7 +232,6 @@ struct CapsuleRenderTests {
         func processing(_ phase: Phase) -> (inout CapsuleTimeline) -> Void {
             { timeline in
                 timeline.pulse(at: 4)
-                timeline.setGlow(phase.capsuleGlow, at: 4)
                 timeline.setOrbit(true, at: 4)
             }
         }
@@ -247,14 +245,12 @@ struct CapsuleRenderTests {
         let confirm = timeline(threeLines) {
             $0.setSplit(true, at: 4)
             $0.setDanger(true, at: 5)
-            $0.setGlow([0.36, 0.06, 0.08], at: 5)
         }
         let transcribing = timeline(threeLines, processing(.transcribing))
         let refining = timeline(threeLines, processing(.refining))
         let copied = timeline(threeLines) {
             $0.setWords(TranscriptWindow(), at: 4)
             $0.pulse(at: 4)
-            $0.setGlow(Phase.copiedToClipboard.capsuleGlow, at: 4)
         }
         let dismiss = timeline(threeLines) { $0.dismiss(at: 4) }
         var burst = confirm

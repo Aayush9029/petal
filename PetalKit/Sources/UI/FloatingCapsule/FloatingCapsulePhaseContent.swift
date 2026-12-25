@@ -52,7 +52,6 @@ struct FloatingCapsulePhaseContent: View {
 
     private var intelligenceProcessing: some View {
         IntelligenceProcessingWaveform(bars: bars, rows: 7, metrics: .floating)
-            .shadow(color: .purple.opacity(0.35), radius: 5)
             .floatingCapsuleChrome(blur: blur)
     }
 

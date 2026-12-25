@@ -39,7 +39,6 @@ extension CapsuleFrame {
             secondaryOpacity: 0,
             secondaryBlur: 0,
             ripple: nil,
-            glow: FloatingCapsuleState.Phase.recording.capsuleGlow,
             visibility: 1,
             isSplit: false,
             isVisible: true

@@ -11,7 +11,6 @@ struct CapsuleFrame: Equatable, Sendable {
     var loftContentOpacity: Double = 1
     var loftContentBlur: Double = 0
     var ripple: Ripple?
-    var glow: SIMD3<Double>
     var visibility: Double
     var diffusion: Double = 0
     var glassBlur: Double = 0
@@ -78,7 +77,6 @@ struct CapsuleFrame: Equatable, Sendable {
         secondaryOpacity: 0,
         secondaryBlur: 0,
         ripple: nil,
-        glow: .zero,
         visibility: 0,
         isSplit: false,
         isVisible: false

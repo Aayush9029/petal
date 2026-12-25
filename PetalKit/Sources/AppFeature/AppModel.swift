@@ -75,6 +75,7 @@ public final class AppModel {
     var sessionState: SessionState = .idle
     var currentLevel: Double = 0
     var menuTransientMessage: String?
+    var microphoneReminders = 0
     var isWarmingModel = false
     var microphonePermissionState: MicrophonePermissionState = .notDetermined
     var microphoneAuthorized: Bool { microphonePermissionState == .authorized }
@@ -461,6 +462,7 @@ public final class AppModel {
         let isAccessibilityAuthorized = await permissionsClient.hasAccessibilityPermission()
         if accessibilityAuthorized != isAccessibilityAuthorized {
             accessibilityAuthorized = isAccessibilityAuthorized
+            if isAccessibilityAuthorized { menuTransientMessage = nil }
         }
     }
 
@@ -469,9 +471,16 @@ public final class AppModel {
         audioClient.warmup(selectedModelOption?.supportsStreamingTranscription ?? false)
     }
 
+    func remindAboutMicrophone() {
+        guard hasCompletedSetup, !microphoneAuthorized else { return }
+        microphoneReminders += 1
+    }
+
     func startPermissionMonitoring() {
         permissionMonitorTask?.cancel()
         permissionMonitorTask = Task { [weak self] in
+            await self?.refreshPermissionStatusAsync()
+            self?.remindAboutMicrophone()
             while !Task.isCancelled {
                 guard let self else { return }
                 await self.refreshPermissionStatusAsync()

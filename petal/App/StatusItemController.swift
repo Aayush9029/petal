@@ -12,6 +12,10 @@ final class StatusItemController: NSObject {
     private let dropOverlay: DropOverlayView
     private let viewModel: MenuBarContentViewModel
     private var popup: PopupPanelController?
+    private var seenMicrophoneReminders = 0
+    private lazy var microphonePointer = MicrophonePointerController { [weak self] in
+        self?.viewModel.requestMicrophonePermission()
+    }
 
     private var animationTimer: Timer?
     private var animationTick = 0
@@ -49,6 +53,29 @@ final class StatusItemController: NSObject {
         }
 
         observeViewModel()
+        observeMicrophoneReminders()
+    }
+
+    private func observeMicrophoneReminders() {
+        withObservationTracking {
+            updateMicrophonePointer()
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.observeMicrophoneReminders()
+            }
+        }
+    }
+
+    private func updateMicrophonePointer() {
+        let reminders = viewModel.microphoneReminders
+        guard viewModel.needsMicrophonePermission, !viewModel.isPopupVisible else {
+            seenMicrophoneReminders = reminders
+            microphonePointer.hide()
+            return
+        }
+        guard reminders != seenMicrophoneReminders, let anchor = buttonFrame else { return }
+        seenMicrophoneReminders = reminders
+        microphonePointer.show(below: anchor)
     }
 
     @objc private func statusItemClicked() {

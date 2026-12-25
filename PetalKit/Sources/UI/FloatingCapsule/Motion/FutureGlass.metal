@@ -62,11 +62,6 @@ static float capWeight(float2 p, float4 shape) {
     return smoothstep(-1.0 * r, 0.15 * r, along);
 }
 
-static float bloom(float2 p, float4 shape, float2 spread) {
-    float2 q = (p - shape.xy) / max(spread, 1e-3);
-    return exp(-dot(q, q));
-}
-
 // The overlay cannot sample windows beneath it, so the lens bends a synthetic light field.
 static float3 environment(float2 p, float4 pill, float4 caustic) {
     float2 q = (p - pill.xy) / max(pill.w, 1e-3);
@@ -203,11 +198,9 @@ static float4 burstDroplets(float2 p, float4 pill, float4 secondary, float age, 
 /// Dark liquid glass, drawn with premultiplied alpha over a transparent window.
 ///
 /// - pill, secondary: centre (xy) and half size (zw) in points.
-/// - optics: x = points per design point, y = smooth-union radius, z = visibility,
-///   w = secondary bloom strength.
+/// - optics: x = points per design point, y = smooth-union radius, z = visibility.
 /// - ripple: centre (xy), age in seconds (z), strength (w).
 /// - rippleHalf: half size of the shape that sent the ripple.
-/// - glow: label bloom colour (rgb) and strength (a).
 /// - canvas: drawable size, used to fade the ripple before it reaches the edges.
 /// - caustic: x = shimmer time in seconds, y = audio level, z = delete red, w = highlight strength.
 /// - hover: x = pointer over the stop drop, y = pointer over the Transcribe pill, each 0 to 1.
@@ -215,8 +208,8 @@ static float4 burstDroplets(float2 p, float4 pill, float4 secondary, float age, 
 /// - burst: x = seconds since the glass popped, y = 1 while it bursts, z = 1 for clear droplets.
 /// - loft: points of glass above the pill's row (x), and above the shape that sent the ripple (y).
 [[ stitchable ]] half4 petalFutureGlass(float2 position, half4 color,
-                                        float4 pill, float4 secondary, float4 optics,
-                                        float4 ripple, float2 rippleHalf, float4 glow, float2 canvas,
+                                        float4 pill, float4 secondary, float3 optics,
+                                        float4 ripple, float2 rippleHalf, float2 canvas,
                                         float4 caustic, float2 hover, float4 orbit, float4 burst,
                                         float2 loft) {
     float scale = optics.x;
@@ -289,18 +282,11 @@ static float4 burstDroplets(float2 p, float4 pill, float4 secondary, float age, 
     float3 body = mix(darkBody, lens.refracted, 0.25 * saturate(lens.transmission))
         + causticHighlight(lens) * highlightStrength;
 
-    float3 bloomColor = glow.rgb * bloom(position, pill, float2(pill.z * 0.56, pill.w * 0.38)) * glow.a
-        * (1.0 + 0.8 * hover.y);
     float stopGlow = 0.0;
     if (secondary.z > 0.01) {
-        float3 stopColor = mix(float3(0.17, 0.07, 0.11), float3(0.50, 0.05, 0.07), hover.x);
-        float spread = mix(0.42, 0.58, hover.x);
-        bloomColor += stopColor * bloom(position, secondary, secondary.zw * spread) * optics.w;
         float secondaryDistance = squircle(position - secondary.xy, secondary.zw);
         stopGlow = hover.x * smoothstep(2.0, -2.0, secondaryDistance - lofted(position - pill.xy, pill.zw, loft.x));
     }
-    body += bloomColor * smoothstep(0.0, 6.0 * scale, depth);
-
     float key = max(dot(n, normalize(float2(-0.55, -0.85))), 0.0);
     float base = max(dot(n, float2(0.0, 1.0)), 0.0);
     float rim = exp(-sq((sd + 0.55 * line) / (0.55 * line)));

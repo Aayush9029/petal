@@ -337,6 +337,24 @@ struct AppFeatureRecordingTests {
     }
 
     @Test
+    func `a recording without microphone access points the user at the menu bar icon, but not before setup ends`() async {
+        let model = makeModel {
+            $0.continuousClock = ImmediateClock()
+            $0.permissionsClient.requestMicrophonePermission = { false }
+            $0.permissionsClient.microphonePermissionState = { .denied }
+        }
+        model.$hasCompletedSetup.withLock { $0 = false }
+        model.remindAboutMicrophone()
+        #expect(model.microphoneReminders == 0)
+
+        model.$hasCompletedSetup.withLock { $0 = true }
+        await model.pushToTalkKeyDown(at: pressTime)
+
+        #expect(model.microphoneReminders == 1)
+        #expect(MenuBarContentViewModel(appModel: model).needsMicrophonePermission)
+    }
+
+    @Test
     func `Petal listens to every key press only while it records`() async {
         let log = RecordingLog()
         let model = makeRecordingModel(log: log) {

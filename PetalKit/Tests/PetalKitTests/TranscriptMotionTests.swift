@@ -57,7 +57,7 @@ private struct WordsProbe {
 
     init(presentedAt time: Double = 0, reduceMotion: Bool = false) {
         timeline.reduceMotion = reduceMotion
-        timeline.present(size: CapsuleTimeline.defaultSize, glow: .zero, at: time)
+        timeline.present(size: CapsuleTimeline.defaultSize, at: time)
         origin = time
     }
 
@@ -635,7 +635,7 @@ private extension TranscriptPose {
         #expect(probe.breaks == [])
 
         var presented = CapsuleTimeline()
-        presented.present(size: CapsuleTimeline.defaultSize, words: Fixture.tallest, glow: .zero, at: 0)
+        presented.present(size: CapsuleTimeline.defaultSize, words: Fixture.tallest, at: 0)
         #expect((0..<120).allSatisfy { presented.frame(at: Double($0) / 60).words.isFinite })
         #expect(CapsuleTimeline().frame(at: 1).words == .empty)
     }
@@ -746,7 +746,7 @@ private extension TranscriptPose {
 
     @Test @MainActor func aWordWakesASettledCapsuleWhenTheGlassStaysStill() {
         let motion = CapsuleMotion()
-        motion.update(at: 0) { $0.present(size: CapsuleTimeline.defaultSize, glow: .zero, at: $1) }
+        motion.update(at: 0) { $0.present(size: CapsuleTimeline.defaultSize, at: $1) }
         var window = Fixture.window(Self.words(9))
         motion.update(at: 1) { $0.setWords(window, at: $1) }
         let settled = motion.timeline.settledTime
