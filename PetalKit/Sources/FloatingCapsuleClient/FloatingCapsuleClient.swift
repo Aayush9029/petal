@@ -125,6 +125,8 @@ private final class LiveFloatingCapsuleRuntime: NSObject {
     override init() {
         let contentView = FloatingCapsuleView(state: state)
         let hostingController = NSHostingController(rootView: contentView)
+        // `resizePanel` sets the size.
+        hostingController.sizingOptions = []
 
         let panel = NSPanel(
             contentRect: NSRect(x: 0, y: 0, width: 400, height: 52),

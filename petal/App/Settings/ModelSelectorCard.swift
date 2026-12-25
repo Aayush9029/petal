@@ -210,12 +210,7 @@ struct ModelSelectorCard: View {
                     .tint(.orange)
             }
         case .needsDownload:
-            Label("Get", systemImage: "arrow.down")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.background)
-                .padding(.horizontal, 10)
-                .frame(height: 22)
-                .background(.primary, in: .capsule)
+            ModelGetBadge()
                 .allowsHitTesting(false)
         case .queued:
             ModelDownloadButton(title: "Remove from Queue", symbol: "xmark", action: action)

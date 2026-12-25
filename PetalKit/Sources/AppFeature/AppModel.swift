@@ -255,6 +255,10 @@ public final class AppModel {
         showSettings(self, tab)
     }
 
+    public func resizeLoopStopped(_ details: String) {
+        logClient.error("Window", details)
+    }
+
     public func reopened() {
         if onboardingModel != nil {
             showOnboardingWindow()

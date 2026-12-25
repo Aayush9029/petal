@@ -14,6 +14,7 @@ final class AccessibilityGuideWindowController: NSWindowController {
         hostingController = NSHostingController(
             rootView: AccessibilityGuideView(model: model, onBack: onBack)
         )
+        hostingController.sizingOptions = []
         let window = AccessibilityGuidePanel(
             contentRect: NSRect(origin: .zero, size: NSSize(width: Self.widthRange.upperBound, height: 300)),
             styleMask: [.borderless, .nonactivatingPanel],

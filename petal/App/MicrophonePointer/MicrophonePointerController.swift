@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import WindowClient
 
 @MainActor
 final class MicrophonePointerController {
@@ -64,7 +65,7 @@ final class MicrophonePointerController {
         if let hostingView = panel.contentView as? NSHostingView<MicrophonePointerView> {
             hostingView.rootView = view
         } else {
-            panel.contentView = NSHostingView(rootView: view)
+            panel.contentView = NSHostingView(windowContent: view)
         }
         panel.setFrame(NSRect(origin: CGPoint(x: x, y: y), size: size), display: true)
         panel.orderFrontRegardless()

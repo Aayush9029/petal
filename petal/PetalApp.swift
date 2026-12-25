@@ -97,6 +97,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private static let updateInstallRetryInterval: TimeInterval = 30
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        ResizeLoopGuard.install { [model] in model.resizeLoopStopped($0) }
         statusItem = StatusItemController(viewModel: menuBarViewModel)
         Task { await model.appDidLaunch() }
         registerDeepLinkAppleEventHandler()

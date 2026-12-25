@@ -11,7 +11,7 @@ final class PopupPanelController: NSObject, NSWindowDelegate {
     private static let reopenSuppression: TimeInterval = 0.25
 
     private let panel: PopupPanel
-    private let hostingController: NSHostingController<AnyView>
+    private let hostingController: NSHostingController<PopupContent>
     private let onDismiss: () -> Void
     private var globalMonitor: Any?
     private var dismissedAt: Date = .distantPast
@@ -25,7 +25,7 @@ final class PopupPanelController: NSObject, NSWindowDelegate {
 
     init<Content: View>(content: Content, onDismiss: @escaping () -> Void) {
         self.onDismiss = onDismiss
-        self.hostingController = NSHostingController(rootView: AnyView(content))
+        self.hostingController = NSHostingController(rootView: PopupContent(content: AnyView(content)))
         panel = PopupPanel(
             contentRect: NSRect(x: 0, y: 0, width: Self.contentWidth, height: 400),
             styleMask: [.borderless, .nonactivatingPanel, .fullSizeContentView],
@@ -34,7 +34,9 @@ final class PopupPanelController: NSObject, NSWindowDelegate {
         )
         super.init()
 
-        hostingController.sizingOptions = [.preferredContentSize]
+        // Only `resize` may size this window. When the content grew, SwiftUI resized the window without end and the stack overflowed.
+        hostingController.sizingOptions = []
+        hostingController.rootView.onSizeChange = { [weak self] in self?.resize(to: $0) }
         panel.contentViewController = hostingController
         panel.isOpaque = false
         panel.backgroundColor = .clear
@@ -52,14 +54,9 @@ final class PopupPanelController: NSObject, NSWindowDelegate {
         clickedOutside()
     }
 
-    func windowDidResize(_ notification: Notification) {
-        pinTopEdge()
-    }
-
     func show(below anchor: NSRect) {
         anchorFrame = anchor
-        panel.setContentSize(hostingController.view.fittingSize)
-        pinTopEdge()
+        resize(to: hostingController.sizeThatFits(in: NSSize(width: Self.contentWidth, height: .greatestFiniteMagnitude)))
         panel.alphaValue = 0
         panel.orderFrontRegardless()
         panel.makeKey()
@@ -91,10 +88,9 @@ final class PopupPanelController: NSObject, NSWindowDelegate {
         return NSRunningApplication(processIdentifier: owner)?.bundleIdentifier == "com.apple.finder"
     }
 
-    // AppKit anchors resizing at the bottom left. Keep the top edge below the menu bar.
-    private func pinTopEdge() {
-        guard anchorFrame != .zero else { return }
-        let size = panel.frame.size
+    /// The size and the origin change in one step, so the top edge stays below the menu bar.
+    private func resize(to size: NSSize) {
+        guard anchorFrame != .zero, size.width > 0, size.height > 0 else { return }
         var origin = NSPoint(
             x: anchorFrame.midX - size.width / 2,
             y: anchorFrame.minY - size.height - Self.menuBarGap
@@ -104,7 +100,9 @@ final class PopupPanelController: NSObject, NSWindowDelegate {
             origin.x = min(max(origin.x, visible.minX + Self.screenEdgeInset), visible.maxX - size.width - Self.screenEdgeInset)
             origin.y = max(origin.y, visible.minY + Self.screenEdgeInset)
         }
-        panel.setFrameOrigin(origin)
+        let frame = NSRect(origin: origin, size: size)
+        guard frame != panel.frame else { return }
+        panel.setFrame(frame, display: false)
     }
 
     private func installGlobalMonitor() {
@@ -118,5 +116,16 @@ final class PopupPanelController: NSObject, NSWindowDelegate {
         guard let globalMonitor else { return }
         NSEvent.removeMonitor(globalMonitor)
         self.globalMonitor = nil
+    }
+}
+
+private struct PopupContent: View {
+    let content: AnyView
+    var onSizeChange: (CGSize) -> Void = { _ in }
+
+    var body: some View {
+        content
+            .fixedSize()
+            .onGeometryChange(for: CGSize.self, of: \.size) { onSizeChange($0) }
     }
 }
