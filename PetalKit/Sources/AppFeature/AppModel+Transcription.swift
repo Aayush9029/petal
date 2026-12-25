@@ -328,9 +328,7 @@ extension AppModel {
                 return transcript
             case .appleIntelligence:
                 guard !FillerWords.isFillerOnly(transcript) else { return "" }
-                let text = try await foundationModelClient.refine(transcript, prompt ?? smartPrompt)
-                // The Apple framework can return an empty result when generation fails.
-                return text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? transcript : text
+                return try await foundationModelClient.refine(transcript, prompt ?? smartPrompt)
             case .petalW1:
                 return try await localCleanupClient.clean(transcript)
             case .cloud:
