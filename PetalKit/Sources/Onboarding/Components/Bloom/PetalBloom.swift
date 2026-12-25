@@ -13,7 +13,7 @@ struct PetalBloom: View {
                 PetalBloomPainter(
                     time: reduceMotion ? PetalBloomPainter.settled : timeline.date.timeIntervalSince(start),
                     size: size,
-                    ink: colorScheme == .dark ? .white : Color(red: 0.11, green: 0.11, blue: 0.12),
+                    ink: PetalBloomPainter.ink(for: colorScheme),
                     sways: !reduceMotion
                 )
                 .draw(in: &context)

@@ -1,3 +1,4 @@
+import Onboarding
 import SwiftUI
 
 struct AboutView: View {
@@ -33,13 +34,12 @@ struct AboutView: View {
 
     private var logoSection: some View {
         VStack(spacing: 2) {
-            if let appIcon = NSImage(named: "AppIcon") {
-                Image(nsImage: appIcon)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: 120)
-                    .padding()
-            }
+            PetalBurstMark(
+                side: 87,
+                page: CGRect(x: -140, y: -152, width: 280, height: 500),
+                textArea: CGRect(x: -104, y: 50, width: 208, height: 280)
+            )
+            .padding(.vertical, 28)
 
             Text("Petal")
                 .font(.title.bold())

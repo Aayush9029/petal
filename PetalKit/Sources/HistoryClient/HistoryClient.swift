@@ -11,7 +11,7 @@ public struct HistoryClient: Sendable {
     public var save: @Sendable (
         _ recording: HistoryRecording, _ texts: [HistoryText], _ replacing: TranscriptHistoryEntry?
     ) async -> Bool = { _, _, _ in false }
-    public var deleteEntry: @Sendable (UUID) async -> Void
+    public var deleteEntries: @Sendable (Set<UUID>) async -> Void
     public var deleteMediaOnly: @Sendable () async -> Void
     public var deleteAll: @Sendable () async -> Void
     /// Makes the saved files and the index match the retention setting.
@@ -68,7 +68,7 @@ extension HistoryClient: DependencyKey {
         let runtime = HistoryRuntime()
         return Self(
             save: { await runtime.save($0, texts: $1, replacing: $2) },
-            deleteEntry: { await runtime.deleteEntry(id: $0) },
+            deleteEntries: { await runtime.deleteEntries($0) },
             deleteMediaOnly: { await runtime.deleteMediaOnly() },
             deleteAll: { await runtime.deleteAll() },
             applyRetention: { await runtime.applyRetention() },
@@ -194,11 +194,14 @@ private struct HistoryRuntime: Sendable {
     }
 
     @HistoryIndex
-    func deleteEntry(id: UUID) {
+    func deleteEntries(_ ids: Set<UUID>) {
         days.withLock { days in
             var artifacts: Set<String> = []
             for index in days.indices {
-                artifacts.formUnion(days[index].entries.remove(id: id)?.artifactPaths ?? [])
+                for entry in days[index].entries where ids.contains(entry.id) {
+                    artifacts.formUnion(entry.artifactPaths)
+                }
+                days[index].entries.removeAll { ids.contains($0.id) }
             }
             days.removeAll(where: \.entries.isEmpty)
             removeArtifacts(artifacts, unusedIn: days)

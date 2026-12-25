@@ -3,6 +3,7 @@ import SwiftUI
 struct SettingsSearchField: View {
     let prompt: LocalizedStringKey
     @Binding var text: String
+    var focusesOnAppear = false
     @FocusState private var isFocused: Bool
 
     var body: some View {
@@ -33,6 +34,7 @@ struct SettingsSearchField: View {
         .frame(height: 40)
         .settingsGlass(in: .capsule, interactive: true)
         .background { findShortcut }
+        .onAppear { if focusesOnAppear { isFocused = true } }
         .animation(.snappy(duration: 0.18), value: text.isEmpty)
     }
 

@@ -6,6 +6,8 @@ public struct HistoryEntryContents: Equatable, Sendable {
     public var cleanup: String?
     public var audioURL: URL?
 
+    public var preferredText: String { cleanup ?? transcript }
+
     public init(transcript: String = "", cleanup: String? = nil, audioURL: URL? = nil) {
         self.transcript = transcript
         self.cleanup = cleanup

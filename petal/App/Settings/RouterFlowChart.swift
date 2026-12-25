@@ -6,8 +6,12 @@ struct RouterFlowChart<AddButton: View>: View {
     let nodes: [RouterFlowNode]
     let selection: RouterModel.Selection
     let routerCaption: String
+    let isRouterOn: Bool
     let isFlowing: Bool
+    let onRouter: () -> Void
     let onSelect: (RouterModel.Selection) -> Void
+    let onRemove: (CleanupRoute.ID) -> Void
+    @State private var isHoveringRouter = false
     @ViewBuilder let addButton: () -> AddButton
 
     var body: some View {
@@ -55,6 +59,12 @@ struct RouterFlowChart<AddButton: View>: View {
         if index < nodes.count {
             let node = nodes[index]
             RouteNode(node: node, isSelected: node.id == selection) { onSelect(node.id) }
+                .overlay { ContextMenuPassthrough() }
+                .contextMenu {
+                    if let route = node.id.route {
+                        Button("Remove", systemImage: "trash", role: .destructive) { onRemove(route) }
+                    }
+                }
                 .transition(.opacity.combined(with: .scale(scale: 0.96)))
         } else if index == nodes.count {
             addButton()
@@ -78,27 +88,44 @@ struct RouterFlowChart<AddButton: View>: View {
             .settingsGlass(in: .circle, tint: isFlowing ? SettingsTab.recording.fill.opacity(0.85) : nil)
             .overlay(alignment: .leading) {
                 caption("Voice")
+                    .foregroundStyle(.secondary)
                     .offset(x: RouterFlowLayout.hubSize + 10)
             }
     }
 
     private var routerNode: some View {
-        Image(systemName: SettingsTab.router.symbol)
-            .font(.system(size: 16, weight: .bold))
-            .foregroundStyle(isFlowing ? AnyShapeStyle(.white) : AnyShapeStyle(.secondary))
-            .rotationEffect(.degrees(180))
-            .frame(width: RouterFlowLayout.hubSize, height: RouterFlowLayout.hubSize)
-            .settingsGlass(in: .rect(cornerRadius: 12, style: .continuous), tint: isFlowing ? SettingsTab.router.fill.opacity(0.85) : nil)
-            .overlay(alignment: .leading) {
-                caption(routerCaption)
-                    .offset(x: RouterFlowLayout.hubSize + 10)
-            }
+        Button(action: onRouter) {
+            Image(systemName: SettingsTab.router.symbol)
+                .font(.system(size: 16, weight: .bold))
+                .foregroundStyle(isRouterOn ? AnyShapeStyle(.white) : AnyShapeStyle(.secondary))
+                .rotationEffect(.degrees(180))
+                .frame(width: RouterFlowLayout.hubSize, height: RouterFlowLayout.hubSize)
+                .contentShape(.rect(cornerRadius: 12))
+                .settingsGlass(
+                    in: .rect(cornerRadius: 12, style: .continuous),
+                    tint: isRouterOn ? SettingsTab.router.fill.opacity(0.85) : nil,
+                    interactive: true
+                )
+                .overlay(alignment: .leading) {
+                    caption(routerCaption)
+                        .foregroundStyle(isHoveringRouter ? .primary : .secondary)
+                        .contentShape(.rect)
+                        .offset(x: RouterFlowLayout.hubSize + 10)
+                }
+        }
+        .buttonStyle(.plain)
+        .onHover { isHoveringRouter = $0 }
+        .animation(.easeOut(duration: 0.14), value: isHoveringRouter)
+        .animation(.smooth(duration: 0.2), value: isRouterOn)
+        .help(isRouterOn ? "Turn text cleanup off" : "Turn text cleanup on")
+        .accessibilityLabel("Text cleanup")
+        .accessibilityValue(routerCaption)
+        .accessibilityAddTraits(.isToggle)
     }
 
     private func caption(_ text: String) -> some View {
         Text(text)
             .font(.caption.weight(.medium))
-            .foregroundStyle(.secondary)
             .fixedSize()
     }
 }
@@ -113,8 +140,11 @@ struct RouterFlowChart<AddButton: View>: View {
         ],
         selection: .route(ghostty),
         routerCaption: "Cloud Model",
+        isRouterOn: true,
         isFlowing: true,
-        onSelect: { _ in }
+        onRouter: {},
+        onSelect: { _ in },
+        onRemove: { _ in }
     ) {
         RouteAddButton(isPresented: false) {}
     }

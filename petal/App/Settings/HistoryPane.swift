@@ -10,6 +10,7 @@ struct HistoryPane: View {
 
     var body: some View {
         let days = viewModel.history.historyDays(matching: viewModel.historySearchText)
+        let selection = viewModel.history.selection
         ZStack(alignment: .bottom) {
             VStack(alignment: .leading, spacing: 0) {
                 if !viewModel.history.hasLoadedHistory {
@@ -38,7 +39,9 @@ struct HistoryPane: View {
                                             },
                                             onDelete: {
                                                 viewModel.deleteHistoryEntry(entry)
-                                            }
+                                            },
+                                            isSelected: selection?.contains(entry.id),
+                                            onSelect: { viewModel.history.toggleSelection(of: entry.id) }
                                         )
                                     }
                                 } header: {
@@ -55,20 +58,53 @@ struct HistoryPane: View {
             .frame(maxHeight: .infinity, alignment: .top)
             .padding(.horizontal, SettingsLayout.contentPadding)
 
-            if !days.isEmpty || !viewModel.historySearchText.isEmpty {
-                SettingsSearchField(prompt: "Search recordings", text: $viewModel.historySearchText)
-                    .frame(maxWidth: 360)
-                    .padding(.horizontal, 26)
-                    .padding(.bottom, 12)
+            Group {
+                if let selection {
+                    HistorySelectionBar(
+                        count: selection.count,
+                        total: days.reduce(0) { $0 + $1.entries.count },
+                        onSelectAll: viewModel.selectAllHistoryPressed,
+                        onCopy: viewModel.copySelectedHistoryButtonTapped,
+                        onDelete: viewModel.deleteSelectedHistoryButtonTapped,
+                        onDone: viewModel.history.endSelection
+                    )
+                    .transition(.blurReplace)
+                } else if !days.isEmpty || !viewModel.historySearchText.isEmpty {
+                    SettingsSearchField(prompt: "Search recordings", text: $viewModel.historySearchText, focusesOnAppear: true)
+                        .transition(.blurReplace)
+                }
             }
+            .frame(maxWidth: 360)
+            .padding(.horizontal, 26)
+            .padding(.bottom, 12)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background { SettingsBackdrop() }
+        .background { selectAllShortcut }
+        .animation(.snappy(duration: 0.2), value: selection)
+        .onDisappear(perform: viewModel.history.endSelection)
         .task {
             // The check reads the Keychain, so it runs once and not for each search keystroke.
             readyCleanupModels = viewModel.readyCleanupModels
             await viewModel.history.historyTask()
         }
+    }
+
+    private var selectAllShortcut: some View {
+        Button("Select All Recordings") {
+            // The search field is focused by default, so its own text comes first only when there is some left to select.
+            if let editor = NSApp.keyWindow?.firstResponder as? NSText, editor.isFieldEditor,
+               editor.selectedRange.length < editor.string.utf16.count {
+                editor.selectAll(nil)
+            } else {
+                viewModel.selectAllHistoryPressed()
+            }
+        }
+        .keyboardShortcut("a", modifiers: .command)
+        .opacity(0)
+        .allowsHitTesting(false)
+        .focusable(false)
+        .accessibilityHidden(true)
     }
 
     @ViewBuilder

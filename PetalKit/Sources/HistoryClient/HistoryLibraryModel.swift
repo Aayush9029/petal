@@ -13,6 +13,8 @@ public final class HistoryLibraryModel {
 
     private var loadedHistory: [UUID: LoadedHistoryEntry] = [:]
     public private(set) var hasLoadedHistory = false
+    /// The recordings that are picked in select mode, or nil outside of it.
+    public private(set) var selection: Set<UUID>?
     private static let firstHistoryPageSize = 24
 
     public init() {}
@@ -48,6 +50,32 @@ public final class HistoryLibraryModel {
         }
     }
 
+    /// Starts select mode with the first recording.
+    public func toggleSelection(of entryID: UUID) {
+        selection = (selection ?? []).symmetricDifference([entryID])
+    }
+
+    public func selectAll(matching query: String) {
+        let shown = historyDays(matching: query).flatMap(\.entries.ids)
+        guard !shown.isEmpty else { return }
+        selection = Set(shown)
+    }
+
+    public func endSelection() {
+        selection = nil
+    }
+
+    /// The text of the picked recordings, in the order of the list.
+    public var selectedText: String {
+        guard let selection, !selection.isEmpty else { return "" }
+        return historyDays.lazy
+            .flatMap(\.entries)
+            .filter { selection.contains($0.id) }
+            .map { self.contents(for: $0).preferredText }
+            .filter { !$0.isEmpty }
+            .joined(separator: "\n\n")
+    }
+
     public func contents(for entry: TranscriptHistoryEntry) -> HistoryEntryContents {
         loadedHistory[entry.id]?.contents ?? HistoryEntryContents()
     }
@@ -75,6 +103,8 @@ public final class HistoryLibraryModel {
             }
             if loadedHistory.keys.contains(where: { !entryIDs.contains($0) }) {
                 loadedHistory = loadedHistory.filter { entryIDs.contains($0.key) }
+                selection?.formIntersection(entryIDs)
+                if entryIDs.isEmpty { selection = nil }
             }
             guard !stale.isEmpty else { break }
 
@@ -105,6 +135,10 @@ public final class HistoryLibraryModel {
             )
         }
         return loaded
+    }
+
+    public func deleteEntries(_ entryIDs: Set<UUID>) async {
+        await historyClient.deleteEntries(entryIDs)
     }
 
     public func deleteAllHistory() async {

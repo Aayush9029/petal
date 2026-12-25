@@ -33,6 +33,7 @@ public final class SettingsViewModel {
     @ObservationIgnored @Shared(.compressHistoryAudio) public var compressHistoryAudio
     @ObservationIgnored @Shared(.cleanupMinimumWords) public var cleanupMinimumWords: CleanupMinimumWords
     @ObservationIgnored @Shared(.cleanupModel) public var cleanupModel: CleanupModel
+    @ObservationIgnored @Shared(.lastCleanupModel) private var lastCleanupModel: CleanupModel
     @ObservationIgnored @Shared(.logsEnabled) public var logsEnabled
     @ObservationIgnored @Shared(.shareUsageData) public var shareUsageData
     @ObservationIgnored @Shared(.fileTranscriptionModelID) private var fileTranscriptionModelID
@@ -171,7 +172,21 @@ public final class SettingsViewModel {
         self.appModel = appModel
     }
 
+    /// Turns cleanup off, or back on with the model that was on before.
+    public func routerTapped() async {
+        guard cleanupModel == .off else { return await cleanupModelTapped(.off) }
+        let ready = readyCleanupModels
+        guard let model = [lastCleanupModel, .petalW1, .appleIntelligence, .cloud].first(where: ready.contains) else {
+            selectedTab = .intelligence
+            return
+        }
+        await cleanupModelTapped(model)
+    }
+
     public func cleanupModelTapped(_ model: CleanupModel) async {
+        if model == .off, cleanupModel != .off {
+            $lastCleanupModel.withLock { $0 = cleanupModel }
+        }
         $cleanupModel.withLock { $0 = model }
         appModel.cleanupModelDidChange()
         if model.isLocal {
@@ -331,6 +346,25 @@ public final class SettingsViewModel {
     public func deleteHistoryEntry(_ entry: TranscriptHistoryEntry) {
         historyPlayback.historyEntryDeleted(entry.id)
         appModel.deleteTranscriptHistoryButtonTapped(entry.id)
+    }
+
+    public func selectAllHistoryPressed() {
+        history.selectAll(matching: historySearchText)
+    }
+
+    public func copySelectedHistoryButtonTapped() {
+        copyButtonTapped(history.selectedText)
+    }
+
+    public func deleteSelectedHistoryButtonTapped() {
+        guard let selection = history.selection, !selection.isEmpty else { return }
+        destination = .alert(.deleteRecordings(selection))
+    }
+
+    func deleteRecordings(_ entryIDs: Set<UUID>) async {
+        entryIDs.forEach(historyPlayback.historyEntryDeleted)
+        history.endSelection()
+        await history.deleteEntries(entryIDs)
     }
 
     public func pasteLastTranscriptionShortcutRecorded() {

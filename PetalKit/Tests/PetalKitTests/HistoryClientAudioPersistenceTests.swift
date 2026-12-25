@@ -57,7 +57,7 @@ extension HistoryFolderSuite {
             let first = try #require(entries.first { history.transcriptText($0.preferredTranscriptRelativePath) == "first take" })
             let second = try #require(entries.first { history.transcriptText($0.preferredTranscriptRelativePath) == "second take" })
             #expect(history.historyAudioURL(first.audioRelativePath) != nil)
-            await history.deleteEntry(first.id)
+            await history.deleteEntries([first.id])
             #expect(entries.map(\.id) == [second.id])
             #expect(history.historyAudioURL(first.audioRelativePath) == nil)
             #expect(history.transcriptText(first.preferredTranscriptRelativePath) == nil)
@@ -83,10 +83,10 @@ extension HistoryFolderSuite {
             $retentionMode.withLock { $0 = .both }
             await history.applyRetention()
             #expect(Set(entries.map(\.id)) == [first.id, second.id])
-            await history.deleteEntry(first.id)
+            await history.deleteEntries([first.id])
             #expect(entries.map(\.id) == [second.id])
             #expect(history.historyAudioURL(second.audioRelativePath) == audio)
-            await history.deleteEntry(second.id)
+            await history.deleteEntries([second.id])
             #expect(days.isEmpty)
             #expect(!FileManager.default.fileExists(atPath: audio.path))
         }
@@ -129,7 +129,7 @@ extension HistoryFolderSuite {
             #expect(entries == [saved])
             #expect(try storedFiles(in: "transcripts").count == 1)
 
-            await history.deleteEntry(saved.id)
+            await history.deleteEntries([saved.id])
             #expect(await !history.save(recording, [.verbatim("late")], saved))
             #expect(days.isEmpty)
             #expect(try storedFiles(in: "transcripts").isEmpty)

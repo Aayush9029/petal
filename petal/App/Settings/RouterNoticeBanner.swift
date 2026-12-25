@@ -3,7 +3,7 @@ import SwiftUI
 
 struct RouterNoticeBanner: View {
     let notice: RouterNotice
-    let onOpenIntelligence: () -> Void
+    let action: () -> Void
 
     var body: some View {
         SettingsPanel {
@@ -13,7 +13,7 @@ struct RouterNoticeBanner: View {
                     .font(.callout)
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 8)
-                SettingsActionButton(title: buttonTitle, action: onOpenIntelligence)
+                SettingsActionButton(title: buttonTitle, action: action)
             }
             .padding(14)
         }

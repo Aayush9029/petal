@@ -83,6 +83,13 @@ public extension SharedKey where Self == AppStorageKey<CleanupModel>.Default {
     }
 }
 
+/// The model that was on before cleanup was turned off, or `off` when there was none.
+public extension SharedKey where Self == AppStorageKey<CleanupModel>.Default {
+    static var lastCleanupModel: Self {
+        Self[.appStorage("last_cleanup_model"), default: .off]
+    }
+}
+
 public extension SharedKey where Self == AppStorageKey<CleanupMinimumWords>.Default {
     static var cleanupMinimumWords: Self {
         Self[.appStorage("cleanup_minimum_words"), default: .three]

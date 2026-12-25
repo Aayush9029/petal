@@ -1,6 +1,9 @@
 import AppFeature
+@testable import CloudCleanupFeature
 import Dependencies
 import Foundation
+import FoundationModelClient
+@testable import KeychainClient
 @testable import LocalCleanupClient
 @testable import Shared
 import Testing
@@ -75,6 +78,34 @@ func legacyAppleIntelligenceSettingMigrates(appleIntelligence: Bool, mode: Strin
         let model = AppModel()
         #expect(SettingsViewModel(appModel: model).cleanupModel == expected)
     }
+}
+
+@Test
+@MainActor
+func clickingTheRouterTurnsCleanupOffAndBackOnWithTheSameModel() async {
+    let settings = withDependencies {
+        $0.defaultAppStorage = UserDefaults(suiteName: UUID().uuidString)!
+        $0.foundationModelClient.isAvailable = { true }
+        $0.keychainClient = .inMemory([CloudProvider.anthropic.keychainAccount: "sk-ant-saved"])
+        $0.localCleanupClient.isDownloaded = { false }
+        $0.localCleanupClient.unload = {}
+    } operation: {
+        @Shared(.cleanupModel) var cleanupModel
+        @Shared(.cloudProvider) var provider
+        $cleanupModel.withLock { $0 = .off }
+        $provider.withLock { $0 = .anthropic }
+        return SettingsViewModel(appModel: AppModel())
+    }
+    settings.cloudCleanup.task()
+
+    await settings.routerTapped()
+    #expect(settings.cleanupModel == .appleIntelligence, "Without a model to go back to, a local one comes before the cloud.")
+
+    await settings.cleanupModelTapped(.cloud)
+    await settings.routerTapped()
+    #expect(settings.cleanupModel == .off)
+    await settings.routerTapped()
+    #expect(settings.cleanupModel == .cloud)
 }
 
 private func wordCount(_ text: String) -> Int { text.split(whereSeparator: \.isWhitespace).count }

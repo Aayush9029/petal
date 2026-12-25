@@ -2,10 +2,18 @@ import SwiftUI
 
 /// Draws the welcome scene as a function of time: a dot grid, a ring that travels through it, and the mark that pops out of it.
 struct PetalBloomPainter {
+    /// The mark breaks into the grid, pops out of it again, and the grid leaves. The first and the last frame are the bare mark.
+    /// Both areas are relative to the center of the mark.
+    struct Burst {
+        var page: CGRect
+        var textArea: CGRect
+    }
+
     var time: Double
     var size: CGSize
     var ink: Color
     var sways = true
+    var burst: Burst?
 
     static let markSide = 112.0
     static let headerOffset = 122.0
@@ -13,6 +21,12 @@ struct PetalBloomPainter {
     static let headerDelay = pop + 0.45
     static let settle = pop + 0.75
     static let settled = 60.0
+    static let burstDuration = pop + 1.7
+    private static let headerArea = CGRect(x: -215, y: headerOffset - 32, width: 430, height: 64)
+
+    static func ink(for colorScheme: ColorScheme) -> Color {
+        colorScheme == .dark ? .white : Color(red: 0.11, green: 0.11, blue: 0.12)
+    }
 
     static let popTimes: [Double] = Set(cells.map { ($0.delay / 0.04).rounded() * 0.04 }).sorted()
 
@@ -23,6 +37,7 @@ struct PetalBloomPainter {
     private static let sweepDuration = 0.8
     private static let ringStep = 0.045
     private static let swayStart = pop + 0.9
+    private static let openingSpeed = 900.0
 
     private struct Cell {
         var column: Int
@@ -68,21 +83,23 @@ struct PetalBloomPainter {
     }
 
     private func drawGrid(in context: inout GraphicsContext) {
-        let gridIn = easeOut(time / 0.35)
         let columns = Int((size.width / 2 / Self.pitch).rounded(.up))
         let rows = Int((size.height / 2 / Self.pitch).rounded(.up))
         for column in -columns..<columns {
             for row in -rows..<rows where !Self.taken.contains(GridKey(column: column, row: row)) {
                 let dx = (Double(column) + 0.5) * Self.pitch, dy = (Double(row) + 0.5) * Self.pitch
                 let distance = hypot(dx, dy)
+                let presence = gridPresence(distance: distance) * edgeClearance(dx: dx, dy: dy)
+                guard presence > 0 else { continue }
                 let ring = Int((distance / Self.pitch).rounded())
                 var light = shockLight(ring: ring)
                 if ring == Self.ringIndex {
                     light = max(light, sweepLight(angle: atan2(dy, dx)))
                 }
+                light = max(light, openingLight(distance: distance))
                 let wave = wave(distance: distance)
                 let alpha = (0.11 * clamp(1 - distance / 430) + 0.62 * light + 0.12 * wave)
-                    * headerClearance(dx: dx, dy: dy, column: column, row: row) * gridIn
+                    * textClearance(dx: dx, dy: dy, column: column, row: row) * presence
                 guard alpha > 0.004 else { continue }
                 let offset = (inhale(distance: distance) + 8 * wave) / distance
                 let path = square(
@@ -114,11 +131,11 @@ struct PetalBloomPainter {
     }
 
     private func drawCells(in context: inout GraphicsContext) {
-        let gridIn = easeOut(time / 0.35)
         for cell in Self.cells {
             let state = state(of: cell)
             let path = square(at: state.position, side: state.side)
-            context.stroke(path, with: .color(ink.opacity(0.11 * gridIn * (1 - state.fill))), lineWidth: 1)
+            let presence = gridPresence(distance: hypot(cell.origin.x, cell.origin.y))
+            context.stroke(path, with: .color(ink.opacity(0.11 * presence * (1 - state.fill))), lineWidth: 1)
             if state.fill > 0 {
                 context.fill(path, with: .color(ink.opacity(state.fill)))
             }
@@ -131,7 +148,12 @@ struct PetalBloomPainter {
         let pull = 1 + inhale(distance: distance) / distance
         let start = CGPoint(x: cell.origin.x * pull, y: cell.origin.y * pull)
         guard local > 0 else {
-            return (CGPoint(x: center.x + start.x, y: center.y + start.y), Self.dot, 0)
+            let fold = burst == nil ? 1 : smooth((time - hypot(cell.target.x, cell.target.y) * 0.002) / 0.3)
+            let position = CGPoint(
+                x: center.x + cell.target.x + (start.x - cell.target.x) * fold,
+                y: center.y + cell.target.y + (start.y - cell.target.y) * fold
+            )
+            return (position, Self.dot * (1 - 0.45 * sin(.pi * fold)), 1 - fold)
         }
         let move = easeOut(local / 0.5)
         let sway = sways
@@ -150,18 +172,39 @@ struct PetalBloomPainter {
         let local = time - Self.pop
         guard local > 0 else { return 0 }
         let rest = 0.13
-        return clamp(local / 0.12) * (rest + (1 - rest) * exp(-max(0, local - 0.12) / 0.55))
+        let light = clamp(local / 0.12) * (rest + (1 - rest) * exp(-max(0, local - 0.12) / 0.55))
+        return burst == nil ? light : light * (1 - smooth((local - 0.5) / 0.9))
     }
 
-    /// The grid fades out under the header through a capsule with a noisy edge, so that no straight line cuts the dots.
-    private func headerClearance(dx: Double, dy: Double, column: Int, row: Int) -> Double {
+    /// In a burst the grid opens from the mark outward, and leaves in the same direction behind the shock wave.
+    private func gridPresence(distance: Double) -> Double {
+        guard burst != nil else { return easeOut(time / 0.35) }
+        return easeOut((time - distance / Self.openingSpeed) / 0.35) * (1 - smooth((time - Self.pop - 0.45 - distance / 800) / 0.5))
+    }
+
+    private func openingLight(distance: Double) -> Double {
+        guard burst != nil, time < Self.pop else { return 0 }
+        return 0.34 * exp(-pow((distance - time * Self.openingSpeed) / 34, 2)) * clamp(1 - distance / 420)
+    }
+
+    private func edgeClearance(dx: Double, dy: Double) -> Double {
+        guard let page = burst?.page else { return 1 }
+        let edge = min(dx - page.minX, page.maxX - dx, dy - page.minY, page.maxY - dy)
+        return smooth((edge - 4) / 40)
+    }
+
+    /// The grid fades out under the text through a rounded area with a noisy edge, so that no straight line cuts the dots.
+    private func textClearance(dx: Double, dy: Double, column: Int, row: Int) -> Double {
         let radius = 32.0
-        let across = max(abs(dx) - (215 - radius), 0)
-        let edge = hypot(across, dy - Self.headerOffset) - radius
+        let textArea = burst?.textArea ?? Self.headerArea
+        let across = max(abs(dx - textArea.midX) - (textArea.width / 2 - radius), 0)
+        let down = max(abs(dy - textArea.midY) - (textArea.height / 2 - radius), 0)
+        let edge = hypot(across, down) - radius
         let grain = sin(Double(column) * 127.1 + Double(row) * 311.7) * 43758.5453
         let noise = (grain - grain.rounded(.down) - 0.5) * 38 + sin(Double(column) * 0.9 + Double(row) * 1.7) * 9
         let fade = clamp((edge + noise + 12) / 60)
-        return 0.18 + 0.82 * fade * fade * (3 - 2 * fade)
+        let floor = burst == nil ? 0.18 : 0.09
+        return floor + (1 - floor) * smooth(fade)
     }
 
     private func sweepLight(angle: Double) -> Double {
@@ -212,6 +255,10 @@ struct PetalBloomPainter {
     }
 
     private func clamp(_ value: Double) -> Double { min(max(value, 0), 1) }
+    private func smooth(_ value: Double) -> Double {
+        let t = clamp(value)
+        return t * t * (3 - 2 * t)
+    }
     private func easeOut(_ value: Double) -> Double { 1 - pow(1 - clamp(value), 3) }
     private func spring(_ value: Double) -> Double {
         value <= 0 ? 0 : 1 - exp(-5 * value) * cos(10 * value)

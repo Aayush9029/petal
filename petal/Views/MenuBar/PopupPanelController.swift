@@ -49,7 +49,7 @@ final class PopupPanelController: NSObject, NSWindowDelegate {
     }
 
     func windowDidResignKey(_ notification: Notification) {
-        dismiss()
+        clickedOutside()
     }
 
     func windowDidResize(_ notification: Notification) {
@@ -78,6 +78,19 @@ final class PopupPanelController: NSObject, NSWindowDelegate {
         onDismiss()
     }
 
+    /// A click in Finder can start the drag of an audio file, so the menu stays open for the drop.
+    private func clickedOutside() {
+        guard !Self.isPointerOverFinder else { return }
+        dismiss()
+    }
+
+    private static var isPointerOverFinder: Bool {
+        let window = NSWindow.windowNumber(at: NSEvent.mouseLocation, belowWindowWithWindowNumber: 0)
+        let info = CGWindowListCopyWindowInfo(.optionIncludingWindow, CGWindowID(window)) as? [[String: Any]]
+        guard let owner = info?.first?[kCGWindowOwnerPID as String] as? pid_t else { return false }
+        return NSRunningApplication(processIdentifier: owner)?.bundleIdentifier == "com.apple.finder"
+    }
+
     // AppKit anchors resizing at the bottom left. Keep the top edge below the menu bar.
     private func pinTopEdge() {
         guard anchorFrame != .zero else { return }
@@ -97,7 +110,7 @@ final class PopupPanelController: NSObject, NSWindowDelegate {
     private func installGlobalMonitor() {
         guard globalMonitor == nil else { return }
         globalMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
-            MainActor.assumeIsolated { self?.dismiss() }
+            MainActor.assumeIsolated { self?.clickedOutside() }
         }
     }
 

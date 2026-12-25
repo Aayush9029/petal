@@ -30,7 +30,7 @@ struct RouteNode: View {
                 Image(systemName: node.style.symbol)
                     .symbolVariant(.fill)
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(node.style.tint)
+                    .foregroundStyle(.secondary)
             }
             .padding(.horizontal, 9)
             .frame(height: RouterFlowLayout.nodeHeight)

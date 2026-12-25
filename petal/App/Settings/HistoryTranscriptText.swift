@@ -14,6 +14,7 @@ struct HistoryTranscriptText: View {
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background { truncationProbe }
+                .overlay { ContextMenuPassthrough() }
 
             if isTruncated {
                 Button(isExpanded ? "Show Less" : "Show More") {

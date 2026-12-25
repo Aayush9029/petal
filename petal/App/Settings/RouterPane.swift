@@ -11,10 +11,6 @@ struct RouterPane: View {
 
     var body: some View {
         SettingsPaneLayout {
-            if let notice = viewModel.routerNotice {
-                RouterNoticeBanner(notice: notice, onOpenIntelligence: viewModel.openIntelligenceButtonTapped)
-            }
-
             if viewModel.downloadedModelOptions.count > 1 {
                 SettingsPanelSection(title: "Speech Models") {
                     SpeechModelRoutes(
@@ -29,6 +25,15 @@ struct RouterPane: View {
                 flowChart
                     .padding(.horizontal, 16)
                     .padding(.vertical, 18)
+            }
+
+            if let notice = viewModel.routerNotice {
+                RouterNoticeBanner(notice: notice) {
+                    switch notice {
+                    case .cleanupOff: Task { await viewModel.routerTapped() }
+                    case .petalW1: viewModel.openIntelligenceButtonTapped()
+                    }
+                }
             }
 
             SettingsPanelSection(title: "Instructions") {
@@ -59,6 +64,7 @@ struct RouterPane: View {
         .animation(.smooth(duration: 0.25), value: router.routes)
         .animation(.smooth(duration: 0.2), value: router.selection)
         .animation(.smooth(duration: 0.2), value: router.selectedStyle)
+        .animation(.smooth(duration: 0.2), value: viewModel.routerNotice)
         .task { await router.task() }
         .sheet(isPresented: Bindable(router).destination.promptEditor) {
             PromptEditorSheet(
@@ -79,13 +85,16 @@ struct RouterPane: View {
             nodes: nodes,
             selection: router.selection,
             routerCaption: viewModel.cleanupModel == .off ? "Off" : viewModel.cleanupModel.displayName,
+            isRouterOn: viewModel.cleanupModel != .off,
             isFlowing: viewModel.routerNotice == nil,
+            onRouter: { Task { await viewModel.routerTapped() } },
             onSelect: { selection in
                 switch selection {
                 case .fallback: router.fallbackTapped()
                 case let .route(id): router.routeTapped(id)
                 }
-            }
+            },
+            onRemove: { router.removeRouteButtonTapped($0) }
         ) {
             RouteAddButton(isPresented: router.destination == .addRoute) { router.addRouteButtonTapped() }
                 .popover(isPresented: Bindable(router).destination.addRoute, arrowEdge: .bottom) {

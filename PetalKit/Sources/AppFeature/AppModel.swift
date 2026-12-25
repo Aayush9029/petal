@@ -334,7 +334,7 @@ public final class AppModel {
     }
 
     func deleteTranscriptHistoryButtonTapped(_ entryID: UUID) {
-        Task { [historyClient] in await historyClient.deleteEntry(entryID) }
+        Task { [historyClient] in await historyClient.deleteEntries([entryID]) }
         menuTransientMessage = nil
     }
 

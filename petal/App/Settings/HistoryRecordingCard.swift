@@ -6,7 +6,7 @@ import UI
 struct HistoryRecordingCard: View {
     let entry: TranscriptHistoryEntry
     let contents: HistoryEntryContents
-    private var preferredText: String { contents.cleanup ?? contents.transcript }
+    private var preferredText: String { contents.preferredText }
     private var audioURL: URL? { contents.audioURL }
     private var isFailed: Bool { entry.variants.count == 1 && entry.variants[id: "failed"] != nil }
     let isReprocessing: Bool
@@ -16,6 +16,9 @@ struct HistoryRecordingCard: View {
     let onTranscribeAgain: () -> Void
     let onTranscribeAndCleanUp: () -> Void
     let onDelete: () -> Void
+    /// Whether the card is picked in select mode, or nil outside of it.
+    let isSelected: Bool?
+    let onSelect: () -> Void
     @State private var isShowingCopyConfirmation = false
 
     var body: some View {
@@ -39,22 +42,16 @@ struct HistoryRecordingCard: View {
 
                 Spacer()
 
-                Button {
-                    onCopy(preferredText)
-                    withAnimation(.snappy(duration: 0.18)) {
-                        isShowingCopyConfirmation = true
-                    }
-                } label: {
-                    Image(systemName: isShowingCopyConfirmation ? "checkmark" : "doc.on.doc")
+                if let isSelected {
+                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                        .font(.title2)
+                        .foregroundStyle(isSelected ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
                         .contentTransition(.symbolEffect(.replace))
-                        .foregroundStyle(isShowingCopyConfirmation ? .green : .primary)
-                        .modifier(HistoryCardActionBackground())
+                        .frame(width: 28, height: 28)
+                } else {
+                    copyButton
+                    reprocessMenu
                 }
-                .disabled(preferredText.isEmpty)
-                .help(contents.cleanup == nil ? "Copy transcript" : "Copy cleaned-up text")
-                .accessibilityLabel(contents.cleanup == nil ? "Copy transcript" : "Copy cleaned-up text")
-
-                reprocessMenu
             }
             .buttonStyle(.borderless)
 
@@ -105,14 +102,28 @@ struct HistoryRecordingCard: View {
         .overlay {
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .strokeBorder(
-                    playback.activeEntryID == entry.id
+                    isHighlighted
                         ? Color.accentColor.opacity(0.8)
                         : Color(nsColor: .separatorColor).opacity(0.7),
-                    lineWidth: playback.activeEntryID == entry.id ? 2 : 1
+                    lineWidth: isHighlighted ? 2 : 1
                 )
         }
         .contentShape(.rect(cornerRadius: 16))
+        .overlay {
+            if let isSelected {
+                Button(action: onSelect) {
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .fill(Color.accentColor.opacity(isSelected ? 0.1 : 0))
+                        .contentShape(.rect(cornerRadius: 16))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(preferredText.isEmpty ? displayTranscript : preferredText)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+            }
+        }
         .contextMenu {
+            Button(isSelected == true ? "Deselect" : "Select", systemImage: "checkmark.circle", action: onSelect)
+            Divider()
             if let cleanup = contents.cleanup {
                 Button("Copy Cleaned-Up Text", systemImage: "sparkles") { onCopy(cleanup) }
             }
@@ -134,6 +145,27 @@ struct HistoryRecordingCard: View {
                 isShowingCopyConfirmation = false
             }
         }
+    }
+
+    private var isHighlighted: Bool {
+        isSelected ?? (playback.activeEntryID == entry.id)
+    }
+
+    private var copyButton: some View {
+        Button {
+            onCopy(preferredText)
+            withAnimation(.snappy(duration: 0.18)) {
+                isShowingCopyConfirmation = true
+            }
+        } label: {
+            Image(systemName: isShowingCopyConfirmation ? "checkmark" : "doc.on.doc")
+                .contentTransition(.symbolEffect(.replace))
+                .foregroundStyle(isShowingCopyConfirmation ? .green : .primary)
+                .modifier(HistoryCardActionBackground())
+        }
+        .disabled(preferredText.isEmpty)
+        .help(contents.cleanup == nil ? "Copy transcript" : "Copy cleaned-up text")
+        .accessibilityLabel(contents.cleanup == nil ? "Copy transcript" : "Copy cleaned-up text")
     }
 
     @ViewBuilder

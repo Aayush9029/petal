@@ -1,4 +1,5 @@
 import CasePaths
+import Foundation
 import Shared
 import SwiftNavigation
 
@@ -12,6 +13,7 @@ extension SettingsViewModel {
         case deleteAllHistory
         case deleteCleanupModel
         case deleteHistoryMedia
+        case deleteRecordings(Set<UUID>)
         case deleteSpeechModel(ModelOption)
     }
 
@@ -44,6 +46,7 @@ extension SettingsViewModel {
         case .deleteAllHistory: await history.deleteAllHistory()
         case .deleteCleanupModel: await cleanupDownload.deleteButtonTapped()
         case .deleteHistoryMedia: await history.deleteMediaOnly()
+        case let .deleteRecordings(entryIDs): await deleteRecordings(entryIDs)
         case let .deleteSpeechModel(option): await deleteDownloadedModel(option)
         case nil: break
         }
@@ -67,6 +70,17 @@ extension AlertState where Action == SettingsViewModel.Alert {
         ButtonState(role: .cancel) { TextState("Cancel") }
     } message: {
         TextState("This deletes saved audio files but keeps transcription history.")
+    }
+
+    static func deleteRecordings(_ entryIDs: Set<UUID>) -> Self {
+        Self {
+            TextState(entryIDs.count == 1 ? "Delete 1 Recording?" : "Delete \(entryIDs.count) Recordings?")
+        } actions: {
+            ButtonState(role: .destructive, action: .deleteRecordings(entryIDs)) { TextState("Delete") }
+            ButtonState(role: .cancel) { TextState("Cancel") }
+        } message: {
+            TextState("This permanently deletes the audio and the transcripts.")
+        }
     }
 
     static func deleteCleanupModel(_ model: CleanupModel) -> Self {

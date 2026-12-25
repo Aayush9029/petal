@@ -45,7 +45,7 @@ struct DictionaryPane: View {
     /// and fired again for the same key press.
     private var deleteShortcut: some View {
         Button("Delete Word", action: model.deleteShortcutPressed)
-            .keyboardShortcut(.delete, modifiers: .command)
+            .keyboardShortcut(.backspace, modifiers: .command)
             .disabled(model.focusedEntryID == nil)
             .opacity(0)
             .allowsHitTesting(false)
