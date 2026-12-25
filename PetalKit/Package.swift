@@ -338,8 +338,7 @@ let package = Package(
         .target(
             name: "PlaybackDuckingClient",
             dependencies: [
-                .dependencies,
-                .dependenciesMacros,
+                .shared,
             ]
         ),
         .target(

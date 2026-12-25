@@ -1,15 +1,13 @@
 import AudioToolbox
 import CoreAudio
-import Dependencies
-import DependenciesMacros
 import Foundation
 import os
+import Shared
 
 public enum PlaybackDuckingError: LocalizedError, Sendable {
     case defaultOutputDeviceUnavailable
     case volumeUnavailable
     case volumeNotWritable
-    case coreAudio(OSStatus)
 
     public var errorDescription: String? {
         switch self {
@@ -19,8 +17,6 @@ public enum PlaybackDuckingError: LocalizedError, Sendable {
             "Output volume is unavailable."
         case .volumeNotWritable:
             "Output volume cannot be changed."
-        case let .coreAudio(status):
-            "CoreAudio volume operation failed with status \(status)."
         }
     }
 }
@@ -152,181 +148,55 @@ actor LivePlaybackDuckingRuntime {
 }
 
 private struct LiveCoreAudioOutputHardware: PlaybackOutputHardware {
+    private static let volume = AudioHardware.address(
+        kAudioHardwareServiceDeviceProperty_VirtualMainVolume, scope: kAudioDevicePropertyScopeOutput
+    )
+    private static let balance = AudioHardware.address(
+        kAudioHardwareServiceDeviceProperty_VirtualMainBalance, scope: kAudioDevicePropertyScopeOutput
+    )
+
     func defaultOutputDeviceID() throws -> AudioDeviceID {
-        var address = AudioObjectPropertyAddress(
-            mSelector: kAudioHardwarePropertyDefaultOutputDevice,
-            mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
-        )
-        var deviceID = AudioDeviceID()
-        var size = UInt32(MemoryLayout<AudioDeviceID>.size)
-        let status = AudioObjectGetPropertyData(
-            AudioObjectID(kAudioObjectSystemObject),
-            &address,
-            0,
-            nil,
-            &size,
-            &deviceID
-        )
-        guard status == noErr else { throw PlaybackDuckingError.coreAudio(status) }
-        guard deviceID != kAudioObjectUnknown else {
+        guard let deviceID = try AudioHardware.defaultDevice(kAudioHardwarePropertyDefaultOutputDevice) else {
             throw PlaybackDuckingError.defaultOutputDeviceUnavailable
         }
         return deviceID
     }
 
     func deviceUID(for deviceID: AudioDeviceID) -> String? {
-        var address = AudioObjectPropertyAddress(
-            mSelector: kAudioDevicePropertyDeviceUID,
-            mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
-        )
-        var uid: Unmanaged<CFString>?
-        var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
-        guard AudioObjectGetPropertyData(deviceID, &address, 0, nil, &size, &uid) == noErr else {
-            return nil
-        }
-        return uid?.takeRetainedValue() as String?
+        AudioHardware.uid(of: deviceID)
     }
 
     func deviceID(forUID uid: String) -> AudioDeviceID? {
-        var address = AudioObjectPropertyAddress(
-            mSelector: kAudioHardwarePropertyDevices,
-            mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
-        )
-        var size: UInt32 = 0
-        guard AudioObjectGetPropertyDataSize(
-            AudioObjectID(kAudioObjectSystemObject),
-            &address,
-            0,
-            nil,
-            &size
-        ) == noErr, size > 0 else {
-            return nil
-        }
-
-        let count = Int(size) / MemoryLayout<AudioDeviceID>.size
-        var deviceIDs = Array(repeating: AudioDeviceID(kAudioObjectUnknown), count: count)
-        guard AudioObjectGetPropertyData(
-            AudioObjectID(kAudioObjectSystemObject),
-            &address,
-            0,
-            nil,
-            &size,
-            &deviceIDs
-        ) == noErr else {
-            return nil
-        }
-
-        return deviceIDs.first { id in
-            id != kAudioObjectUnknown && isDeviceAlive(id) && deviceUID(for: id) == uid
-        }
+        AudioHardware.device(uid: uid).flatMap { isDeviceAlive($0) ? $0 : nil }
     }
 
     func isDeviceAlive(_ deviceID: AudioDeviceID) -> Bool {
-        var address = AudioObjectPropertyAddress(
-            mSelector: kAudioDevicePropertyDeviceIsAlive,
-            mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
-        )
-        guard AudioObjectHasProperty(deviceID, &address) else { return false }
-        var alive: UInt32 = 0
-        var size = UInt32(MemoryLayout<UInt32>.size)
-        guard AudioObjectGetPropertyData(deviceID, &address, 0, nil, &size, &alive) == noErr else {
-            return false
-        }
-        return alive != 0
+        AudioHardware.isAlive(deviceID)
     }
 
     func outputVolume(deviceID: AudioDeviceID) throws -> Float32 {
-        var address = volumeAddress()
-        guard AudioObjectHasProperty(deviceID, &address) else {
-            throw PlaybackDuckingError.volumeUnavailable
-        }
-
-        var volume = Float32()
-        var size = UInt32(MemoryLayout<Float32>.size)
-        let status = AudioObjectGetPropertyData(deviceID, &address, 0, nil, &size, &volume)
-        guard status == noErr else { throw PlaybackDuckingError.coreAudio(status) }
-        return max(0, min(1, volume))
+        guard AudioHardware.has(Self.volume, on: deviceID) else { throw PlaybackDuckingError.volumeUnavailable }
+        return clamped(try AudioHardware.read(Self.volume, on: deviceID, initial: Float32()))
     }
 
     func setOutputVolume(_ volume: Float32, deviceID: AudioDeviceID) throws {
-        var address = volumeAddress()
-        guard AudioObjectHasProperty(deviceID, &address) else {
-            throw PlaybackDuckingError.volumeUnavailable
-        }
-
-        var isSettable = DarwinBoolean(false)
-        let settableStatus = AudioObjectIsPropertySettable(deviceID, &address, &isSettable)
-        guard settableStatus == noErr else {
-            throw PlaybackDuckingError.coreAudio(settableStatus)
-        }
-        guard isSettable.boolValue else {
-            throw PlaybackDuckingError.volumeNotWritable
-        }
-
-        var mutableVolume = max(0, min(1, volume))
-        let status = AudioObjectSetPropertyData(
-            deviceID,
-            &address,
-            0,
-            nil,
-            UInt32(MemoryLayout<Float32>.size),
-            &mutableVolume
-        )
-        guard status == noErr else { throw PlaybackDuckingError.coreAudio(status) }
+        guard AudioHardware.has(Self.volume, on: deviceID) else { throw PlaybackDuckingError.volumeUnavailable }
+        guard try AudioHardware.canWrite(Self.volume, on: deviceID) else { throw PlaybackDuckingError.volumeNotWritable }
+        try AudioHardware.write(clamped(volume), to: Self.volume, on: deviceID)
     }
 
     func outputBalance(deviceID: AudioDeviceID) -> Float32? {
-        var address = balanceAddress()
-        guard AudioObjectHasProperty(deviceID, &address) else { return nil }
-
-        var balance = Float32()
-        var size = UInt32(MemoryLayout<Float32>.size)
-        guard AudioObjectGetPropertyData(deviceID, &address, 0, nil, &size, &balance) == noErr else {
-            return nil
-        }
-        return max(0, min(1, balance))
+        (try? AudioHardware.read(Self.balance, on: deviceID, initial: Float32())).map(clamped)
     }
 
     func setOutputBalance(_ balance: Float32, deviceID: AudioDeviceID) throws {
-        var address = balanceAddress()
-        guard AudioObjectHasProperty(deviceID, &address) else { return }
-
-        var isSettable = DarwinBoolean(false)
-        let settableStatus = AudioObjectIsPropertySettable(deviceID, &address, &isSettable)
-        guard settableStatus == noErr else {
-            throw PlaybackDuckingError.coreAudio(settableStatus)
-        }
-        guard isSettable.boolValue else { return }
-
-        var mutableBalance = max(0, min(1, balance))
-        let status = AudioObjectSetPropertyData(
-            deviceID,
-            &address,
-            0,
-            nil,
-            UInt32(MemoryLayout<Float32>.size),
-            &mutableBalance
-        )
-        guard status == noErr else { throw PlaybackDuckingError.coreAudio(status) }
+        guard AudioHardware.has(Self.balance, on: deviceID),
+              try AudioHardware.canWrite(Self.balance, on: deviceID)
+        else { return }
+        try AudioHardware.write(clamped(balance), to: Self.balance, on: deviceID)
     }
 
-    private func volumeAddress() -> AudioObjectPropertyAddress {
-        AudioObjectPropertyAddress(
-            mSelector: kAudioHardwareServiceDeviceProperty_VirtualMainVolume,
-            mScope: kAudioDevicePropertyScopeOutput,
-            mElement: kAudioObjectPropertyElementMain
-        )
-    }
-
-    private func balanceAddress() -> AudioObjectPropertyAddress {
-        AudioObjectPropertyAddress(
-            mSelector: kAudioHardwareServiceDeviceProperty_VirtualMainBalance,
-            mScope: kAudioDevicePropertyScopeOutput,
-            mElement: kAudioObjectPropertyElementMain
-        )
+    private func clamped(_ value: Float32) -> Float32 {
+        max(0, min(1, value))
     }
 }

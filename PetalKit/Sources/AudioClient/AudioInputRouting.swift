@@ -34,19 +34,7 @@ struct AudioInputCandidate: Equatable, Sendable {
     let uid: String
     let name: String
     let transport: AudioDeviceTransportKind
-    let isConnected: Bool
-
-    init(
-        uid: String,
-        name: String = "",
-        transport: AudioDeviceTransportKind,
-        isConnected: Bool = true
-    ) {
-        self.uid = uid
-        self.name = name
-        self.transport = transport
-        self.isConnected = isConnected
-    }
+    var isConnected = true
 }
 
 enum AudioInputRouting {
@@ -57,13 +45,13 @@ enum AudioInputRouting {
     static func preferredNonBluetoothDeviceUID(
         selectedInputID: String,
         defaultInputTransport: AudioDeviceTransportKind?,
-        candidates: [AudioInputCandidate],
-        isClamshellClosed: Bool
+        candidates: @autoclosure () -> [AudioInputCandidate],
+        isClamshellClosed: @autoclosure () -> Bool
     ) -> String? {
         guard selectedInputID == AudioInputDevice.systemDefaultID else { return nil }
         guard defaultInputTransport == .bluetooth else { return nil }
 
-        let connected = candidates.filter(\.isConnected)
+        let connected = candidates().filter(\.isConnected)
 
         if let wired = connected
             .filter({ $0.transport == .wiredExternal })
@@ -73,7 +61,7 @@ enum AudioInputRouting {
             return wired.uid
         }
 
-        if !isClamshellClosed,
+        if !isClamshellClosed(),
            let builtIn = connected
                .filter({ $0.transport == .builtIn })
                .sorted(by: candidateOrder)
@@ -93,7 +81,7 @@ enum AudioInputRouting {
         return lhs.uid < rhs.uid
     }
 
-    nonisolated static func isMacBookClamshellClosed() -> Bool {
+    static func isMacBookClamshellClosed() -> Bool {
         let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPMrootDomain"))
         guard service != IO_OBJECT_NULL else { return false }
         defer { IOObjectRelease(service) }
@@ -107,147 +95,29 @@ enum AudioInputRouting {
         return (value as? Bool) == true
     }
 
-    nonisolated static func coreAudioTransportKindsByUID() -> [String: AudioDeviceTransportKind] {
-        var address = AudioObjectPropertyAddress(
-            mSelector: kAudioHardwarePropertyDevices,
-            mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
-        )
-        var size: UInt32 = 0
-        guard AudioObjectGetPropertyDataSize(
-            AudioObjectID(kAudioObjectSystemObject),
-            &address,
-            0,
-            nil,
-            &size
-        ) == noErr, size > 0 else {
-            return [:]
-        }
-
-        let count = Int(size) / MemoryLayout<AudioObjectID>.size
-        var deviceIDs = Array(repeating: AudioObjectID(kAudioObjectUnknown), count: count)
-        guard AudioObjectGetPropertyData(
-            AudioObjectID(kAudioObjectSystemObject),
-            &address,
-            0,
-            nil,
-            &size,
-            &deviceIDs
-        ) == noErr else {
-            return [:]
-        }
-
-        var result: [String: AudioDeviceTransportKind] = [:]
-        for deviceID in deviceIDs where deviceID != kAudioObjectUnknown {
-            guard isDeviceAlive(deviceID), hasInputChannels(deviceID),
-                  let uid = deviceUID(deviceID),
-                  let transport = transportKind(deviceID)
-            else { continue }
-            result[uid] = transport
-        }
-        return result
+    static var defaultInputDevice: AudioObjectID? {
+        try? AudioHardware.defaultDevice(kAudioHardwarePropertyDefaultInputDevice)
     }
 
-    nonisolated static func deviceUID(_ deviceID: AudioObjectID) -> String? {
-        var uid: Unmanaged<CFString>?
-        var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
-        var address = AudioObjectPropertyAddress(
-            mSelector: kAudioDevicePropertyDeviceUID,
-            mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
-        )
-        guard AudioObjectGetPropertyData(deviceID, &address, 0, nil, &size, &uid) == noErr else {
-            return nil
-        }
-        return uid?.takeRetainedValue() as String?
+    static func transportKind(of device: AudioObjectID) -> AudioDeviceTransportKind? {
+        transportType(of: device).map(AudioDeviceTransportKind.init(coreAudioTransportType:))
     }
 
-    nonisolated static func inputKind(uid: String) -> AudioInputKind? {
-        var deviceID = AudioObjectID(kAudioObjectUnknown)
-        var size = UInt32(MemoryLayout<AudioObjectID>.size)
-        var address = AudioObjectPropertyAddress(
-            mSelector: kAudioHardwarePropertyTranslateUIDToDevice,
-            mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
-        )
-        var cfUID = uid as CFString
-        let status = withUnsafeMutablePointer(to: &cfUID) { uidPointer in
-            AudioObjectGetPropertyData(
-                AudioObjectID(kAudioObjectSystemObject), &address,
-                UInt32(MemoryLayout<CFString>.size), uidPointer, &size, &deviceID
-            )
-        }
-        guard status == noErr, deviceID != kAudioObjectUnknown,
-              let transportType = transportType(deviceID)
-        else { return nil }
-        switch transportType {
-        case kAudioDeviceTransportTypeBuiltIn: return .builtIn
-        case kAudioDeviceTransportTypeUSB: return .usb
-        case kAudioDeviceTransportTypeBluetooth, kAudioDeviceTransportTypeBluetoothLE: return .bluetooth
+    static func inputKind(of device: AudioObjectID) -> AudioInputKind? {
+        switch transportType(of: device) {
+        case nil: nil
+        case kAudioDeviceTransportTypeBuiltIn: .builtIn
+        case kAudioDeviceTransportTypeUSB: .usb
+        case kAudioDeviceTransportTypeBluetooth, kAudioDeviceTransportTypeBluetoothLE: .bluetooth
         case kAudioDeviceTransportTypeVirtual, kAudioDeviceTransportTypeAggregate,
-             kAudioDeviceTransportTypeAutoAggregate: return .virtual
-        default: return .other
+             kAudioDeviceTransportTypeAutoAggregate: .virtual
+        default: .other
         }
     }
 
-    nonisolated static func transportKind(_ deviceID: AudioObjectID) -> AudioDeviceTransportKind? {
-        transportType(deviceID).map(AudioDeviceTransportKind.init(coreAudioTransportType:))
-    }
-
-    nonisolated private static func transportType(_ deviceID: AudioObjectID) -> UInt32? {
-        var transportType: UInt32 = kAudioDeviceTransportTypeUnknown
-        var size = UInt32(MemoryLayout<UInt32>.size)
-        var address = AudioObjectPropertyAddress(
-            mSelector: kAudioDevicePropertyTransportType,
-            mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
+    private static func transportType(of device: AudioObjectID) -> UInt32? {
+        try? AudioHardware.read(
+            AudioHardware.address(kAudioDevicePropertyTransportType), on: device, initial: kAudioDeviceTransportTypeUnknown
         )
-        guard AudioObjectGetPropertyData(deviceID, &address, 0, nil, &size, &transportType) == noErr else {
-            return nil
-        }
-        return transportType
-    }
-
-    nonisolated private static func isDeviceAlive(_ deviceID: AudioObjectID) -> Bool {
-        var address = AudioObjectPropertyAddress(
-            mSelector: kAudioDevicePropertyDeviceIsAlive,
-            mScope: kAudioObjectPropertyScopeGlobal,
-            mElement: kAudioObjectPropertyElementMain
-        )
-        guard AudioObjectHasProperty(deviceID, &address) else { return true }
-        var alive: UInt32 = 0
-        var size = UInt32(MemoryLayout<UInt32>.size)
-        guard AudioObjectGetPropertyData(deviceID, &address, 0, nil, &size, &alive) == noErr else {
-            return false
-        }
-        return alive != 0
-    }
-
-    nonisolated private static func hasInputChannels(_ deviceID: AudioObjectID) -> Bool {
-        var address = AudioObjectPropertyAddress(
-            mSelector: kAudioDevicePropertyStreamConfiguration,
-            mScope: kAudioObjectPropertyScopeInput,
-            mElement: kAudioObjectPropertyElementMain
-        )
-        var size: UInt32 = 0
-        guard AudioObjectGetPropertyDataSize(deviceID, &address, 0, nil, &size) == noErr,
-              size >= UInt32(MemoryLayout<AudioBufferList>.size)
-        else {
-            return false
-        }
-
-        let rawPointer = UnsafeMutableRawPointer.allocate(
-            byteCount: Int(size),
-            alignment: MemoryLayout<AudioBufferList>.alignment
-        )
-        defer { rawPointer.deallocate() }
-
-        guard AudioObjectGetPropertyData(deviceID, &address, 0, nil, &size, rawPointer) == noErr else {
-            return false
-        }
-        let bufferList = UnsafeMutableAudioBufferListPointer(
-            rawPointer.assumingMemoryBound(to: AudioBufferList.self)
-        )
-        return bufferList.contains(where: { $0.mNumberChannels > 0 })
     }
 }

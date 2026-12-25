@@ -59,7 +59,7 @@ public extension SharedKey where Self == AppStorageKey<String>.Default {
     }
 
     static var selectedAudioInputDeviceID: Self {
-        Self[.appStorage("selected_audio_input_device_id"), default: "system-default"]
+        Self[.appStorage("selected_audio_input_device_id"), default: AudioInputDevice.systemDefaultID]
     }
 
     static var smartPrompt: Self {
