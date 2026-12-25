@@ -13,7 +13,8 @@ enum RecordingFiles {
         directory.appending(path: "petal-\(UUID().uuidString).\(pathExtension)")
     }
 
-    static func finishedWAV(at url: URL) throws -> URL {
+    /// A WAV file with no audio is its 44-byte header.
+    static func finished(at url: URL) throws -> URL {
         guard (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0 > 44 else {
             try? FileManager.default.removeItem(at: url)
             throw AudioClientError.failedToStart

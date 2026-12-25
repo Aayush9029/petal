@@ -3,16 +3,16 @@ import Foundation
 import OSLog
 import Shared
 
-final class SelectedInputAudioRecording: NSObject, AVCaptureAudioDataOutputSampleBufferDelegate, @unchecked Sendable {
-    let device: AVCaptureDevice
-    let streaming: Bool
+final class SelectedInputAudioRecording: NSObject, AudioRecording, AVCaptureAudioDataOutputSampleBufferDelegate, @unchecked Sendable {
+    let url: URL
+    let captureDevice: AVCaptureDevice?
+    private let streaming: Bool
     private let session = AVCaptureSession()
     private let audioOutput = AVCaptureAudioDataOutput()
     private let captureQueue = DispatchQueue(label: "com.petal.audio.capture.selected-input")
     private let writer: AVAssetWriter
     private let writerInput: AVAssetWriterInput
-    let outputURL: URL
-    private var levelHandler: @Sendable (Double) -> Void = { _ in }
+    private var levelHandler: LevelHandler = { _ in }
     private var levelProcessor = LevelProcessor()
     private var sampleProducer: AudioSampleProducer?
     private var onInterruption: @Sendable () -> Void = {}
@@ -25,15 +25,11 @@ final class SelectedInputAudioRecording: NSObject, AVCaptureAudioDataOutputSampl
     private static let pendingWriteLimit = 400
     private var observers: [any NSObjectProtocol] = []
 
-    init(
-        device: AVCaptureDevice,
-        outputURL: URL,
-        streaming: Bool = false
-    ) throws {
-        self.device = device
+    init(device: AVCaptureDevice, url: URL, streaming: Bool) throws {
+        captureDevice = device
         self.streaming = streaming
-        self.outputURL = outputURL
-        (writer, writerInput) = try Self.makeWriter(outputURL: outputURL)
+        self.url = url
+        (writer, writerInput) = try Self.makeWriter(outputURL: url)
         super.init()
 
         let input = try AVCaptureDeviceInput(device: device)
@@ -106,9 +102,9 @@ final class SelectedInputAudioRecording: NSObject, AVCaptureAudioDataOutputSampl
     }
 
     func start(
-        levelHandler: @escaping @Sendable (Double) -> Void,
-        sampleProducer: AudioSampleProducer? = nil,
-        onInterruption: @escaping @Sendable () -> Void = {}
+        levelHandler: @escaping LevelHandler,
+        sampleProducer: AudioSampleProducer?,
+        onInterruption: @escaping @Sendable () -> Void
     ) throws {
         guard streaming == (sampleProducer != nil) else { throw AudioClientError.invalidStreamFormat }
         captureQueue.sync {
@@ -148,17 +144,11 @@ final class SelectedInputAudioRecording: NSObject, AVCaptureAudioDataOutputSampl
                 throw error
             }
 
-            let fileSize = (try? FileManager.default.attributesOfItem(atPath: outputURL.path))?[.size] as? Int64 ?? 0
-            guard fileSize > 0 else {
-                try? FileManager.default.removeItem(at: outputURL)
-                throw AudioClientError.failedToStart
-            }
-
-            return outputURL
+            return try RecordingFiles.finished(at: url)
         }
     }
 
-    func cancel() {
+    func discard() {
         session.stopRunning()
         captureQueue.sync {
             isStopping = true
@@ -166,6 +156,7 @@ final class SelectedInputAudioRecording: NSObject, AVCaptureAudioDataOutputSampl
             if didStartWriting { writer.cancelWriting() }
             pendingWrites.removeAll()
         }
+        try? FileManager.default.removeItem(at: url)
     }
 
     func captureOutput(

@@ -53,7 +53,7 @@ func realSpeechFixtureIsResampledWithoutLosingItsTail() throws {
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
     let url = root.appendingPathComponent("assets/e2e/conversational_a.wav")
     let input = try AVAudioFile(forReading: url)
-    let samples = try AudioSampleProducer.readFixture(url)
+    let samples = try FixtureRecording.samples(of: url)
     let expected = Double(input.length) * 16_000 / input.processingFormat.sampleRate
     #expect(abs(Double(samples.count) - expected) < 2)
     #expect(samples.allSatisfy { $0.isFinite })
