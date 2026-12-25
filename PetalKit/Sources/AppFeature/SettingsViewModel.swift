@@ -157,6 +157,7 @@ public final class SettingsViewModel {
     @ObservationIgnored @Dependency(\.audioClient) private var audioClient
     @ObservationIgnored @Dependency(\.pasteClient) private var pasteClient
     @ObservationIgnored @Dependency(\.foundationModelClient) private var foundationModelClient
+    @ObservationIgnored @Dependency(\.historyClient) private var historyClient
     @ObservationIgnored @Dependency(\.logClient) private var logClient
 
     public init(appModel: AppModel) {
@@ -210,7 +211,7 @@ public final class SettingsViewModel {
     }
 
     public func reprocessHistoryEntry(_ entry: TranscriptHistoryEntry, cleansUp: Bool) async {
-        guard appModel.historyClient.historyAudioURL(entry.audioRelativePath) != nil else {
+        guard historyClient.historyAudioURL(entry.audioRelativePath) != nil else {
             permissionMessage = "The original recording is no longer available."
             return
         }
@@ -333,6 +334,7 @@ public final class SettingsViewModel {
     }
 
     public func deleteHistoryEntry(_ entry: TranscriptHistoryEntry) {
+        historyPlayback.historyEntryDeleted(entry.id)
         appModel.deleteTranscriptHistoryButtonTapped(entry.id)
     }
 
