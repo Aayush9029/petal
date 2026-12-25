@@ -67,32 +67,4 @@ final class AudioSampleProducer {
             continuation.finish(throwing: AudioClientError.streamOverrun)
         }
     }
-
-    static func readFixture(_ url: URL) throws -> [Float] {
-        let file = try AVAudioFile(forReading: url)
-        guard file.length > 0, file.length < AVAudioFramePosition(UInt32.max),
-              let input = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)),
-              let format = AVAudioFormat(standardFormatWithSampleRate: Double(speechSampleRate), channels: 1),
-              let converter = AVAudioConverter(from: file.processingFormat, to: format),
-              let output = AVAudioPCMBuffer(
-                pcmFormat: format,
-                frameCapacity: AVAudioFrameCount(ceil(Double(file.length) * Double(speechSampleRate) / file.processingFormat.sampleRate)) + 1024
-              )
-        else { throw AudioClientError.invalidStreamFormat }
-        try file.read(into: input)
-        // The input block runs synchronously inside convert. A captured Mutex crashes the Swift 6.4 compiler.
-        nonisolated(unsafe) var pendingInput: AVAudioPCMBuffer? = input
-        var error: NSError?
-        let status = converter.convert(to: output, error: &error) { _, inputStatus in
-            let buffer = pendingInput
-            pendingInput = nil
-            inputStatus.pointee = buffer == nil ? .endOfStream : .haveData
-            return buffer
-        }
-        if let error { throw error }
-        guard status != .error, let samples = output.floatChannelData?[0] else {
-            throw AudioClientError.invalidStreamFormat
-        }
-        return Array(UnsafeBufferPointer(start: samples, count: Int(output.frameLength)))
-    }
 }

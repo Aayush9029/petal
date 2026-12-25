@@ -1,4 +1,5 @@
 import Carbon.HIToolbox
+import Shared
 
 public enum ShortcutRoute: Hashable, Sendable {
     /// A Carbon hot key. It needs no permission and works while Secure Input is on.

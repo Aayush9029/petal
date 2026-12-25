@@ -4,11 +4,11 @@ import AppKit
 final class WindowRuntime {
     static let shared = WindowRuntime()
 
-    private var controllers: [String: NSWindowController] = [:]
-    private var delegates: [String: WindowCloseDelegate] = [:]
+    // A window does not retain its delegate.
+    private var windows: [String: (controller: NSWindowController, delegate: WindowCloseDelegate)] = [:]
 
     func show(config: WindowConfig, content: () -> NSView, onClose: @escaping () -> Void) {
-        if let window = controllers[config.id]?.window {
+        if let window = windows[config.id]?.controller.window {
             if window.isMiniaturized { window.deminiaturize(nil) }
             if let frame = (window.screen ?? NSScreen.main)?.visibleFrame, !frame.contains(window.frame) {
                 window.setFrameOrigin(CGPoint(x: frame.midX - window.frame.width / 2, y: frame.midY - window.frame.height / 2))
@@ -19,19 +19,14 @@ final class WindowRuntime {
         }
 
         let window = makeWindow(config: config, contentView: content())
-        let delegate = WindowCloseDelegate { [weak self] closedWindow in
-            guard let self else { return }
-            if let id = self.controllers.first(where: { $0.value.window === closedWindow })?.key {
-                self.controllers.removeValue(forKey: id)
-                self.delegates.removeValue(forKey: id)
-            }
+        let delegate = WindowCloseDelegate { [weak self] in
+            self?.windows[config.id] = nil
             onClose()
         }
-        delegates[config.id] = delegate
         window.delegate = delegate
 
         let controller = NSWindowController(window: window)
-        controllers[config.id] = controller
+        windows[config.id] = (controller, delegate)
 
         NSRunningApplication.current.activate(options: [.activateAllWindows])
         controller.showWindow(nil)
@@ -42,7 +37,7 @@ final class WindowRuntime {
     }
 
     func close(id: String) {
-        controllers[id]?.window?.close()
+        windows[id]?.controller.window?.close()
     }
 
     private func makeWindow(config: WindowConfig, contentView: NSView) -> NSWindow {
@@ -121,17 +116,16 @@ final class WindowRuntime {
 
 @MainActor
 private final class WindowCloseDelegate: NSObject {
-    let onClose: (NSWindow) -> Void
+    let onClose: () -> Void
 
-    init(onClose: @escaping (NSWindow) -> Void) {
+    init(onClose: @escaping () -> Void) {
         self.onClose = onClose
     }
 }
 
 extension WindowCloseDelegate: NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
-        guard let window = notification.object as? NSWindow else { return }
-        window.delegate = nil
-        onClose(window)
+        (notification.object as? NSWindow)?.delegate = nil
+        onClose()
     }
 }

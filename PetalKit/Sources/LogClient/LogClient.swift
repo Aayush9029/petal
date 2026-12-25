@@ -16,22 +16,15 @@ extension LogClient: DependencyKey {
     public static var liveValue: Self {
         let fileWriter = LogFileWriter()
 
+        @Sendable func log(_ level: OSLogType, _ name: String, _ category: String, _ message: String) {
+            Logger(subsystem: "com.optimalapps.petal", category: category).log(level: level, "\(message, privacy: .public)")
+            fileWriter.write(level: name, category: category, message: message)
+        }
+
         return Self(
-            debug: { category, message in
-                Logger(subsystem: "com.optimalapps.petal", category: category)
-                    .debug("\(message, privacy: .public)")
-                fileWriter.write(level: "DEBUG", category: category, message: message)
-            },
-            info: { category, message in
-                Logger(subsystem: "com.optimalapps.petal", category: category)
-                    .info("\(message, privacy: .public)")
-                fileWriter.write(level: "INFO", category: category, message: message)
-            },
-            error: { category, message in
-                Logger(subsystem: "com.optimalapps.petal", category: category)
-                    .error("\(message, privacy: .public)")
-                fileWriter.write(level: "ERROR", category: category, message: message)
-            },
+            debug: { log(.debug, "DEBUG", $0, $1) },
+            info: { log(.info, "INFO", $0, $1) },
+            error: { log(.error, "ERROR", $0, $1) },
             logFileURL: {
                 fileWriter.currentFileURLIfExists()
             }
@@ -78,9 +71,7 @@ private final class LogFileWriter: @unchecked Sendable {
     func write(level: String, category: String, message: String) {
         guard logsEnabled else { return }
 
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        let timestamp = formatter.string(from: Date())
+        let timestamp = Date.now.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
         let line = "[\(timestamp)] [\(level)] [\(category)] \(message)\n"
 
         guard let data = line.data(using: .utf8) else { return }
@@ -89,6 +80,7 @@ private final class LogFileWriter: @unchecked Sendable {
             try? fm.createDirectory(at: Self.logsDirectory, withIntermediateDirectories: true)
             if !fm.fileExists(atPath: self.currentFileURL.path) {
                 _ = fm.createFile(atPath: self.currentFileURL.path, contents: nil)
+                self.fileHandle = nil
             }
             if self.fileHandle == nil {
                 self.fileHandle = try? FileHandle(forWritingTo: self.currentFileURL)
@@ -97,5 +89,4 @@ private final class LogFileWriter: @unchecked Sendable {
             self.fileHandle?.write(data)
         }
     }
-
 }

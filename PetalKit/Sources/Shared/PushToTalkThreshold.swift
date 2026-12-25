@@ -15,12 +15,5 @@ public enum PushToTalkThreshold: String, CaseIterable, Identifiable, Sendable, C
         }
     }
 
-    public var displayName: String {
-        switch self {
-        case .brief: "0.3s"
-        case .short: "0.4s"
-        case .medium: "1.0s"
-        case .long: "2.0s"
-        }
-    }
+    public var displayName: String { "\(seconds)s" }
 }

@@ -1,5 +1,6 @@
 import Carbon.HIToolbox
 @testable import Shared
+import ShortcutClient
 import Testing
 
 struct ShortcutRouteTests {

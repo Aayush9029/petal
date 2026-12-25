@@ -23,19 +23,6 @@ enum AudioClientError: LocalizedError, Sendable {
     }
 }
 
-public struct AudioInputDevice: Identifiable, Hashable, Sendable {
-    public static let systemDefaultID = "system-default"
-    public static let systemDefault = Self(id: systemDefaultID, name: "Default")
-
-    public let id: String
-    public let name: String
-
-    public init(id: String, name: String) {
-        self.id = id
-        self.name = name
-    }
-}
-
 @DependencyClient
 public struct AudioClient: Sendable {
     public var isRecording: @Sendable () async -> Bool = { false }
@@ -62,7 +49,7 @@ extension AudioClient: DependencyKey {
                 LiveAudioCaptureRuntime.shared.warmup(streaming: streaming)
             },
             availableInputDevices: {
-                LiveAudioCaptureRuntime.availableInputDevices()
+                AudioInputDevice.available()
             },
             startRecording: { levelHandler in
                 try await LiveAudioCaptureRuntime.shared.startRecording(levelHandler: levelHandler)

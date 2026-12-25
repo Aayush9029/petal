@@ -14,7 +14,7 @@ struct AudioCaptureLifecycleTests {
     func warmupLeavesTheRuntimeIdleAndFixtureRecordingsRepeat() async throws {
         let fixture = fixtureURL
         let runtime = LiveAudioCaptureRuntime(audioFixtureURL: { fixture })
-        let expected = try AudioSampleProducer.readFixture(fixture)
+        let expected = try FixtureRecording.samples(of: fixture)
 
         runtime.warmup(streaming: true)
         #expect(!(await runtime.isRecording()))

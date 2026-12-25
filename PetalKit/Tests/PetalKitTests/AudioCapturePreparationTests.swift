@@ -1,5 +1,6 @@
 import CoreAudio
 import Foundation
+import Shared
 import Testing
 @testable import AudioClient
 

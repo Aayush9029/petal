@@ -121,7 +121,6 @@ let package = Package(
                 .sharing,
                 .identifiedCollections,
                 .tagged,
-                .keyboardShortcuts,
                 .casePaths,
             ]
         ),
@@ -212,7 +211,6 @@ let package = Package(
             dependencies: [
                 .dependencies,
                 .dependenciesMacros,
-                .sauce,
             ]
         ),
         .target(
@@ -338,8 +336,7 @@ let package = Package(
         .target(
             name: "PlaybackDuckingClient",
             dependencies: [
-                .dependencies,
-                .dependenciesMacros,
+                .shared,
             ]
         ),
         .target(

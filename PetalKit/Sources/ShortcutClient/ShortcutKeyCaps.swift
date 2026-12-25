@@ -1,5 +1,6 @@
 import Carbon.HIToolbox
 import KeyboardShortcuts
+import Shared
 
 public extension ShortcutTrigger {
     func keyCaps(layoutName: (KeyCode) -> String?) -> [String] {

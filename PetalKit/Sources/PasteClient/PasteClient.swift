@@ -4,18 +4,10 @@ import DependenciesMacros
 import Foundation
 import Sauce
 
-public enum PasteResult: Equatable, Sendable {
-    case pasted
-    case copiedOnly
-    case skipped
-
-    public var rawValue: String {
-        switch self {
-        case .pasted: "pasted"
-        case .copiedOnly: "copied_only"
-        case .skipped: "skipped"
-        }
-    }
+public enum PasteResult: String, Sendable {
+    case pasted = "pasted"
+    case copiedOnly = "copied_only"
+    case skipped = "skipped"
 }
 
 @DependencyClient

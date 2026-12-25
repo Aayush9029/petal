@@ -6,7 +6,7 @@ struct AccessibilitySettingsScene: Equatable {
     var frame: CGRect
     var visibleFrame: CGRect
     /// The heights of the sheets and dialogs on top of the main window, from back to front.
-    var sheetHeights: [CGFloat] = []
-    var showsMenu = false
-    var showsFilePanel = false
+    var sheetHeights: [CGFloat]
+    var showsMenu: Bool
+    var showsFilePanel: Bool
 }

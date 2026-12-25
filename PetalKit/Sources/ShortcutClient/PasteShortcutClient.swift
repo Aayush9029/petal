@@ -1,7 +1,10 @@
 import AppKit
-import Dependencies
-import DependenciesMacros
 import KeyboardShortcuts
+import Shared
+
+public extension KeyboardShortcuts.Name {
+    static let pasteLastTranscription = Self("pasteLastTranscription")
+}
 
 @DependencyClient
 public struct PasteShortcutClient: Sendable {

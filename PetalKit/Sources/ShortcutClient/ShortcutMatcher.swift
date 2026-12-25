@@ -419,11 +419,3 @@ private struct DoubleTap: Equatable {
         }
     }
 }
-
-private extension InputEvent {
-    func modifiers(pressing key: KeyCode, tracked: HeldModifiers) -> HeldModifiers {
-        var modifiers = flags
-        modifiers.function = tracked.function && !key.isFnFlagged
-        return modifiers
-    }
-}

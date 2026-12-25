@@ -1,14 +1,13 @@
 import AppKit
+import Carbon.HIToolbox
 import Dependencies
 import DependenciesMacros
 import os.log
-import Sauce
 
 private let logger = Logger(subsystem: "com.optimalapps.petal", category: "KeyboardClient")
 
 public enum KeyPress: Equatable, Sendable {
     case escape
-    case `return`
     case character(Character)
     case control(Character)
     case other
@@ -162,9 +161,7 @@ private final class LiveKeyboardRuntime {
     }
 
     private static func keyPress(from event: NSEvent) -> KeyPress {
-        let sauceKey = Sauce.shared.key(for: Int(event.keyCode))
-        if sauceKey == .escape { return .escape }
-        if sauceKey == .return { return .return }
+        if Int(event.keyCode) == kVK_Escape { return .escape }
 
         guard let characters = event.charactersIgnoringModifiers, characters.count == 1 else {
             return .other
