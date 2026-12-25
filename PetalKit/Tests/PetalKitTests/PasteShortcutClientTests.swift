@@ -1,6 +1,7 @@
 import Carbon.HIToolbox
 import KeyboardShortcuts
-@testable import Shared
+import Shared
+@testable import ShortcutClient
 import Testing
 
 @MainActor

@@ -80,7 +80,7 @@ public struct ModifierSet: Hashable, Sendable, Codable {
 
     var isEmpty: Bool { self == ModifierSet() }
 
-    subscript(group: SidedModifier) -> ModifierSide? {
+    package subscript(group: SidedModifier) -> ModifierSide? {
         get {
             switch group {
             case .control: control

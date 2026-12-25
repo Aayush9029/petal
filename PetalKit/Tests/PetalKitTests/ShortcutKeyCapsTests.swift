@@ -1,5 +1,6 @@
 import Carbon.HIToolbox
 import Shared
+import ShortcutClient
 import Testing
 
 struct ShortcutKeyCapsTests {

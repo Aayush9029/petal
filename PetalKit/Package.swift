@@ -121,7 +121,6 @@ let package = Package(
                 .sharing,
                 .identifiedCollections,
                 .tagged,
-                .keyboardShortcuts,
                 .casePaths,
             ]
         ),
