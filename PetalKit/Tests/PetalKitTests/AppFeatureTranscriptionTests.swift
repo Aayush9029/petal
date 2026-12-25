@@ -87,7 +87,10 @@ struct AppFeatureTranscriptionTests {
         ])
     }
 
-    @Test(.dependencies { $0.transcriptionClient.transcribe = { _, _, _ in "um uh" } })
+    @Test(.dependencies {
+        $0.logClient.debug = { _, _ in }
+        $0.transcriptionClient.transcribe = { _, _, _ in "um uh" }
+    })
     func `cleaning up a recording of only filler words leaves the clipboard as it was`() async {
         let copies = LockIsolated<[String]>([])
         let entry = historyEntry()

@@ -1,9 +1,9 @@
 import AppFeature
+import Assets
 import SwiftUI
 import UI
 
 struct MenuBarPopover: View {
-    private static let waveformHeight: CGFloat = 68
     private static let transcriptListHeight: CGFloat = 152
     private static let cornerRadius: CGFloat = 14
 
@@ -14,7 +14,7 @@ struct MenuBarPopover: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            statusCard
+            MenuBarStatusLine(viewModel: viewModel)
             permissionSection
 
             transcriptsSection
@@ -48,19 +48,6 @@ struct MenuBarPopover: View {
         }
         .animation(.easeOut(duration: 0.16), value: isAudioDropTargeted)
         .task(id: viewModel.visibleHistoryEntries) { await viewModel.loadHistoryMenu() }
-    }
-
-    private var statusCard: some View {
-        VStack(spacing: 8) {
-            Color.clear
-                .frame(maxWidth: .infinity)
-                .frame(height: Self.waveformHeight)
-                .overlay { MenuBarStatusWaveform(viewModel: viewModel) }
-
-            MenuBarStatusLine(viewModel: viewModel)
-        }
-        .padding(10)
-        .petalGlass(cornerRadius: Self.cornerRadius)
     }
 
     @ViewBuilder
@@ -110,10 +97,14 @@ struct MenuBarPopover: View {
     @ViewBuilder
     private var transcriptList: some View {
         if !viewModel.shouldShowHistoryMenu || viewModel.historyMenuItems.isEmpty {
-            Text(emptyTranscriptsMessage)
-                .font(.system(size: 13))
-                .foregroundStyle(.tertiary)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            VStack(spacing: 10) {
+                Image.emptyTranscripts
+                    .accessibilityHidden(true)
+                Text(emptyTranscriptsMessage)
+                    .font(.system(size: 13))
+                    .foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             ScrollView {
                 VStack(spacing: 1) {

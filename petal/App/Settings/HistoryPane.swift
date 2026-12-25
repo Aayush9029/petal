@@ -1,4 +1,5 @@
 import AppFeature
+import Assets
 import HistoryClient
 import Shared
 import SwiftUI
@@ -72,13 +73,17 @@ struct HistoryPane: View {
 
     @ViewBuilder
     private var emptyState: some View {
-        if viewModel.historySearchText.isEmpty {
-            HistoryEmptyState(
-                isHistoryOff: !viewModel.history.historyRetentionMode.keepsHistory,
-                onOpenAdvanced: { viewModel.selectedTab = .advanced }
-            )
+        if !viewModel.historySearchText.isEmpty {
+            EmptyStateView.search(viewModel.historySearchText)
+        } else if viewModel.history.historyRetentionMode.keepsHistory {
+            EmptyStateView(art: .emptyRecordings, title: "No Recordings", message: "Your saved recordings will appear here.")
         } else {
-            ContentUnavailableView.search(text: viewModel.historySearchText)
+            EmptyStateView(art: .emptyHistoryOff, title: "History Is Off", message: "Petal does not keep your transcripts or audio.") {
+                Button("Open Advanced") { viewModel.selectedTab = .advanced }
+                    .settingsGlassButtonStyle()
+                    .buttonBorderShape(.capsule)
+                    .controlSize(.large)
+            }
         }
     }
 

@@ -5,17 +5,20 @@ struct MenuBarStatusLine: View {
     let viewModel: MenuBarContentViewModel
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 8) {
             Circle()
                 .fill(tint)
-                .frame(width: 6, height: 6)
+                .frame(width: 8, height: 8)
+                .frame(width: 16)
             Text(viewModel.statusHeadline)
                 .lineLimit(1)
                 .monospacedDigit()
             Spacer(minLength: 0)
         }
-        .font(.caption2)
-        .foregroundStyle(.secondary)
+        .font(.system(size: 13, weight: .semibold))
+        .padding(.horizontal, 8)
+        .padding(.top, 4)
+        .accessibilityElement(children: .combine)
         .help(viewModel.statusHeadline)
     }
 

@@ -16,4 +16,8 @@ public extension Image {
     static let recordingAutoSpeed = Image("recordingAutoSpeed", bundle: .module)
     static let recordingRestoreClipboard = Image("recordingRestoreClipboard", bundle: .module)
     static let recordingLowerAudio = Image("recordingLowerAudio", bundle: .module)
+    static let emptyHistoryOff = Image("emptyHistoryOff", bundle: .module)
+    static let emptyRecordings = Image("emptyRecordings", bundle: .module)
+    static let emptySearch = Image("emptySearch", bundle: .module)
+    static let emptyTranscripts = Image("emptyTranscripts", bundle: .module)
 }

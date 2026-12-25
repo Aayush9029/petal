@@ -14,7 +14,8 @@ struct DictionaryPane: View {
                 VStack(spacing: 24) {
                     list(entries)
                     if entries.isEmpty, !model.searchText.isEmpty {
-                        ContentUnavailableView.search(text: model.searchText)
+                        EmptyStateView.search(model.searchText)
+                            .padding(.top, 40)
                     }
                 }
                 .padding(.top, 6)

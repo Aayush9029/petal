@@ -133,12 +133,16 @@ struct ModelSelectorCard: View {
     private var statusText: String? {
         switch downloadState {
         case .preparing: "Preparing the download…"
-        case let .downloading(progress): progress.summaryText
-        case let .paused(progress): "Paused at \(progress.fraction.formatted(.percent.precision(.fractionLength(0))))"
+        case let .downloading(progress): [percent(progress), progress.speedText].compactMap(\.self).joined(separator: " · ")
+        case let .paused(progress): "Paused at \(percent(progress))"
         case .failed: "The download failed. Click to try again."
         case .deleting: "Deleting…"
         case .ready, .needsDownload: isWarming ? "Warming up" : nil
         }
+    }
+
+    private func percent(_ progress: ModelDownloadState.Progress) -> String {
+        progress.fraction.formatted(.percent.precision(.fractionLength(0)))
     }
 
     private var statusStyle: AnyShapeStyle {

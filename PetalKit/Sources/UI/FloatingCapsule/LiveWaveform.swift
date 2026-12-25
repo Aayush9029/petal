@@ -1,6 +1,6 @@
 import SwiftUI
 
-public struct LiveWaveform: View {
+struct LiveWaveform: View {
     private let level: Double
     private let bars: Int
     private let rows: Int
@@ -11,43 +11,6 @@ public struct LiveWaveform: View {
     private let sampleInterval: Duration
 
     @State private var model: LiveWaveformModel
-
-    public init(
-        level: Double,
-        bars: Int = 13,
-        maxHalf: Int = 2,
-        tint: Color = .red
-    ) {
-        self.init(
-            level: level,
-            bars: bars,
-            rows: maxHalf * 2 + 1,
-            tint: tint,
-            metrics: .standard,
-            gain: 1,
-            responseExponent: 1,
-            sampleInterval: .milliseconds(52)
-        )
-    }
-
-    public init(
-        level: Double,
-        bars: Int,
-        rows: Int,
-        tint: Color,
-        sampleInterval: Duration = .milliseconds(52)
-    ) {
-        self.init(
-            level: level,
-            bars: bars,
-            rows: rows,
-            tint: tint,
-            metrics: .standard,
-            gain: 1,
-            responseExponent: 1,
-            sampleInterval: sampleInterval
-        )
-    }
 
     init(
         level: Double,
@@ -70,7 +33,7 @@ public struct LiveWaveform: View {
         _model = State(initialValue: LiveWaveformModel(sampleCount: bars))
     }
 
-    public var body: some View {
+    var body: some View {
         Canvas { context, size in
             WaveformCanvasRenderer.draw(
                 values: Array(model.samples.suffix(bars)),
@@ -96,14 +59,3 @@ public struct LiveWaveform: View {
         .accessibilityValue(level < 0.08 ? "Quiet" : "Active")
     }
 }
-
-#if DEBUG
-#Preview("Live Waveform") {
-    VStack(spacing: 16) {
-        LiveWaveform(level: 0.72)
-        LiveWaveform(level: 0.55, bars: 46, maxHalf: 5)
-    }
-    .padding()
-    .background(.black)
-}
-#endif
