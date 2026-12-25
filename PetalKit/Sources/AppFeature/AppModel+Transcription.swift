@@ -85,7 +85,7 @@ extension AppModel {
             let elapsed = now.timeIntervalSince(started)
             let route = cleanupRoutes.route(for: origin.historyEntry?.app)
             let cleanup = origin.requestsCleanup ? readyCleanupModel(for: route) : nil
-            let text = await refine(transcript, using: cleanup, prompt: route?.prompt, sessionID: sessionID)
+            let text = await refine(transcript, using: cleanup, prompt: route?.prompt, app: origin.historyEntry?.app, sessionID: sessionID)
 
             let hasSpeech = !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             let history = HistoryRecording(
@@ -172,7 +172,7 @@ extension AppModel {
                !transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 await soundClient.play(.refineStarted)
             }
-            let text = await refine(transcript, using: cleanup, prompt: route?.prompt, sessionID: sessionID)
+            let text = await refine(transcript, using: cleanup, prompt: route?.prompt, app: app, sessionID: sessionID)
             analyticsClient.track(.transcriptionCompleted(
                 modelID: model.rawValue, audioDurationSeconds: duration,
                 transcriptionMilliseconds: Int((elapsed * 1000).rounded()), cleanupMode: cleanup ?? .off
@@ -342,7 +342,7 @@ extension AppModel {
     }
 
     private func refine(
-        _ transcript: String, using cleanup: CleanupModel?, prompt: String?, sessionID: UUID
+        _ transcript: String, using cleanup: CleanupModel?, prompt: String?, app: FocusedApp?, sessionID: UUID
     ) async -> String {
         guard let cleanup, !transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return transcript }
         await showProcessingStage(.refining)
@@ -359,6 +359,7 @@ extension AppModel {
                 guard !FillerWords.isFillerOnly(transcript) else { return "" }
                 guard var configuration = cloudCleanup.configuration else { return transcript }
                 if let prompt { configuration.systemPrompt = prompt }
+                configuration.appName = app?.app.name
                 return try await cloudCleanupClient.clean(transcript, configuration).text
             }
         } catch {

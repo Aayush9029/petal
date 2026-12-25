@@ -21,7 +21,7 @@ extension HistoryFolderSuite {
             let input = try writeAudioFixture(durationSeconds: 20)
             defer {
                 try? FileManager.default.removeItem(at: input)
-                history.deleteAll()
+                await history.deleteAll()
             }
 
             var files: [URL] = []
@@ -47,7 +47,7 @@ extension HistoryFolderSuite {
             let input = try writeAudioFixture(durationSeconds: 2)
             defer {
                 try? FileManager.default.removeItem(at: input)
-                history.deleteAll()
+                await history.deleteAll()
             }
             let timestamp = Date()
             for text in ["first take", "second take"] {
@@ -57,7 +57,7 @@ extension HistoryFolderSuite {
             let first = try #require(entries.first { history.transcriptText($0.preferredTranscriptRelativePath) == "first take" })
             let second = try #require(entries.first { history.transcriptText($0.preferredTranscriptRelativePath) == "second take" })
             #expect(history.historyAudioURL(first.audioRelativePath) != nil)
-            history.deleteEntry(first.id)
+            await history.deleteEntry(first.id)
             #expect(entries.map(\.id) == [second.id])
             #expect(history.historyAudioURL(first.audioRelativePath) == nil)
             #expect(history.transcriptText(first.preferredTranscriptRelativePath) == nil)
@@ -70,7 +70,7 @@ extension HistoryFolderSuite {
             let input = try writeAudioFixture(durationSeconds: 2)
             defer {
                 try? FileManager.default.removeItem(at: input)
-                history.deleteAll()
+                await history.deleteAll()
             }
             $retentionMode.withLock { $0 = .audio }
             #expect(await history.save(recording(audioURL: input), [.verbatim("")], nil))
@@ -83,10 +83,10 @@ extension HistoryFolderSuite {
             $retentionMode.withLock { $0 = .both }
             await history.applyRetention()
             #expect(Set(entries.map(\.id)) == [first.id, second.id])
-            history.deleteEntry(first.id)
+            await history.deleteEntry(first.id)
             #expect(entries.map(\.id) == [second.id])
             #expect(history.historyAudioURL(second.audioRelativePath) == audio)
-            history.deleteEntry(second.id)
+            await history.deleteEntry(second.id)
             #expect(days.isEmpty)
             #expect(!FileManager.default.fileExists(atPath: audio.path))
         }
@@ -96,7 +96,7 @@ extension HistoryFolderSuite {
             let input = try writeAudioFixture(durationSeconds: 2)
             defer {
                 try? FileManager.default.removeItem(at: input)
-                history.deleteAll()
+                await history.deleteAll()
             }
             var recording = recording(audioURL: input)
             recording.app = FocusedApp(app: .mail)
@@ -119,7 +119,7 @@ extension HistoryFolderSuite {
         @Test
         func aSaveThatCannotFinishLeavesTheHistoryAndNoFiles() async throws {
             let unwritable = HistoryText(mode: String(repeating: "x", count: 300), text: "raw", pasteResult: "skipped")
-            defer { history.deleteAll() }
+            defer { await history.deleteAll() }
             $retentionMode.withLock { $0 = .transcripts }
             let recording = recording(audioURL: URL.temporaryDirectory)
             #expect(await history.save(recording, [.verbatim("first")], nil))
@@ -129,7 +129,7 @@ extension HistoryFolderSuite {
             #expect(entries == [saved])
             #expect(try storedFiles(in: "transcripts").count == 1)
 
-            history.deleteEntry(saved.id)
+            await history.deleteEntry(saved.id)
             #expect(await !history.save(recording, [.verbatim("late")], saved))
             #expect(days.isEmpty)
             #expect(try storedFiles(in: "transcripts").isEmpty)
@@ -137,7 +137,7 @@ extension HistoryFolderSuite {
 
         @Test
         func historyDoesNotCapEntriesWithinADay() async throws {
-            defer { history.deleteAll() }
+            defer { await history.deleteAll() }
             $retentionMode.withLock { $0 = .transcripts }
             let noon = try #require(Calendar.current.date(from: DateComponents(year: 2024, month: 6, day: 1, hour: 12)))
             for index in 0 ..< 250 {
@@ -147,6 +147,25 @@ extension HistoryFolderSuite {
 
             #expect(days.count == 1)
             #expect(days.first?.entries.count == 250)
+        }
+
+        @Test(.timeLimit(.minutes(1)))
+        func `playback stops when its recording is deleted anywhere in the app`() async throws {
+            let input = try writeAudioFixture(durationSeconds: 2)
+            defer {
+                try? FileManager.default.removeItem(at: input)
+                await history.deleteAll()
+            }
+            #expect(await history.save(recording(audioURL: input), [.verbatim("words")], nil))
+            let entry = try #require(entries.first)
+            let playback = HistoryPlaybackModel()
+            playback.playButtonTapped(entryID: entry.id, audioURL: try writeSilence())
+            #expect(playback.activeEntryID == entry.id)
+
+            await history.deleteMediaOnly()
+
+            while playback.activeEntryID != nil, !Task.isCancelled { await Task.yield() }
+            #expect(!playback.isPlaying(entry.id))
         }
 
         private func recording(audioURL: URL, timestamp: Date = Date()) -> HistoryRecording {
@@ -168,6 +187,15 @@ private extension HistoryText {
     static func verbatim(_ text: String) -> Self {
         Self(mode: "verbatim", text: text, pasteResult: "pasted")
     }
+}
+
+private func writeSilence() throws -> URL {
+    let url = FileManager.default.temporaryDirectory.appending(path: "history-silence-\(UUID().uuidString).wav")
+    let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1))
+    let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 441_000))
+    buffer.frameLength = buffer.frameCapacity
+    try AVAudioFile(forWriting: url, settings: format.settings).write(from: buffer)
+    return url
 }
 
 private func writeAudioFixture(durationSeconds: Double) throws -> URL {

@@ -132,7 +132,7 @@ public final class MenuBarContentViewModel {
     }
 
     public func startRecording() {
-        Task { await appModel.handleDeepLink(.start) }
+        Task { await appModel.startRecordingFromMenu() }
     }
 
     public func stopRecording() {

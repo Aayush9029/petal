@@ -52,6 +52,40 @@ func modelHandlesPauseAndResumeAcrossRetries() async {
 }
 
 @Test
+func `cancelling a paused download removes that model's partial files, before a retry starts`() async throws {
+    let transfer = AsyncGate()
+    let events = LockIsolated<[String]>([])
+    let paused = Task { @MainActor in
+        try? await ModelTransfer.speech.run(progress: { _ in }) { _ in
+            await transfer.wait()
+            events.withValue { $0.append("paused transfer ended") }
+        }
+    }
+    await transfer.waitUntilWaiting()
+
+    try await withDependencies {
+        $0.downloadClient.modelDirectoryURL = { _ in nil }
+        $0.downloadClient.downloadModel = { _, _ in throw DownloadClientFailure.paused }
+        $0.downloadClient.cancelDownload = { option in
+            ModelTransfer.speech.discard { events.withValue { $0.append("removed \(option?.rawValue ?? "nothing")") } }
+        }
+    } operation: { @MainActor in
+        let model = ModelDownloadModel()
+        await model.downloadModel(.whisperLargeV3Turbo)
+        #expect(model.state.is(\.paused))
+        model.cancelButtonTapped()
+        let retry = Task { @MainActor in
+            try await ModelTransfer.speech.run(progress: { _ in }) { _ in events.withValue { $0.append("retry") } }
+        }
+        await transfer.open()
+        try await retry.value
+    }
+    await paused.value
+
+    expectNoDifference(events.value, ["paused transfer ended", "removed whisper-large-v3-turbo", "retry"])
+}
+
+@Test
 func lateProgressAndCompletionFromACancelledDownloadCannotReplaceItsRetry() async {
     let first = AsyncGate()
     let retry = AsyncGate()
@@ -59,7 +93,7 @@ func lateProgressAndCompletionFromACancelledDownloadCannotReplaceItsRetry() asyn
 
     await withDependencies {
         $0.downloadClient.modelDirectoryURL = { _ in nil }
-        $0.downloadClient.cancelDownload = {}
+        $0.downloadClient.cancelDownload = { _ in }
         $0.downloadClient.downloadModel = { _, progress in
             if await attempts.next() == 1 {
                 await first.wait()

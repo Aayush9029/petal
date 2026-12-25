@@ -4,6 +4,7 @@ public enum AnalyticsEvent: Equatable, Sendable {
     public enum RecordingTrigger: String, Sendable {
         case shortcut
         case deepLink = "deep_link"
+        case menu
     }
 
     public enum RecordingOutcome: String, Sendable {

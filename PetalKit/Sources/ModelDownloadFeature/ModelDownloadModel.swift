@@ -60,7 +60,7 @@ public final class ModelDownloadModel {
     public func cancelButtonTapped() {
         guard state.isActive || state.isPaused else { return }
         attempt += 1
-        downloadClient.cancelDownload()
+        downloadClient.cancelDownload(downloadingModelOption)
         refreshInstalledModels()
         resetToIdle()
     }

@@ -603,6 +603,19 @@ struct CloudCleanupRuntimeTests {
         #expect(try Fixtures.body(transport.requests.value[0])["instructions"] == "Write the <transcript> for Mail as Alex Kim.")
     }
 
+    @Test(.dependencies { $0.systemContextClient.frontmostAppName = { "Finder" } })
+    func `a prompt names the app the words were recorded for, not the app in front`() async throws {
+        let transport = FakeTransport([(200, ["output": [["type": "message", "content": [["type": "output_text", "text": "Hi."]]]]])])
+        let runtime = CloudCleanupRuntime(send: transport.send)
+        var configuration = Fixtures.configuration(.openAI, model: "gpt-6-luna")
+        configuration.systemPrompt = "Write the <transcript> for {{app}}."
+        configuration.appName = "Slack"
+
+        _ = try await runtime.clean("hi", configuration: configuration)
+
+        #expect(try Fixtures.body(transport.requests.value[0])["instructions"] == "Write the <transcript> for Slack.")
+    }
+
     @Test(.dependencies {
         $0.systemContextClient.frontmostAppName = {
             Issue.record("Read the app name for a prompt without {{app}}")

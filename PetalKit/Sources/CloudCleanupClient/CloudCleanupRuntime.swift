@@ -17,10 +17,12 @@ struct CloudCleanupRuntime: Sendable {
         @Dependency(\.locale) var locale
         var screenshot = configuration.tools.contains(.screen) ? await context.screenshot() : nil
         let used = CloudCleanupPrompt.usedVariables(in: configuration.systemPrompt)
+        var appName = configuration.appName
+        if used.contains(.app), appName == nil { appName = await context.frontmostAppName() }
         let variables = CloudCleanupPrompt.variables(
             timeZone: timeZone,
             locale: locale,
-            appName: used.contains(.app) ? await context.frontmostAppName() : nil,
+            appName: appName,
             windowTitle: used.contains(.window) ? await context.frontmostWindowTitle() : nil,
             userName: used.contains(.name) || used.contains(.firstName) ? context.userFullName() : ""
         )

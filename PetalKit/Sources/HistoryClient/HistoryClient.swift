@@ -11,9 +11,9 @@ public struct HistoryClient: Sendable {
     public var save: @Sendable (
         _ recording: HistoryRecording, _ texts: [HistoryText], _ replacing: TranscriptHistoryEntry?
     ) async -> Bool = { _, _, _ in false }
-    public var deleteEntry: @MainActor @Sendable (UUID) -> Void
-    public var deleteMediaOnly: @MainActor @Sendable () -> Void
-    public var deleteAll: @MainActor @Sendable () -> Void
+    public var deleteEntry: @Sendable (UUID) async -> Void
+    public var deleteMediaOnly: @Sendable () async -> Void
+    public var deleteAll: @Sendable () async -> Void
     /// Makes the saved files and the index match the retention setting.
     public var applyRetention: @Sendable () async -> Void
     public var openHistoryFolder: @Sendable () -> Void
@@ -68,9 +68,9 @@ extension HistoryClient: DependencyKey {
         let runtime = HistoryRuntime()
         return Self(
             save: { await runtime.save($0, texts: $1, replacing: $2) },
-            deleteEntry: { runtime.deleteEntry(id: $0) },
-            deleteMediaOnly: { runtime.deleteMediaOnly() },
-            deleteAll: { runtime.deleteAll() },
+            deleteEntry: { await runtime.deleteEntry(id: $0) },
+            deleteMediaOnly: { await runtime.deleteMediaOnly() },
+            deleteAll: { await runtime.deleteAll() },
             applyRetention: { await runtime.applyRetention() },
             openHistoryFolder: { runtime.openHistoryFolder() },
             historyAudioURL: { runtime.existingArtifact(at: $0) },
@@ -94,8 +94,14 @@ public extension DependencyValues {
     }
 }
 
+@globalActor
+private actor HistoryIndex {
+    static let shared = HistoryIndex()
+}
+
 private struct HistoryRuntime: Sendable {
-    /// Sharing saves the file after it releases its lock, so only the main actor changes this value.
+    /// Sharing encodes and writes the whole file on the caller's thread after it releases its lock,
+    /// so one actor off the main thread makes every change.
     private let days = Shared(.transcriptHistoryDays)
     private let retentionMode = SharedReader(.historyRetentionMode)
     private let compressesAudio = SharedReader(.compressHistoryAudio)
@@ -165,7 +171,7 @@ private struct HistoryRuntime: Sendable {
         )
     }
 
-    @MainActor
+    @HistoryIndex
     private func commit(
         _ entry: TranscriptHistoryEntry, replacing replaced: TranscriptHistoryEntry?, retention: HistoryRetentionMode
     ) -> Bool {
@@ -187,7 +193,7 @@ private struct HistoryRuntime: Sendable {
         }
     }
 
-    @MainActor
+    @HistoryIndex
     func deleteEntry(id: UUID) {
         days.withLock { days in
             var artifacts: Set<String> = []
@@ -199,7 +205,7 @@ private struct HistoryRuntime: Sendable {
         }
     }
 
-    @MainActor
+    @HistoryIndex
     func deleteMediaOnly() {
         try? FileManager.default.removeItem(at: Self.historyMediaDirectoryURL)
         days.withLock { days in
@@ -211,7 +217,7 @@ private struct HistoryRuntime: Sendable {
         }
     }
 
-    @MainActor
+    @HistoryIndex
     func deleteAll() {
         try? FileManager.default.removeItem(at: PetalPaths.history)
         guard !days.wrappedValue.isEmpty else { return }
@@ -233,12 +239,14 @@ private struct HistoryRuntime: Sendable {
         let current = days.wrappedValue
         let kept = reconciled(current, retentionMode: retention)
         guard kept != current else { return }
-        let isApplied = await MainActor.run {
-            guard days.wrappedValue == current else { return false }
-            days.withLock { $0 = kept }
-            return true
-        }
-        if !isApplied { await applyRetention() }
+        if !(await replace(current, with: kept)) { await applyRetention() }
+    }
+
+    @HistoryIndex
+    private func replace(_ current: [TranscriptHistoryDay], with kept: [TranscriptHistoryDay]) -> Bool {
+        guard days.wrappedValue == current else { return false }
+        days.withLock { $0 = kept }
+        return true
     }
 
     func openHistoryFolder() {

@@ -107,11 +107,11 @@ public final class HistoryLibraryModel {
         return loaded
     }
 
-    public func deleteAllHistory() {
-        historyClient.deleteAll()
+    public func deleteAllHistory() async {
+        await historyClient.deleteAll()
     }
 
-    public func deleteMediaOnly() {
-        historyClient.deleteMediaOnly()
+    public func deleteMediaOnly() async {
+        await historyClient.deleteMediaOnly()
     }
 }

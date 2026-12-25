@@ -20,7 +20,7 @@ extension SystemContextClient: DependencyKey {
     public static var liveValue: Self {
         Self(
             frontmostAppName: {
-                await MainActor.run { NSWorkspace.shared.frontmostApplication?.localizedName }
+                await MainActor.run { NSRunningApplication.frontmostBesidesPetal?.localizedName }
             },
             focusedApp: {
                 let front = await MainActor.run { () -> (pid: pid_t, app: MacApp)? in
@@ -34,7 +34,7 @@ extension SystemContextClient: DependencyKey {
                 return FocusedApp(app: front.app, website: website)
             },
             frontmostWindowTitle: {
-                guard let pid = await MainActor.run(body: { NSWorkspace.shared.frontmostApplication?.processIdentifier }) else {
+                guard let pid = await MainActor.run(body: { NSRunningApplication.frontmostBesidesPetal?.processIdentifier }) else {
                     return nil
                 }
                 let window = AXUIElementCreateApplication(pid).element(for: kAXFocusedWindowAttribute)
@@ -79,5 +79,12 @@ public extension DependencyValues {
     var systemContextClient: SystemContextClient {
         get { self[SystemContextClient.self] }
         set { self[SystemContextClient.self] = newValue }
+    }
+}
+
+private extension NSRunningApplication {
+    /// Petal itself is in front while the user transcribes a recording again from Settings.
+    static var frontmostBesidesPetal: NSRunningApplication? {
+        NSWorkspace.shared.frontmostApplication.flatMap { $0 == .current ? nil : $0 }
     }
 }

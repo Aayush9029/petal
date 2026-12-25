@@ -174,8 +174,7 @@ public final class SettingsViewModel {
     public func cleanupModelTapped(_ model: CleanupModel) async {
         $cleanupModel.withLock { $0 = model }
         appModel.cleanupModelDidChange()
-        // Speech and cleanup model downloads share one aria2 session.
-        if model.isLocal, canStartDownload {
+        if model.isLocal {
             await cleanupDownload.downloadButtonTapped()
         }
     }
@@ -236,7 +235,7 @@ public final class SettingsViewModel {
     }
 
     public var canStartDownload: Bool {
-        !downloadModel.state.isActive && !downloadModel.state.isPaused && !cleanupDownload.state.isActive
+        !downloadModel.state.isActive && !downloadModel.state.isPaused
     }
 
     public func modelOptionTapped(_ option: ModelOption) async {

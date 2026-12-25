@@ -55,6 +55,15 @@ package final class ModelTransfer {
     package func pause() { stop(.paused, attempt: latest) }
     package func cancel() { stop(.cancelled, attempt: latest) }
 
+    /// Waits for the transfers before it, and the next transfer waits for it.
+    package func discard(_ remove: @escaping @Sendable () throws -> Void) {
+        let previous = Self.tail
+        Self.tail = Task {
+            _ = await previous?.result
+            try remove()
+        }
+    }
+
     private func stop(_ reason: DownloadClientFailure, attempt: LockIsolated<DownloadClientFailure?>?) {
         guard let attempt else { return }
         attempt.setValue(reason)

@@ -1,6 +1,7 @@
 import AVFAudio
 import CoreGraphics
 import Observation
+import Shared
 
 @MainActor
 @Observable
@@ -12,6 +13,7 @@ public final class HistoryPlaybackModel {
 
     @ObservationIgnored private var player: AVAudioPlayer?
     @ObservationIgnored private var progressTask: Task<Void, Never>?
+    @ObservationIgnored @SharedReader(.transcriptHistoryDays) private var transcriptHistoryDays: [TranscriptHistoryDay]
     @ObservationIgnored private var loadingWaveforms = Set<UUID>()
 
     public init() {}
@@ -93,12 +95,18 @@ public final class HistoryPlaybackModel {
         }
     }
 
+    /// A recording can be deleted from Settings, from the menu bar, or by a retention change.
+    private func isSaved(_ entryID: UUID) -> Bool {
+        transcriptHistoryDays.contains { $0.entries[id: entryID]?.audioRelativePath != nil }
+    }
+
     private func startProgressUpdates() {
         progressTask?.cancel()
         progressTask = Task { @MainActor [weak self] in
             let clock = ContinuousClock()
             while !Task.isCancelled {
-                guard let self, let player = self.player else { return }
+                guard let self, let player = self.player, let activeEntryID = self.activeEntryID else { return }
+                guard self.isSaved(activeEntryID) else { return self.historyEntryDeleted(activeEntryID) }
                 self.progress = player.duration > 0 ? player.currentTime / player.duration : 0
                 if !player.isPlaying {
                     self.isPlaying = false

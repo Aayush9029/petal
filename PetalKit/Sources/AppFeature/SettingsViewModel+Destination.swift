@@ -41,9 +41,9 @@ extension SettingsViewModel {
 
     public func alertButtonTapped(_ action: Alert?) async {
         switch action {
-        case .deleteAllHistory: history.deleteAllHistory()
+        case .deleteAllHistory: await history.deleteAllHistory()
         case .deleteCleanupModel: await cleanupDownload.deleteButtonTapped()
-        case .deleteHistoryMedia: history.deleteMediaOnly()
+        case .deleteHistoryMedia: await history.deleteMediaOnly()
         case let .deleteSpeechModel(option): await deleteDownloadedModel(option)
         case nil: break
         }

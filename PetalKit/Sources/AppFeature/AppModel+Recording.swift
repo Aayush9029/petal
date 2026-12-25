@@ -34,6 +34,20 @@ extension AppModel {
     private enum RecordingTrigger: Equatable {
         case shortcut(pressedAt: Date)
         case deepLink
+        case menu
+
+        var analyticsValue: AnalyticsEvent.RecordingTrigger {
+            switch self {
+            case .shortcut: .shortcut
+            case .deepLink: .deepLink
+            case .menu: .menu
+            }
+        }
+
+        var isShortcut: Bool {
+            if case .shortcut = self { return true }
+            return false
+        }
     }
 
     var isRecordingLifecycleBusy: Bool {
@@ -103,6 +117,10 @@ extension AppModel {
         await startRecording(.deepLink)
     }
 
+    func startRecordingFromMenu() async {
+        await startRecording(.menu)
+    }
+
     func stopRecordingFromDeepLink() async {
         guard canStopRecording else {
             logClient.debug("AppModel", "Deep link stop ignored: no active recording")
@@ -122,8 +140,8 @@ extension AppModel {
 
     private func startRecording(_ trigger: RecordingTrigger) async {
         guard !isRecordingLifecycleBusy else {
-            if trigger == .deepLink {
-                logClient.debug("AppModel", "Deep link start ignored: recording lifecycle busy")
+            if !trigger.isShortcut {
+                logClient.debug("AppModel", "Start ignored: recording lifecycle busy")
             }
             return
         }
@@ -131,7 +149,7 @@ extension AppModel {
         recordingTransition = .starting(nil)
         recordingShortcut = switch trigger {
         case let .shortcut(pressedAt): .pressed(pressedAt)
-        case .deepLink: .latched
+        case .deepLink, .menu: .latched
         }
         cancelCapsuleFollowUp()
         await prepareAndStartRecording(trigger, model: selectedModelOption)
@@ -148,21 +166,16 @@ extension AppModel {
     private func prepareAndStartRecording(_ trigger: RecordingTrigger, model: ModelOption?) async {
         do {
             guard let model else { throw AppTranscriptionError.pipelineUnavailable }
-            if trigger == .deepLink {
+            if !trigger.isShortcut {
                 guard await prepareDeepLinkModel(model) else { return }
                 await refreshPermissionStatusAsync()
             }
 
-            if !microphoneAuthorized, !(trigger == .deepLink && Self.isRunningUnattendedE2E) {
+            if !microphoneAuthorized, !(!trigger.isShortcut && Self.isRunningUnattendedE2E) {
                 await microphonePermissionButtonTapped()
                 guard microphoneAuthorized else {
-                    if trigger == .deepLink {
-                        logClient.debug("AppModel", "Deep link start aborted: microphone permission denied")
-                    } else {
-                        sessionState = .error("Microphone permission denied")
-                        menuTransientMessage = "Turn on microphone access"
-                        await showCapsuleError("Microphone denied")
-                    }
+                    sessionState = .error("Microphone permission denied")
+                    await showCapsuleError("Microphone denied")
                     return
                 }
             }
@@ -171,7 +184,7 @@ extension AppModel {
             let session = RecordingSession(id: uuid(), model: model)
             recordingSession = session
             await startPlaybackDuckingIfNeeded()
-            if trigger == .deepLink {
+            if !trigger.isShortcut {
                 try await startCaptureWithTimeout(session)
                 menuTransientMessage = nil
             } else {
@@ -182,9 +195,8 @@ extension AppModel {
             startKeyboardMonitor()
             startGPUKeepWarmIfNeeded(for: session.model)
             prepareCleanupModelIfNeeded()
-            recordRecordingStarted(trigger == .deepLink ? .deepLink : .shortcut)
-            let message = trigger == .deepLink ? "Recording started from deep link" : "Recording started"
-            logClient.debug("AppModel", message)
+            recordRecordingStarted(trigger.analyticsValue)
+            logClient.debug("AppModel", trigger == .deepLink ? "Recording started from deep link" : "Recording started")
             Task { await soundClient.play(.recordingStarted) }
             await showRecordingCapsule()
         } catch {

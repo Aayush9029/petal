@@ -32,7 +32,8 @@ public enum DownloadClientFailure: LocalizedError, Sendable, Equatable {
 public struct DownloadClient: Sendable {
     public var downloadModel: @MainActor @Sendable (ModelOption, @escaping @Sendable (ModelDownloadState.Progress) -> Void) async throws -> Void
     public var pauseDownload: @MainActor @Sendable () -> Void = {}
-    public var cancelDownload: @MainActor @Sendable () -> Void = {}
+    /// Stops the transfer and removes the partial files, also after a pause.
+    public var cancelDownload: @MainActor @Sendable (ModelOption?) -> Void = { _ in }
     public var modelDirectoryURL: @Sendable (ModelOption) -> URL? = { _ in nil }
     public var deleteModel: @Sendable (ModelOption) async throws -> Void
 
@@ -54,7 +55,16 @@ extension DownloadClient: DependencyKey {
                 }
             },
             pauseDownload: { ModelTransfer.speech.pause() },
-            cancelDownload: { ModelTransfer.speech.cancel() },
+            cancelDownload: { option in
+                ModelTransfer.speech.cancel()
+                guard let files = option.flatMap(SpeechModelFiles.init) else { return }
+                ModelTransfer.speech.discard {
+                    guard files.installedDirectory == nil,
+                          FileManager.default.fileExists(atPath: files.directory.path)
+                    else { return }
+                    try FileManager.default.removeItem(at: files.directory)
+                }
+            },
             modelDirectoryURL: { SpeechModelFiles($0)?.installedDirectory },
             deleteModel: { option in
                 guard let files = SpeechModelFiles(option) else { return }
