@@ -37,6 +37,7 @@ public final class CloudCleanupModel {
     @ObservationIgnored @Shared(.cloudModel(.openAI)) private var openAIModelID: CloudModel.ID
     @ObservationIgnored @Shared(.cloudModel(.anthropic)) private var anthropicModelID: CloudModel.ID
     @ObservationIgnored @Shared(.cloudModel(.openRouter)) private var openRouterModelID: CloudModel.ID
+    @ObservationIgnored @Shared(.cloudModel(.trustedRouter)) private var trustedRouterModelID: CloudModel.ID
     @ObservationIgnored @Shared(.cloudModel(.custom)) private var customModelID: CloudModel.ID
 
     public var apiKey: String = "" {
@@ -71,6 +72,7 @@ public final class CloudCleanupModel {
         case .openAI: $openAIModelID
         case .anthropic: $anthropicModelID
         case .openRouter: $openRouterModelID
+        case .trustedRouter: $trustedRouterModelID
         case .custom: $customModelID
         }
     }
@@ -196,7 +198,7 @@ public final class CloudCleanupModel {
         let key = apiKey.trimmed
         guard !key.isEmpty || !provider.requiresAPIKey else { return }
         if provider != .custom, let owner = CloudProvider.owner(ofAPIKey: key), owner != provider {
-            verification = .failed("This is an \(owner.displayName) key. Choose \(owner.displayName) above, or paste an \(provider.displayName) key.")
+            verification = .failed("This is \(owner.keyDescription). Choose \(owner.displayName) above, or paste \(provider.keyDescription).")
             return
         }
 
@@ -275,7 +277,7 @@ public final class CloudCleanupModel {
             modelLists[provider] = .failed("Enter a server URL to see its models.")
             return
         }
-        if provider != .openRouter, provider.requiresAPIKey, connection.apiKey.isEmpty {
+        if !provider.hasPublicModelList, provider.requiresAPIKey, connection.apiKey.isEmpty {
             modelLists[provider] = .failed("Verify your API key to see every model.")
             return
         }
@@ -326,6 +328,10 @@ public final class CloudCleanupModel {
 extension CloudProvider {
     var keychainAccount: KeychainClient.Account {
         KeychainClient.Account(rawValue: "cloud-api-key-\(rawValue)")
+    }
+
+    fileprivate var keyDescription: String {
+        "\(self == .trustedRouter ? "a" : "an") \(displayName) key"
     }
 }
 

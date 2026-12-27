@@ -35,7 +35,7 @@ public enum CleanupModel: String, CaseIterable, Identifiable, Sendable, Codable 
         case .off: nil
         case .appleIntelligence: "Rewrites with your own instructions."
         case .petalW1: "Condenses rambles and repeats, keeps your voice."
-        case .cloud: "OpenAI, Anthropic, or OpenRouter with your own key."
+        case .cloud: "OpenAI, Anthropic, OpenRouter, or TrustedRouter with your own key."
         }
     }
 

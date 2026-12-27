@@ -86,6 +86,8 @@ struct CloudCleanupModelTests {
         (CloudProvider.openAI, "sk-ant-api03-abc", "This is an Anthropic key. Choose Anthropic above, or paste an OpenAI key."),
         (.anthropic, "sk-or-v1-abc", "This is an OpenRouter key. Choose OpenRouter above, or paste an Anthropic key."),
         (.openRouter, "sk-proj-abc", "This is an OpenAI key. Choose OpenAI above, or paste an OpenRouter key."),
+        (.openAI, "sk-tr-v1-abc", "This is a TrustedRouter key. Choose TrustedRouter above, or paste an OpenAI key."),
+        (.trustedRouter, "sk-or-v1-abc", "This is an OpenRouter key. Choose OpenRouter above, or paste a TrustedRouter key."),
     ])
     func `a key for another provider fails before any request`(provider: CloudProvider, key: String, message: String) async {
         let model = CloudCleanupModel()
@@ -214,6 +216,16 @@ struct CloudCleanupModelTests {
             model.modelSelected("my-org/fine-tune")
             #expect(model.selectedModel == CloudModel(id: "my-org/fine-tune"))
         }
+    }
+
+    @Test(.dependencies {
+        $0.cloudCleanupClient.availableModels = { _ in [CloudModel(id: "z-ai/glm-5.3", name: "Z.ai: GLM 5.3")] }
+    })
+    func `the public TrustedRouter model list loads before a key is saved`() async {
+        let model = CloudCleanupModel()
+        model.providerTapped(.trustedRouter)
+        await model.modelPickerOpened()
+        expectNoDifference(model.modelList, .loaded([CloudModel(id: "z-ai/glm-5.3", name: "Z.ai: GLM 5.3")]))
     }
 
     @Test

@@ -3,6 +3,7 @@ import Shared
 
 struct ChatCompletionsAPI: CloudChatAPI {
     static let openRouterEndpoint = URL(string: "https://openrouter.ai/api/v1/chat/completions")!
+    static let trustedRouterEndpoint = URL(string: "https://api.trustedrouter.com/v1/chat/completions")!
 
     var configuration: CloudCleanupConfiguration
     var messages: [JSONValue]
@@ -28,6 +29,7 @@ struct ChatCompletionsAPI: CloudChatAPI {
     }
 
     var isOpenRouter: Bool { configuration.connection.provider == .openRouter }
+    var isTrustedRouter: Bool { configuration.connection.provider == .trustedRouter }
 
     static func openRouterReasoning(for model: CloudModel.ID) -> JSONValue {
         let id = model.rawValue.lowercased()
@@ -38,6 +40,11 @@ struct ChatCompletionsAPI: CloudChatAPI {
             return ["enabled": false]
         }
         return ["effort": "low", "exclude": true]
+    }
+
+    // Accepted efforts differ by model. The suggested models all accept "low"; others keep their default.
+    static func trustedRouterReasoningEffort(for model: CloudModel.ID) -> JSONValue? {
+        CloudProvider.trustedRouter.suggestedModels[id: model] == nil ? nil : "low"
     }
 
     var tools: [JSONValue] {
@@ -54,13 +61,18 @@ struct ChatCompletionsAPI: CloudChatAPI {
         if isOpenRouter, configuration.tools.contains(.webSearch) {
             tools.append(["type": "openrouter:web_search", "parameters": ["max_results": 5]])
         }
+        if isTrustedRouter, configuration.tools.contains(.webSearch) {
+            tools.append(["type": "web_search"])
+        }
         return tools
     }
 
     func endpoint() throws -> URL {
-        isOpenRouter
-            ? Self.openRouterEndpoint
-            : try configuration.connection.customBaseURL().appending(path: "chat/completions")
+        switch configuration.connection.provider {
+        case .openRouter: Self.openRouterEndpoint
+        case .trustedRouter: Self.trustedRouterEndpoint
+        case .openAI, .anthropic, .custom: try configuration.connection.customBaseURL().appending(path: "chat/completions")
+        }
     }
 
     func request() throws -> URLRequest {
@@ -73,6 +85,11 @@ struct ChatCompletionsAPI: CloudChatAPI {
         var headers = configuration.connection.authenticationHeaders
         if isOpenRouter {
             body["reasoning"] = Self.openRouterReasoning(for: configuration.model)
+            headers["HTTP-Referer"] = "https://github.com/Aayush9029/petal"
+            headers["X-Title"] = "Petal"
+        }
+        if isTrustedRouter {
+            body["reasoning_effort"] = Self.trustedRouterReasoningEffort(for: configuration.model)
             headers["HTTP-Referer"] = "https://github.com/Aayush9029/petal"
             headers["X-Title"] = "Petal"
         }

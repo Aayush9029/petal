@@ -38,7 +38,7 @@
 
 ## Cloud Models
 
-You can also clean up dictation with your own OpenAI, Anthropic, OpenRouter, or OpenAI-compatible server (such as Ollama or LM Studio) in **Settings > Intelligence**, with optional per-app routes in **Settings > Router**. Keys stay in your macOS Keychain.
+You can also clean up dictation with your own OpenAI, Anthropic, OpenRouter, [TrustedRouter](https://trustedrouter.com/?utm_source=petal), or OpenAI-compatible server (such as Ollama or LM Studio) in **Settings > Intelligence**, with optional per-app routes in **Settings > Router**. Keys stay in your macOS Keychain.
 
 ## Command Line
 

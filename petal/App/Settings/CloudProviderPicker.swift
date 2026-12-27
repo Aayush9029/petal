@@ -17,6 +17,7 @@ struct CloudProviderPicker: View {
                             Text(provider.displayName)
                                 .font(.caption.weight(.semibold))
                                 .lineLimit(1)
+                                .minimumScaleFactor(0.8)
                         }
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 6)

@@ -92,7 +92,7 @@ struct CloudCleanupRuntime: Sendable {
         switch configuration.connection.provider {
         case .openAI: OpenAIResponsesAPI(configuration: configuration, system: system, transcript: transcript, screenshot: screenshot)
         case .anthropic: AnthropicMessagesAPI(configuration: configuration, system: system, transcript: transcript, screenshot: screenshot)
-        case .openRouter, .custom: ChatCompletionsAPI(configuration: configuration, system: system, transcript: transcript, screenshot: screenshot)
+        case .openRouter, .trustedRouter, .custom: ChatCompletionsAPI(configuration: configuration, system: system, transcript: transcript, screenshot: screenshot)
         }
     }
 

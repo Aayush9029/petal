@@ -8,6 +8,10 @@ enum CloudModelCatalog {
             try connection.requireAPIKey()
             // The model list is public, so only this endpoint proves the key.
             return try get(URL(string: "https://openrouter.ai/api/v1/key")!, connection: connection)
+        case .trustedRouter:
+            try connection.requireAPIKey()
+            // Public model list here too.
+            return try get(URL(string: "https://api.trustedrouter.com/v1/key")!, connection: connection)
         case .openAI, .anthropic, .custom:
             return try listRequest(for: connection)
         }
@@ -23,6 +27,8 @@ enum CloudModelCatalog {
             return try get(URL(string: "https://api.anthropic.com/v1/models?limit=1000")!, connection: connection)
         case .openRouter:
             return try get(URL(string: "https://openrouter.ai/api/v1/models")!, connection: connection)
+        case .trustedRouter:
+            return try get(URL(string: "https://api.trustedrouter.com/v1/models")!, connection: connection)
         case .custom:
             return try get(connection.customBaseURL().appending(path: "models"), connection: connection)
         }
@@ -38,7 +44,7 @@ enum CloudModelCatalog {
                 .compactMap { model(id: $0["id"]) }
         case .anthropic:
             entries.compactMap { model(id: $0["id"], name: $0["display_name"]) }
-        case .openRouter:
+        case .openRouter, .trustedRouter:
             entries
                 .filter { $0["architecture"]?["output_modalities"]?.arrayValue?.contains("text") ?? true }
                 .filter { !($0["id"]?.stringValue ?? "").hasSuffix(":batch") }

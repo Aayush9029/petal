@@ -26,6 +26,7 @@ struct CloudCleanupIntegrationTests {
             case .openAI: "OPENAI_API_KEY"
             case .anthropic: "ANTHROPIC_API_KEY"
             case .openRouter: "OPENROUTER_API_KEY"
+            case .trustedRouter: "TRUSTEDROUTER_API_KEY"
             case .custom: "PETAL_CUSTOM_API_KEY"
             }
             return ProcessInfo.processInfo.environment[name]
@@ -48,6 +49,7 @@ struct CloudCleanupIntegrationTests {
         Target(provider: .anthropic, model: "claude-haiku-4-5"),
         Target(provider: .openRouter, model: "openai/gpt-6-luna"),
         Target(provider: .openRouter, model: "anthropic/claude-sonnet-5.5"),
+        Target(provider: .trustedRouter, model: "openai/gpt-6-luna"),
     ].filter { $0.apiKey != nil }
 
     let runtime = CloudCleanupRuntime(send: { try await URLSession.shared.data(for: $0) })

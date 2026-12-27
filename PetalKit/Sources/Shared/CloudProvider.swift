@@ -8,6 +8,7 @@ public enum CloudProvider: String, CaseIterable, Identifiable, Sendable, Codable
     case openAI = "openai"
     case anthropic
     case openRouter = "openrouter"
+    case trustedRouter = "trustedrouter"
     case custom
 
     public var id: String { rawValue }
@@ -17,6 +18,7 @@ public enum CloudProvider: String, CaseIterable, Identifiable, Sendable, Codable
         case .openAI: "OpenAI"
         case .anthropic: "Anthropic"
         case .openRouter: "OpenRouter"
+        case .trustedRouter: "TrustedRouter"
         case .custom: "Custom Server"
         }
     }
@@ -40,7 +42,7 @@ public enum CloudProvider: String, CaseIterable, Identifiable, Sendable, Codable
                 CloudModel(id: "claude-haiku-4-5", name: "Claude Haiku 4.5", note: "Fastest"),
                 CloudModel(id: "claude-fable-5-1", name: "Claude Fable 5.1", note: "Most capable"),
             ]
-        case .openRouter:
+        case .openRouter, .trustedRouter:
             [
                 CloudModel(id: "openai/gpt-6-luna", name: "OpenAI: GPT-6 Luna", note: "Fast"),
                 CloudModel(id: "anthropic/claude-sonnet-5.5", name: "Anthropic: Claude Sonnet 5.5", note: "Balanced"),
@@ -58,6 +60,7 @@ public enum CloudProvider: String, CaseIterable, Identifiable, Sendable, Codable
         case .openAI: URL(string: "https://platform.openai.com/api-keys")
         case .anthropic: URL(string: "https://platform.claude.com/settings/keys")
         case .openRouter: URL(string: "https://openrouter.ai/settings/keys")
+        case .trustedRouter: URL(string: "https://trustedrouter.com/console/api-keys?utm_source=petal")
         case .custom: nil
         }
     }
@@ -67,15 +70,19 @@ public enum CloudProvider: String, CaseIterable, Identifiable, Sendable, Codable
         case .openAI: "sk-proj-…"
         case .anthropic: "sk-ant-…"
         case .openRouter: "sk-or-…"
+        case .trustedRouter: "sk-tr-…"
         case .custom: "Optional"
         }
     }
 
     public var requiresAPIKey: Bool { self != .custom }
 
+    public var hasPublicModelList: Bool { self == .openRouter || self == .trustedRouter }
+
     public static func owner(ofAPIKey key: String) -> Self? {
         if key.hasPrefix("sk-ant-") { return .anthropic }
         if key.hasPrefix("sk-or-") { return .openRouter }
+        if key.hasPrefix("sk-tr-") { return .trustedRouter }
         if key.hasPrefix("sk-") { return .openAI }
         return nil
     }

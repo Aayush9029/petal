@@ -38,7 +38,7 @@ PETAL_RUN_E2E=1 ./scripts/phase-gate.sh
 Cloud cleanup has live tests against the real provider APIs. They run only when you opt in, and each run costs a few cents:
 
 ```sh
-PETAL_CLOUD_TESTS=1 OPENAI_API_KEY=… ANTHROPIC_API_KEY=… OPENROUTER_API_KEY=… \
+PETAL_CLOUD_TESTS=1 OPENAI_API_KEY=… ANTHROPIC_API_KEY=… OPENROUTER_API_KEY=… TRUSTEDROUTER_API_KEY=… \
   swift test --package-path PetalKit --filter CloudCleanupIntegrationTests
 ```
 

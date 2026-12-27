@@ -152,6 +152,57 @@ struct CloudCleanupRequestTests {
     }
 
     @Test
+    func trustedRouterRequestUsesItsOwnHostSearchToolAndReasoningEffort() throws {
+        let configuration = Fixtures.configuration(.trustedRouter, model: "anthropic/claude-sonnet-5.5", tools: [.webSearch])
+        let request = try ChatCompletionsAPI(configuration: configuration, system: "System.", transcript: "um hi").request()
+
+        #expect(request.url?.absoluteString == "https://api.trustedrouter.com/v1/chat/completions")
+        #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer sk-test")
+        #expect(request.value(forHTTPHeaderField: "X-Title") == "Petal")
+        #expect(request.value(forHTTPHeaderField: "HTTP-Referer") == "https://github.com/Aayush9029/petal")
+        expectNoDifference(try Fixtures.body(request), [
+            "model": "anthropic/claude-sonnet-5.5",
+            "stream": false,
+            "messages": [
+                ["role": "system", "content": "System."],
+                ["role": "user", "content": "<transcript>\num hi\n</transcript>"],
+            ],
+            "reasoning_effort": "low",
+            "tools": [["type": "web_search"]],
+        ])
+
+        let other = try Fixtures.body(ChatCompletionsAPI(
+            configuration: Fixtures.configuration(.trustedRouter, model: "trustedrouter/auto"),
+            system: "System.",
+            transcript: "hi"
+        ).request())
+        #expect(other["reasoning_effort"] == nil)
+        #expect(other["reasoning"] == nil)
+    }
+
+    @Test
+    func trustedRouterListsModelsWithoutAKeyAndChecksKeysSeparately() throws {
+        expectNoDifference(CloudModelCatalog.models(
+            from: ["data": [
+                ["id": "z-ai/glm-5.3", "name": "Z.ai: GLM 5.3", "architecture": ["output_modalities": ["text"]]],
+                ["id": "google/gemini-3.8-flash-tts", "name": "Google: Gemini 3.8 Flash TTS", "architecture": ["output_modalities": ["speech"]]],
+            ]],
+            provider: .trustedRouter
+        ), [CloudModel(id: "z-ai/glm-5.3", name: "Z.ai: GLM 5.3")])
+
+        let anonymous = CloudConnection(provider: .trustedRouter)
+        let list = try CloudModelCatalog.listRequest(for: anonymous)
+        #expect(list.url?.absoluteString == "https://api.trustedrouter.com/v1/models")
+        #expect(list.value(forHTTPHeaderField: "Authorization") == nil)
+        #expect(throws: CloudCleanupError.missingAPIKey(.trustedRouter)) {
+            try CloudModelCatalog.keyCheckRequest(for: anonymous)
+        }
+        let check = try CloudModelCatalog.keyCheckRequest(for: CloudConnection(provider: .trustedRouter, apiKey: "sk-tr-test"))
+        #expect(check.url?.absoluteString == "https://api.trustedrouter.com/v1/key")
+        #expect(check.value(forHTTPHeaderField: "Authorization") == "Bearer sk-tr-test")
+    }
+
+    @Test
     func customServerNormalizesURLSkipsUnsupportedOptionsAndRejectsMissingKeyOrURL() throws {
         var configuration = Fixtures.configuration(.custom, model: "llama3.2", tools: [.dateTime, .webSearch])
         configuration.connection = CloudConnection(provider: .custom, baseURL: "localhost:11434/v1/")

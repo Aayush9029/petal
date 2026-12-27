@@ -33,7 +33,7 @@ public struct CloudConnection: Equatable, Sendable {
         switch provider {
         case .anthropic:
             ["x-api-key": apiKey, "anthropic-version": "2023-06-01"]
-        case .openAI, .openRouter, .custom:
+        case .openAI, .openRouter, .trustedRouter, .custom:
             apiKey.isEmpty ? [:] : ["Authorization": "Bearer \(apiKey)"]
         }
     }
