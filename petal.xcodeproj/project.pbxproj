@@ -491,7 +491,7 @@
 			repositoryURL = "https://github.com/sparkle-project/Sparkle";
 			requirement = {
 				kind = upToNextMajorVersion;
-				minimumVersion = 2.10.1;
+				minimumVersion = 2.11.1;
 			};
 		};
 		A10000030000000000000009 /* XCRemoteSwiftPackageReference "swift-navigation" */ = {
@@ -499,7 +499,7 @@
 			repositoryURL = "https://github.com/pointfreeco/swift-navigation";
 			requirement = {
 				kind = upToNextMajorVersion;
-				minimumVersion = 2.8.0;
+				minimumVersion = 2.11.2;
 			};
 		};
 /* End XCRemoteSwiftPackageReference section */
