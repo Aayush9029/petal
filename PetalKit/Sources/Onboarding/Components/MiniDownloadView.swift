@@ -29,7 +29,7 @@ public struct MiniDownloadView: View {
     private var progressContent: some View {
         VStack {
             ZStack {
-                if let icon = model.selectedModelOption?.provider.icon {
+                if let icon = model.selectedModelOption?.icon {
                     icon
                         .resizable()
                         .aspectRatio(contentMode: .fill)

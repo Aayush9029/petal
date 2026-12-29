@@ -2,6 +2,12 @@ import Assets
 import Shared
 import SwiftUI
 
+public extension ModelOption {
+    var icon: Image {
+        self == .telegramTinyASRLatin ? .telegramLatin : provider.icon
+    }
+}
+
 public extension ModelProvider {
     var icon: Image {
         switch self {

@@ -10,6 +10,7 @@ public extension Image {
     static let nvidia = Image("nvidia", bundle: .module)
     static let cohere = Image("cohere", bundle: .module)
     static let telegram = Image("telegram", bundle: .module)
+    static let telegramLatin = Image("telegramLatin", bundle: .module)
     static let swiftLogo = Image("swift", bundle: .module)
     static let appleIntelligence = Image("appleIntelligence", bundle: .module)
     static let settingsWallpaper = Image("settingsWallpaper", bundle: .module)

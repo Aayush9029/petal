@@ -9,7 +9,7 @@ Choose a pack in **Settings > Models**. Both handle English. Each pack downloads
 
 The two downloads use [Telegram's quantized checkpoints](https://huggingface.co/TelegramMessenger/TinyASR) on Apple silicon with Metal 4 and macOS 26 or later. On earlier supported versions of macOS, Petal offers the first pack using the [Core ML conversion](https://huggingface.co/bitsbyteslab/TinyASR-CoreML) (about 93 MB). Petal hides unsupported options.
 
-Set **Settings > Recording > Spoken Language** when the recording differs from your Mac's language. With Automatic, TinyASR follows the first supported language in your Mac's preferred list and falls back to English. It does not identify the language from the audio.
+After you download a pack and select it for dictation or files, you can change **Settings > Recording > Spoken Language**. With Automatic, TinyASR follows the first supported language in your Mac’s preferred list and falls back to English. It does not identify the language from the audio. If you use separate models for dictation and files, a model that doesn’t support your language choice uses its automatic setting.
 
 ## Using the engine in another Swift app
 

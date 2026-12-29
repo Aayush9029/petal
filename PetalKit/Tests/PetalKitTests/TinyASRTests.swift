@@ -21,6 +21,10 @@ struct TinyASRTests {
         #expect(SpokenLanguage.tinyASRLanguage(chosen: nil, preferredLanguages: ["de-DE"]) == .english)
         #expect(SpokenLanguage.tinyASRLanguage(chosen: nil, preferredLanguages: ["uk-UA"]) == .ukrainian)
         let latin = ModelOption.telegramTinyASRLatin
+        let preferred = ["de-AT", "pt-BR", "uk-UA"]
+        #expect(model.preferredSpokenLanguage(preferred) == .ukrainian)
+        #expect(latin.preferredSpokenLanguage(preferred) == .portuguese)
+        #expect(latin.preferredSpokenLanguage(["de-AT"]) == .english)
         #expect(latin.spokenLanguages == [.english, .spanish, .italian, .portuguese])
         #expect(latin.isSupportedOnCurrentDevice == TinyASRPack.supportsMetal)
         #expect(SpokenLanguage.tinyASRLanguage(chosen: .italian, pack: .enEsItPt) == .italian)

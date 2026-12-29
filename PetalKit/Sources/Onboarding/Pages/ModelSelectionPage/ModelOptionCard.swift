@@ -19,7 +19,7 @@ struct ModelOptionCard: View {
         HStack(spacing: 10) {
             Button(action: onSelect) {
                 HStack(spacing: 12) {
-                    option.provider.icon
+                    option.icon
                         .resizable()
                         .scaledToFill()
                         .frame(width: 36, height: 36)

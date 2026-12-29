@@ -189,12 +189,8 @@ struct ModelSelectorCard: View {
         }
     }
 
-    private var icon: Image {
-        option.provider.icon
-    }
-
     private var iconView: some View {
-        icon
+        option.icon
             .resizable()
             .aspectRatio(contentMode: .fit)
             .frame(width: 34, height: 34)

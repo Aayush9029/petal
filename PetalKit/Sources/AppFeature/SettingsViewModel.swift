@@ -312,14 +312,34 @@ public final class SettingsViewModel {
         return language
     }
 
+    private var spokenLanguageModels: [ModelOption] {
+        [dictationModel, fileTranscriptionModel].compactMap { $0 }.filter {
+            $0.supportsSpokenLanguageChoice && downloadModel.isModelDownloaded($0)
+        }
+    }
+
     public var spokenLanguageOptions: [SpokenLanguage] {
-        let models = [dictationModel, fileTranscriptionModel].compactMap { $0 }.filter(\.supportsSpokenLanguageChoice)
-        let available = Set((models.isEmpty ? downloadedModelOptions : models).flatMap(\.spokenLanguages))
+        let available = Set(spokenLanguageModels.flatMap(\.spokenLanguages))
         return SpokenLanguage.allCases.filter(available.contains)
     }
 
     public var offersSpokenLanguageChoice: Bool {
-        downloadedModelOptions.contains(where: \.supportsSpokenLanguageChoice)
+        !spokenLanguageModels.isEmpty
+    }
+
+    public var spokenLanguageDescription: String {
+        let models = spokenLanguageModels
+        let followsSystem = models.filter { $0.provider == .telegram || $0.provider == .cohere }
+        if followsSystem.isEmpty {
+            return "Automatic detects the language from your audio."
+        }
+        if let system = followsSystem.first, let detector = models.first(where: { !followsSystem.contains($0) }) {
+            return "On Automatic, \(system.descriptor.shortName) follows your Mac’s language settings. \(detector.descriptor.shortName) detects the language from audio."
+        }
+        if let model = followsSystem.first, followsSystem.count == 1 {
+            return "Automatic uses \(model.preferredSpokenLanguage().name) based on your Mac’s language settings."
+        }
+        return "Automatic uses the first language each model supports in your Mac’s language settings."
     }
 
     public func spokenLanguagePicked(_ language: SpokenLanguage?) {

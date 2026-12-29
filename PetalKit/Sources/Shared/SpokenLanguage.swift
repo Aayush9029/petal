@@ -101,7 +101,7 @@ extension SpokenLanguage {
         preferred(chosen, languages: preferredLanguages, supported: cohereLanguages)
     }
 
-    private static func preferred(_ chosen: Self?, languages: [String], supported: Set<Self>) -> Self {
+    fileprivate static func preferred(_ chosen: Self?, languages: [String], supported: Set<Self>) -> Self {
         if let chosen, supported.contains(chosen) { return chosen }
         for identifier in languages {
             guard let code = Locale(identifier: identifier).language.languageCode?.identifier,
@@ -115,6 +115,10 @@ extension SpokenLanguage {
 }
 
 extension ModelOption {
+    package func preferredSpokenLanguage(_ languages: [String] = Locale.preferredLanguages) -> SpokenLanguage {
+        SpokenLanguage.preferred(nil, languages: languages, supported: Set(spokenLanguages))
+    }
+
     public var spokenLanguages: [SpokenLanguage] {
         switch self {
         case .telegramTinyASR: TinyASRPack.recommended.languages.compactMap(SpokenLanguage.init(rawValue:))

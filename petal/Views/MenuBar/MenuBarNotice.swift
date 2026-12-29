@@ -63,7 +63,7 @@ private struct MenuBarDownload: View {
             if showsVerb {
                 Text(verb).foregroundStyle(.secondary)
             }
-            download.model.provider.icon
+            download.model.icon
                 .resizable()
                 .scaledToFit()
                 .frame(width: 16, height: 16)

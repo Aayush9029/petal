@@ -53,7 +53,7 @@ public extension SharedKey where Self == AppStorageKey<String>.Default {
         Self[.appStorage("file_transcription_model_id"), default: ""]
     }
 
-    /// A `SpokenLanguage` code. Empty means the model detects the language.
+    /// Empty uses the model’s default, which can follow the Mac’s preferred languages.
     static var spokenLanguageCode: Self {
         Self[.appStorage("spoken_language_code"), default: ""]
     }

@@ -207,7 +207,7 @@ struct HistoryRecordingCard: View {
     }
 
     private var modelIcon: some View {
-        ModelOption.from(modelID: entry.modelID).provider.icon
+        ModelOption.from(modelID: entry.modelID).icon
             .resizable()
             .scaledToFill()
             .frame(width: 26, height: 26)

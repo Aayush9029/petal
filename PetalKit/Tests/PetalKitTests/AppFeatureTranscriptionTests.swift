@@ -27,6 +27,23 @@ import TranscriptionClient
 struct AppFeatureTranscriptionTests {
     @Test(.dependencies {
         $0.defaultAppStorage = .inMemory
+        $0.downloadClient.modelDirectoryURL = { _ in nil }
+    })
+    func `Telegram models are visible before download but language choices wait for installation`() {
+        let model = makeModel()
+        let settings = SettingsViewModel(appModel: model)
+        let telegram = settings.visibleModelOptions.filter { $0.provider == .telegram }
+        #expect(telegram == ModelOption.allCases.filter { $0.provider == .telegram })
+        for option in telegram {
+            model.modelDownloadViewModel.$selectedModelID.withLock { $0 = option.rawValue }
+            #expect(settings.downloadState(for: option) == .needsDownload)
+            #expect(!settings.offersSpokenLanguageChoice)
+            #expect(settings.spokenLanguageOptions.isEmpty)
+        }
+    }
+
+    @Test(.dependencies {
+        $0.defaultAppStorage = .inMemory
         $0.downloadClient.modelDirectoryURL = { $0.provider == .telegram ? URL.temporaryDirectory : nil }
     })
     func `language choices follow the active dictation and file models`() {
@@ -35,6 +52,8 @@ struct AppFeatureTranscriptionTests {
         model.modelDownloadViewModel.$selectedModelID.withLock { $0 = ModelOption.telegramTinyASR.rawValue }
         let settings = SettingsViewModel(appModel: model)
         #expect(settings.offersSpokenLanguageChoice)
+        #expect(settings.spokenLanguage == nil)
+        #expect(settings.spokenLanguageDescription.contains(ModelOption.telegramTinyASR.preferredSpokenLanguage().name))
         #expect(Set(settings.spokenLanguageOptions) == [.english, .russian, .ukrainian])
         settings.spokenLanguagePicked(.ukrainian)
         #expect(settings.spokenLanguage == .ukrainian)
@@ -46,6 +65,14 @@ struct AppFeatureTranscriptionTests {
         #expect(settings.spokenLanguage == nil)
         model.modelDownloadViewModel.$selectedModelID.withLock { $0 = ModelOption.telegramTinyASRLatin.rawValue }
         #expect(settings.spokenLanguage == .portuguese)
+        settings.spokenLanguagePicked(nil)
+        #expect(settings.spokenLanguage == nil)
+        #expect(settings.spokenLanguageDescription.contains(ModelOption.telegramTinyASRLatin.preferredSpokenLanguage().name))
+        model.modelDownloadViewModel.$selectedModelID.withLock { $0 = ModelOption.parakeetTDTCTC110M.rawValue }
+        #expect(!settings.offersSpokenLanguageChoice)
+        settings.fileTranscriptionModel = .telegramTinyASRLatin
+        #expect(settings.offersSpokenLanguageChoice)
+        #expect(Set(settings.spokenLanguageOptions) == [.english, .spanish, .italian, .portuguese])
     }
 
     @Test

@@ -32,7 +32,7 @@ struct RecordingPane: View {
 
                     SettingsControlRow(
                         title: "Spoken Language",
-                        description: "On Automatic, TinyASR and Cohere use the first Mac language they support. Qwen3 ASR and Whisper detect the language.",
+                        description: viewModel.spokenLanguageDescription,
                         symbol: "character.bubble",
                         tint: .blue
                     ) {
