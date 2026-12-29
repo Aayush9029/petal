@@ -1,10 +1,12 @@
 import FluidAudio
 import Foundation
 import Shared
+import TinyASR
 import VoxtralCore
 
 package enum SpeechModelFiles: Sendable {
     case cohereNano(HubRepository)
+    case tinyASR(TinyASRPack)
     case cohere(CohereModelArtifacts)
     case qwen(HubRepository, revision: String = "main", subfolder: String? = nil)
     case voxtral(HubRepository)
@@ -18,6 +20,8 @@ package enum SpeechModelFiles: Sendable {
         case .appleSpeech:
             return nil
         case .cohereTranscribe2Nano: self = .cohereNano(repository)
+        case .telegramTinyASR: self = .tinyASR(.recommended)
+        case .telegramTinyASRLatin: self = .tinyASR(.enEsItPt)
         case .cohereTranscribe: self = .cohere(.q8)
         case .qwen3ASR17B8bit: self = .qwen(repository)
         case .orukFourier2B8bit:
@@ -35,6 +39,8 @@ package enum SpeechModelFiles: Sendable {
         switch self {
         case let .cohereNano(repository), let .qwen(repository, _, _), let .voxtral(repository):
             repository.localDirectory
+        case let .tinyASR(pack):
+            HubRepository(pack.repository + (pack == .enEsItPt ? "--en-es-it-pt" : "")).localDirectory
         case .cohere:
             HubRepository(ModelOption.cohereTranscribe.descriptor.repoID).localDirectory
         case let .unified(artifacts): artifacts.directory
@@ -90,6 +96,7 @@ package enum SpeechModelFiles: Sendable {
 
     private var receipt: DownloadReceipt? {
         switch self {
+        case let .tinyASR(pack): Self.tinyASRReceipt(pack)
         case let .cohere(artifacts): artifacts.receipt
         case let .unified(artifacts): artifacts.receipt
         case .cohereNano, .qwen, .voxtral, .parakeet, .whisperKit: nil
@@ -98,6 +105,8 @@ package enum SpeechModelFiles: Sendable {
 
     private var source: (revision: String, subfolder: String?, includes: ((String) -> Bool)?) {
         switch self {
+        case let .tinyASR(pack):
+            (pack.revision, pack.subfolder, Self.tinyASRReceipt(pack).includes)
         case .cohereNano: ("main", nil, Self.cohereNanoFiles.contains)
         case let .cohere(artifacts): ("main", nil, artifacts.receipt.includes)
         case let .unified(artifacts): ("main", artifacts.subfolder, artifacts.receipt.includes)
@@ -116,6 +125,8 @@ package enum SpeechModelFiles: Sendable {
         func exists(_ name: String) -> Bool { FileManager.default.fileExists(atPath: directory.appending(path: name).path) }
 
         switch self {
+        case let .tinyASR(pack):
+            return Self.tinyASRReceipt(pack).matches(directory)
         case .cohereNano:
             return Self.cohereNanoFiles.allSatisfy(hasContents) && !ModelWeights.hasIncompleteTransfer(at: directory)
         case let .cohere(artifacts):
@@ -137,6 +148,14 @@ package enum SpeechModelFiles: Sendable {
     }
 
     private static let cohereNanoFiles: Set<String> = ["index.json", "vocab.json", "weights.bin"]
+
+    static func tinyASRReceipt(_ pack: TinyASRPack) -> DownloadReceipt {
+        DownloadReceipt(
+            fileName: ".petal-tinyasr-\(pack.revision).json",
+            modelName: "Telegram TinyASR",
+            requiredFiles: pack.files
+        )
+    }
 
     private static func parakeetFiles(_ version: AsrModelVersion) -> Set<String> {
         let bundles = version == .v3 ? ModelNames.ASR.requiredModelsV3() : ModelNames.ASR.requiredModelsFused

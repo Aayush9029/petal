@@ -307,7 +307,15 @@ public final class SettingsViewModel {
     }
 
     public var spokenLanguage: SpokenLanguage? {
-        SpokenLanguage(rawValue: spokenLanguageCode)
+        guard let language = SpokenLanguage(rawValue: spokenLanguageCode),
+              spokenLanguageOptions.contains(language) else { return nil }
+        return language
+    }
+
+    public var spokenLanguageOptions: [SpokenLanguage] {
+        let models = [dictationModel, fileTranscriptionModel].compactMap { $0 }.filter(\.supportsSpokenLanguageChoice)
+        let available = Set((models.isEmpty ? downloadedModelOptions : models).flatMap(\.spokenLanguages))
+        return SpokenLanguage.allCases.filter(available.contains)
     }
 
     public var offersSpokenLanguageChoice: Bool {

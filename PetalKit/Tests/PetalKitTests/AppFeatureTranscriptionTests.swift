@@ -1,6 +1,7 @@
 import AudioClient
 import CustomDump
 import DependenciesTestSupport
+import DownloadClient
 import Foundation
 import FoundationModelClient
 import HistoryClient
@@ -24,6 +25,29 @@ import TranscriptionClient
     $0.notificationClient.post = { _ in }
 })
 struct AppFeatureTranscriptionTests {
+    @Test(.dependencies {
+        $0.defaultAppStorage = .inMemory
+        $0.downloadClient.modelDirectoryURL = { $0.provider == .telegram ? URL.temporaryDirectory : nil }
+    })
+    func `language choices follow the active dictation and file models`() {
+        guard ModelOption.allCases.contains(.telegramTinyASRLatin) else { return }
+        let model = makeModel()
+        model.modelDownloadViewModel.$selectedModelID.withLock { $0 = ModelOption.telegramTinyASR.rawValue }
+        let settings = SettingsViewModel(appModel: model)
+        #expect(settings.offersSpokenLanguageChoice)
+        #expect(Set(settings.spokenLanguageOptions) == [.english, .russian, .ukrainian])
+        settings.spokenLanguagePicked(.ukrainian)
+        #expect(settings.spokenLanguage == .ukrainian)
+
+        settings.fileTranscriptionModel = .telegramTinyASRLatin
+        #expect(Set(settings.spokenLanguageOptions) == [.english, .russian, .ukrainian, .spanish, .italian, .portuguese])
+        settings.spokenLanguagePicked(.portuguese)
+        settings.fileTranscriptionModel = nil
+        #expect(settings.spokenLanguage == nil)
+        model.modelDownloadViewModel.$selectedModelID.withLock { $0 = ModelOption.telegramTinyASRLatin.rawValue }
+        #expect(settings.spokenLanguage == .portuguese)
+    }
+
     @Test
     func `another drop cannot take over a history reprocessing request during capture preflight`() async throws {
         let gate = AsyncGate()

@@ -32,13 +32,13 @@ struct RecordingPane: View {
 
                     SettingsControlRow(
                         title: "Spoken Language",
-                        description: "Cohere Transcribe, Qwen3 ASR, and Whisper use this language. On Automatic, Cohere uses your Mac language.",
+                        description: "On Automatic, TinyASR and Cohere use the first Mac language they support. Qwen3 ASR and Whisper detect the language.",
                         symbol: "character.bubble",
                         tint: .blue
                     ) {
                         SettingsMenuPicker(
                             label: "Spoken Language",
-                            values: [nil] + SpokenLanguage.allCases.map(Optional.some),
+                            values: [nil] + viewModel.spokenLanguageOptions.map(Optional.some),
                             selection: viewModel.spokenLanguage,
                             title: { $0?.name ?? "Automatic" }
                         ) { language in

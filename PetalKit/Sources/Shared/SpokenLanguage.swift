@@ -1,5 +1,5 @@
 import Foundation
-
+import TinyASR
 
 public enum SpokenLanguage: String, CaseIterable, Identifiable, Sendable {
     case arabic = "ar"
@@ -31,6 +31,7 @@ public enum SpokenLanguage: String, CaseIterable, Identifiable, Sendable {
     case swedish = "sv"
     case thai = "th"
     case turkish = "tr"
+    case ukrainian = "uk"
     case vietnamese = "vi"
 
     public var id: String { rawValue }
@@ -70,12 +71,21 @@ public enum SpokenLanguage: String, CaseIterable, Identifiable, Sendable {
         case .swedish: "Swedish"
         case .thai: "Thai"
         case .turkish: "Turkish"
+        case .ukrainian: "Ukrainian"
         case .vietnamese: "Vietnamese"
         }
     }
 }
 
 extension SpokenLanguage {
+    public static func tinyASRLanguage(
+        chosen: Self?,
+        pack: TinyASRPack = .recommended,
+        preferredLanguages: [String] = Locale.preferredLanguages
+    ) -> Self {
+        preferred(chosen, languages: preferredLanguages, supported: Set(pack.languages.compactMap(Self.init(rawValue:))))
+    }
+
     /// Languages that both Cohere Transcribe backends accept.
     public static let cohereLanguages: Set<Self> = [
         .arabic, .chinese, .dutch, .english, .french, .german, .greek, .italian,
@@ -88,14 +98,31 @@ extension SpokenLanguage {
         chosen: Self?,
         preferredLanguages: [String] = Locale.preferredLanguages
     ) -> Self {
-        if let chosen, cohereLanguages.contains(chosen) { return chosen }
-        for identifier in preferredLanguages {
+        preferred(chosen, languages: preferredLanguages, supported: cohereLanguages)
+    }
+
+    private static func preferred(_ chosen: Self?, languages: [String], supported: Set<Self>) -> Self {
+        if let chosen, supported.contains(chosen) { return chosen }
+        for identifier in languages {
             guard let code = Locale(identifier: identifier).language.languageCode?.identifier,
                   let language = Self(rawValue: code),
-                  cohereLanguages.contains(language)
+                  supported.contains(language)
             else { continue }
             return language
         }
         return .english
+    }
+}
+
+extension ModelOption {
+    public var spokenLanguages: [SpokenLanguage] {
+        switch self {
+        case .telegramTinyASR: TinyASRPack.recommended.languages.compactMap(SpokenLanguage.init(rawValue:))
+        case .telegramTinyASRLatin: TinyASRPack.enEsItPt.languages.compactMap(SpokenLanguage.init(rawValue:))
+        case .cohereTranscribe, .cohereTranscribe2Nano: SpokenLanguage.allCases.filter(SpokenLanguage.cohereLanguages.contains)
+        case .qwen3ASR17B8bit: SpokenLanguage.allCases.filter { $0 != .ukrainian }
+        case .whisperLargeV3Turbo: SpokenLanguage.allCases
+        default: []
+        }
     }
 }

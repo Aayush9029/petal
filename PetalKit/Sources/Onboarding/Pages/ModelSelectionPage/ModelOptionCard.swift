@@ -94,7 +94,10 @@ struct ModelOptionCard: View {
     }
 
     private var languages: String {
-        switch option.languageCount {
+        if option.provider == .telegram {
+            return option.spokenLanguages.map { $0.code.uppercased() }.joined(separator: " · ")
+        }
+        return switch option.languageCount {
         case nil: "macOS languages"
         case 1?: "EN"
         case let count?: "\(count) languages"

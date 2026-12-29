@@ -32,6 +32,8 @@ LSREGISTER_BIN="/System/Library/Frameworks/CoreServices.framework/Frameworks/Lau
 
 MODELS=(
   "apple-speech"
+  "telegram-tinyasr"
+  "telegram-tinyasr-en-es-it-pt"
   "cohere-transcribe"
   "qwen3-asr-0.6b-4bit"
   "parakeet-tdt-0.6b-v3"
@@ -388,6 +390,12 @@ model_dir_found() {
 
   local pattern=""
   case "$model_id" in
+    telegram-tinyasr)
+      pattern='en-ru-uk'
+      ;;
+    telegram-tinyasr-en-es-it-pt)
+      pattern='en-es-it-pt'
+      ;;
     cohere-transcribe-2.0-nano)
       pattern='cohere-transcribe-2.0-nano'
       ;;

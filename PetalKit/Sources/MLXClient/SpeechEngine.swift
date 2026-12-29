@@ -11,10 +11,12 @@ import MLXAudioCore
 import MLXAudioSTT
 import Shared
 import Sharing
+import TinyASR
 import WhisperKit
 
 actor SpeechEngine {
     private enum Backend {
+        case tinyASR(TinyASREngine)
         case cohereNano(CohereMetal.Engine)
         case cohere(CoherePipeline, CoherePipeline.LoadedModels)
         case voxtral(FastVoxtralRealtimeEngine)
@@ -26,19 +28,21 @@ actor SpeechEngine {
     }
 
     private let backend: Backend
-    private let supportsSpokenLanguageChoice: Bool
+    private let spokenLanguages: Set<SpokenLanguage>
     private var isStreaming = false
 
     init(model: ModelOption) async throws {
         @Dependency(\.downloadClient) var downloads
         @Dependency(\.logClient) var log
         let start = ContinuousClock.now
-        supportsSpokenLanguageChoice = model.supportsSpokenLanguageChoice
+        spokenLanguages = Set(model.spokenLanguages)
         guard let files = SpeechModelFiles(model), let directory = downloads.modelDirectoryURL(model) else {
             throw EngineError.unavailable(model)
         }
 
         switch files {
+        case let .tinyASR(pack):
+            backend = .tinyASR(try await TinyASREngine(folder: directory, pack: pack))
         case .cohereNano:
             let metalDir = CohereNanoExporter.isCacheValid(at: directory)
                 ? directory
@@ -134,9 +138,9 @@ actor SpeechEngine {
     }
 
     private var language: SpokenLanguage? {
-        guard supportsSpokenLanguageChoice else { return nil }
         @SharedReader(.spokenLanguageCode) var code
-        return SpokenLanguage(rawValue: code)
+        guard let choice = SpokenLanguage(rawValue: code), spokenLanguages.contains(choice) else { return nil }
+        return choice
     }
 
     private var cohereLanguage: SpokenLanguage {
@@ -145,6 +149,9 @@ actor SpeechEngine {
 
     func transcribe(_ url: URL) async throws -> String {
         switch backend {
+        case let .tinyASR(engine):
+            let samples = try AudioConverter().resampleAudioFile(url)
+            return try engine.transcribe(samples, language: SpokenLanguage.tinyASRLanguage(chosen: language, pack: engine.pack).code)
         case let .cohereNano(engine):
             let samples = try AudioConverter().resampleAudioFile(url)
             let (text, _) = try engine.transcribe(samples, mode: .verbatim, language: cohereLanguage.code)
@@ -161,7 +168,7 @@ actor SpeechEngine {
             return try model.transcribe(url: url)
         case let .qwen(model):
             // Fourier is English-only, so pin it instead of auto-detecting.
-            return try await model.transcribe(url: url, language: supportsSpokenLanguageChoice ? language?.name : "English")
+            return try await model.transcribe(url: url, language: spokenLanguages.isEmpty ? "English" : language?.name)
         case let .unified(manager):
             let samples = try AudioConverter().resampleAudioFile(url)
             let text = try await manager.transcribeOffline(samples)

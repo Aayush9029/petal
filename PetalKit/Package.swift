@@ -9,6 +9,7 @@ extension Target.Dependency {
     static let modelDownloadFeature: Self = "ModelDownloadFeature"
     static let mlxClient: Self = "MLXClient"
     static let cohereMetal: Self = "CohereMetal"
+    static let tinyASR: Self = "TinyASR"
     static let permissionsClient: Self = "PermissionsClient"
     static let downloadClient: Self = "DownloadClient"
     static let historyClient: Self = "HistoryClient"
@@ -70,6 +71,7 @@ let package = Package(
         .library(name: "FloatingCapsuleClient", targets: ["FloatingCapsuleClient"]),
         .library(name: "MLXClient", targets: ["MLXClient"]),
         .library(name: "CohereMetal", targets: ["CohereMetal"]),
+        .library(name: "TinyASR", targets: ["TinyASR"]),
         .library(name: "TranscriptionClient", targets: ["TranscriptionClient"]),
         .library(name: "DownloadClient", targets: ["DownloadClient"]),
         .library(name: "HistoryClient", targets: ["HistoryClient"]),
@@ -116,6 +118,7 @@ let package = Package(
         .target(
             name: "Shared",
             dependencies: [
+                .tinyASR,
                 .dependencies,
                 .dependenciesMacros,
                 .sharing,
@@ -227,12 +230,17 @@ let package = Package(
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
         .target(
+            name: "TinyASR",
+            resources: [.copy("Resources/Zipformer.metal"), .copy("Resources/TinyASR-LICENSE.txt")]
+        ),
+        .target(
             name: "MLXClient",
             dependencies: [
                 .shared,
                 .logClient,
                 .downloadClient,
                 .cohereMetal,
+                .tinyASR,
                 .mlx,
                 .mlxNN,
                 .mlxFFT,
@@ -309,6 +317,7 @@ let package = Package(
             name: "DownloadClient",
             dependencies: [
                 .shared,
+                .tinyASR,
                 .fluidAudio,
                 .voxtralCore,
             ]
@@ -381,6 +390,7 @@ let package = Package(
                 "FloatingCapsuleClient",
                 "MLXClient",
                 "CohereMetal",
+                "TinyASR",
                 "TranscriptionClient",
                 "LocalCleanupClient",
                 "KeychainClient",

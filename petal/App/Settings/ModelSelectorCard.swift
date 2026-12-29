@@ -117,7 +117,7 @@ struct ModelSelectorCard: View {
             HStack(spacing: 3) {
                 Text(size)
                     .monospacedDigit()
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(isSelected ? AnyShapeStyle(.primary.opacity(0.78)) : AnyShapeStyle(.secondary))
                 if isOnDisk {
                     Image(systemName: "checkmark")
                         .font(.system(size: 9, weight: .bold))
@@ -147,7 +147,8 @@ struct ModelSelectorCard: View {
 
     private var statusStyle: AnyShapeStyle {
         if case .failed = downloadState { return AnyShapeStyle(.red) }
-        return isWarming ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary)
+        if isWarming { return AnyShapeStyle(.orange) }
+        return isSelected ? AnyShapeStyle(.primary.opacity(0.78)) : AnyShapeStyle(.secondary)
     }
 
     private var isOnDisk: Bool {
@@ -173,6 +174,8 @@ struct ModelSelectorCard: View {
     private var compactSummary: String {
         switch option {
         case .appleSpeech: "Built-in, private transcription."
+        case .telegramTinyASR: "English, Russian, and Ukrainian on device."
+        case .telegramTinyASRLatin: "English, Spanish, Italian, and Portuguese on device."
         case .cohereTranscribe2Nano: "Ultra-fast 14-language dictation on Metal 4."
         case .cohereTranscribe: "Top-ranked accuracy in 14 languages on ANE."
         case .qwen3ASR17B8bit: "Most accurate multilingual transcription."

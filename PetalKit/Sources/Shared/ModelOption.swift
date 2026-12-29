@@ -1,10 +1,12 @@
 import Foundation
 import Speech
+import TinyASR
 
 public enum ModelProvider: String, Sendable, Equatable {
     case voxtralCore = "Voxtral Core"
     case appleSpeech = "Apple Speech"
     case cohere = "Cohere"
+    case telegram = "Telegram"
     case nvidia = "NVIDIA"
     case whisperKit = "WhisperKit"
     case mlxAudio = "MLX Audio"
@@ -36,6 +38,8 @@ public struct ModelDescriptor: Sendable, Equatable {
 public enum ModelOption: String, CaseIterable, Identifiable, Sendable {
     case appleSpeech = "apple-speech"
     case cohereTranscribe2Nano = "cohere-transcribe-2.0-nano"
+    case telegramTinyASR = "telegram-tinyasr"
+    case telegramTinyASRLatin = "telegram-tinyasr-en-es-it-pt"
     case cohereTranscribe = "cohere-transcribe"
     case qwen3ASR17B8bit = "qwen3-asr-1.7b-8bit"
     case orukFourier2B8bit = "oruk-fourier-2b-8bit"
@@ -47,7 +51,8 @@ public enum ModelOption: String, CaseIterable, Identifiable, Sendable {
     case mini3b8bit = "voxtral-realtime-4b-2602-4bit"
 
     private static let displayOrder: [Self] = [
-        .appleSpeech, .cohereTranscribe2Nano, .cohereTranscribe, .parakeetTDTCTC110M, .qwen3ASR17B8bit, .orukFourier2B8bit,
+        .telegramTinyASR, .telegramTinyASRLatin, .appleSpeech, .cohereTranscribe2Nano, .cohereTranscribe, .parakeetTDTCTC110M,
+        .qwen3ASR17B8bit, .orukFourier2B8bit,
         .parakeetUnified06B, .nemotronUnified06B, .parakeetTDT06BV3, .whisperLargeV3Turbo, .mini3b8bit,
     ]
 
@@ -60,6 +65,14 @@ public enum ModelOption: String, CaseIterable, Identifiable, Sendable {
         case .appleSpeech:
             if #available(macOS 26, *) { return SpeechTranscriber.isAvailable }
             return false
+        case .telegramTinyASRLatin:
+            return TinyASRPack.supportsMetal
+        case .telegramTinyASR:
+            #if arch(arm64)
+                return true
+            #else
+                return false
+            #endif
         case .cohereTranscribe2Nano:
             #if arch(arm64)
                 if #available(macOS 26, *) { return true }
@@ -85,6 +98,36 @@ public enum ModelOption: String, CaseIterable, Identifiable, Sendable {
                 size: nil,
                 provider: .appleSpeech,
                 languages: .system,
+                transcribesLive: false,
+                recommended: false,
+                speedScore: 5,
+                smartScore: 3
+            )
+        case .telegramTinyASR:
+            return ModelDescriptor(
+                repoID: TinyASRPack.recommended.repository,
+                name: "Telegram TinyASR",
+                shortName: "TinyASR",
+                summary: TinyASRPack.recommended == .enRuUk
+                    ? "English, Russian, and Ukrainian dictation with Metal 4."
+                    : "English, Russian, and Ukrainian dictation with Core ML.",
+                size: TinyASRPack.recommended == .enRuUk ? "~32 MB" : "~93 MB",
+                provider: .telegram,
+                languages: .selectable(count: TinyASRPack.recommended.languages.count),
+                transcribesLive: false,
+                recommended: false,
+                speedScore: 5,
+                smartScore: 3
+            )
+        case .telegramTinyASRLatin:
+            return ModelDescriptor(
+                repoID: TinyASRPack.enEsItPt.repository,
+                name: "Telegram TinyASR Latin",
+                shortName: "TinyASR Latin",
+                summary: "English, Spanish, Italian, and Portuguese dictation with Metal 4.",
+                size: "~31 MB",
+                provider: .telegram,
+                languages: .selectable(count: TinyASRPack.enEsItPt.languages.count),
                 transcribesLive: false,
                 recommended: false,
                 speedScore: 5,
@@ -303,6 +346,10 @@ public enum ModelOption: String, CaseIterable, Identifiable, Sendable {
         switch retiredID {
         case "apple-speech-transcriber", "speechtranscriber":
             .appleSpeech
+        case "tinyasr-en-es-it-pt", "telegram-tinyasr-latin":
+            .telegramTinyASRLatin
+        case "tinyasr", "tiny-asr", "telegram-tinyasr-en-ru-uk", "telegrammessenger/tinyasr", "bitsbyteslab/tinyasr-coreml":
+            .telegramTinyASR
         case "cohere-transcribe-nano", "cohere-nano", "cohere-2.0-nano", "coherelabs/cohere-transcribe-2.0-nano":
             .cohereTranscribe2Nano
         case "cohere-transcribe-2b", "cohere-transcribe-03-2026", "cohere-transcribe-q8",

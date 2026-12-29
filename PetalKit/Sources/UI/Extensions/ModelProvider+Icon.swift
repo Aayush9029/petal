@@ -7,6 +7,7 @@ public extension ModelProvider {
         switch self {
         case .appleSpeech: .swiftLogo
         case .cohere: .cohere
+        case .telegram: .telegram
         case .mlxAudio: .qwen
         case .nvidia: .nvidia
         case .whisperKit: .openai
