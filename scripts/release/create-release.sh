@@ -7,7 +7,7 @@ SIGNING_IDENTITY="Developer ID Application: Optimal Life Technologies, Inc (6Q29
 TEAM_ID="6Q29HJZ4AG"
 API_KEY_ID="27TQ78XRSX"
 API_ISSUER_ID="dbe9e3f9-9c90-4472-b041-5f360ee3dc7c"
-SPARKLE_VERSION="2.10.1"
+SPARKLE_VERSION="2.11.1"
 
 # Use absolute path to avoid xcbeautify shell wrappers
 XCODEBUILD=/usr/bin/xcodebuild
@@ -147,6 +147,7 @@ echo ""
 
 echo "=== Step 1/10: Archive ==="
 $XCODEBUILD archive \
+    -project petal.xcodeproj \
     -scheme "$SCHEME" \
     -configuration Release \
     -archivePath "$ARCHIVE_PATH" \

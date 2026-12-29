@@ -34,6 +34,7 @@
 		516F16AA2F47AD3000A41BE1 /* Exceptions for "petal" folder in "petal" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
+				.claude/settings.local.json,
 				Info.plist,
 			);
 			target = 51F869582F469BEA004C06DD /* petal */;

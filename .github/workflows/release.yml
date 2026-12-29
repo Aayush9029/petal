@@ -10,7 +10,7 @@ env:
   BUNDLE_ID: com.optimalapps.petal
   XCODE_VERSION: "27.1"
   DMG_NAME_PREFIX: Petal
-  SPARKLE_VERSION: "2.10.1"
+  SPARKLE_VERSION: "2.11.1"
 
 permissions:
   contents: write
@@ -70,15 +70,15 @@ jobs:
       - name: Setup App Store Connect API key
         env:
           API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
-          API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
         run: |
-          mkdir -p ~/private_keys
-          echo "$API_KEY_P8" | base64 --decode > ~/private_keys/AuthKey_${API_KEY_ID}.p8
+          umask 077
+          echo "$API_KEY_P8" | base64 --decode > "$RUNNER_TEMP/notary-key.p8"
 
       - name: Download Sparkle
         run: |
-          curl -L -o "$RUNNER_TEMP/Sparkle.tar.xz" \
+          curl --fail --retry 3 -L -o "$RUNNER_TEMP/Sparkle.tar.xz" \
             "https://github.com/sparkle-project/Sparkle/releases/download/${{ env.SPARKLE_VERSION }}/Sparkle-${{ env.SPARKLE_VERSION }}.tar.xz"
+          echo "d1ab0b72bb04127d1bc3c530a65521a69399149c772d18937e4b5a18a73ade98  $RUNNER_TEMP/Sparkle.tar.xz" | shasum -a 256 --check
           mkdir -p "$RUNNER_TEMP/sparkle-tools"
           tar -xf "$RUNNER_TEMP/Sparkle.tar.xz" -C "$RUNNER_TEMP/sparkle-tools"
 
@@ -86,6 +86,7 @@ jobs:
         run: |
           defaults write com.apple.dt.Xcode IDESkipMacroFingerprintValidation -bool YES
           xcodebuild -resolvePackageDependencies \
+            -project petal.xcodeproj \
             -scheme "$SCHEME" \
             -clonedSourcePackagesDirPath "$RUNNER_TEMP/spm" \
             -skipPackagePluginValidation
@@ -101,6 +102,7 @@ jobs:
           trap 'rm -f "$config"' EXIT
           (umask 077; printf 'POSTHOG_PROJECT_TOKEN = %s\n' "$POSTHOG_PROJECT_TOKEN" > "$config")
           xcodebuild archive \
+            -project petal.xcodeproj \
             -xcconfig "$config" \
             -scheme "$SCHEME" \
             -configuration Release \
@@ -173,7 +175,7 @@ jobs:
           ditto -c -k --keepParent "$RUNNER_TEMP/export/${{ env.PRODUCT_NAME }}.app" "$RUNNER_TEMP/app-for-notarization.zip"
 
           xcrun notarytool submit "$RUNNER_TEMP/app-for-notarization.zip" \
-            --key ~/private_keys/AuthKey_${API_KEY_ID}.p8 \
+            --key "$RUNNER_TEMP/notary-key.p8" \
             --key-id "$API_KEY_ID" \
             --issuer "$API_ISSUER_ID" \
             --wait
@@ -209,7 +211,7 @@ jobs:
           API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
         run: |
           xcrun notarytool submit "$DMG_PATH" \
-            --key ~/private_keys/AuthKey_${API_KEY_ID}.p8 \
+            --key "$RUNNER_TEMP/notary-key.p8" \
             --key-id "$API_KEY_ID" \
             --issuer "$API_ISSUER_ID" \
             --wait
@@ -270,7 +272,8 @@ jobs:
           echo "✓ Version $VERSION found"
 
           echo "--- Verifying DMG upload ---"
-          gh release view "${{ github.event.release.tag_name }}" --json assets -q '.assets[].name' | grep -q "$DMG_NAME"
+          ASSETS=$(gh release view "${{ github.event.release.tag_name }}" --json assets -q '.assets[].name')
+          grep -Fxq "$DMG_NAME" <<< "$ASSETS"
           echo "✓ DMG attached to release"
 
           echo "--- All checks passed ---"
@@ -284,6 +287,6 @@ jobs:
           if [ -f "$KEYCHAIN_PATH" ]; then
             security delete-keychain "$KEYCHAIN_PATH" || true
           fi
-          rm -f ~/private_keys/AuthKey_*.p8
+          rm -f "$RUNNER_TEMP/notary-key.p8"
           rm -f "$RUNNER_TEMP/certificate.p12"
           rm -f "$RUNNER_TEMP/app-for-notarization.zip"

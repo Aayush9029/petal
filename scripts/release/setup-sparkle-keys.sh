@@ -5,7 +5,7 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 OPS_DIR="$ROOT_DIR/ops/private"
 PRIVATE_KEY_PATH="$OPS_DIR/sparkle_private_ed25519.key"
 ACCOUNT_NAME="petal"
-SPARKLE_VERSION="${SPARKLE_VERSION:-2.8.1}"
+SPARKLE_VERSION="${SPARKLE_VERSION:-2.11.1}"
 SPARKLE_BIN_DIR=""
 
 usage() {
