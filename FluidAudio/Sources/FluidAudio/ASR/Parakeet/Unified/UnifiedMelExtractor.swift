@@ -65,6 +65,7 @@ final class UnifiedMelExtractor: @unchecked Sendable {
     func features(
         audioSlice: UnsafeBufferPointer<Float>,
         validCount: Int,
+        endsAudio: Bool = false,
         buffers: WorkerBuffers? = nil
     ) throws -> (mel: MLMultiArray, length: MLMultiArray) {
         let buf: WorkerBuffers
@@ -82,10 +83,22 @@ final class UnifiedMelExtractor: @unchecked Sendable {
             validCount: validCount,
             windowSamples: windowSamples,
             destination: buf.melArray,
-            workspace: buf.workspace
+            workspace: buf.workspace,
+            validFrameCount: Self.validFrameCount(
+                validCount: min(validCount, audioSlice.count), hopLength: hopLength,
+                totalFrames: totalFrames, endsAudio: endsAudio)
         )
         buf.lengthPtr[0] = Int32(validFrames)
         return (buf.melArray, buf.lengthArray)
+    }
+
+    static func validFrameCount(validCount: Int, hopLength: Int, totalFrames: Int, endsAudio: Bool) -> Int {
+        guard validCount > 0, totalFrames > 0 else { return 0 }
+        guard endsAudio else { return min(validCount / hopLength, totalFrames) }
+        // Three stride-2 stages need a masked step in the final receptive field to preserve the last token.
+        let frames = min(validCount / hopLength + 1, totalFrames)
+        let lastGroup = (frames - 1) % 8 + 1
+        return frames - max(0, lastGroup - 6)
     }
 
     /// Backwards-compatible entry point taking a `[Float]` window.

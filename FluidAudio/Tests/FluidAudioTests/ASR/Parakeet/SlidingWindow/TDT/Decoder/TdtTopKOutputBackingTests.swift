@@ -23,8 +23,10 @@ final class TdtTopKOutputBackingTests: XCTestCase {
 
     func testBackingsFollowTheJointsDeclaredTopKOutputs() async throws {
         let models = try await loadModels()
-        let backings = try TdtModelInference.topKOutputBackings(for: models.joint)
-        let outputs = models.joint.modelDescription.outputDescriptionsByName
+        let joint = try XCTUnwrap(models.joint)
+        let decoder = try XCTUnwrap(models.decoder)
+        let backings = try TdtModelInference.topKOutputBackings(for: joint)
+        let outputs = joint.modelDescription.outputDescriptionsByName
         XCTAssertEqual(Set(backings.keys), ["top_k_ids", "top_k_logits"])
         for (name, backing) in backings {
             let constraint = try XCTUnwrap(outputs[name]?.multiArrayConstraint)
@@ -32,11 +34,14 @@ final class TdtTopKOutputBackingTests: XCTestCase {
             XCTAssertEqual(backing.dataType, constraint.dataType, name)
         }
         // A model without the pair gets none, so joints without top-K are unchanged.
-        XCTAssertTrue(try TdtModelInference.topKOutputBackings(for: models.decoder).isEmpty)
+        XCTAssertTrue(try TdtModelInference.topKOutputBackings(for: decoder).isEmpty)
     }
 
     func testBackedTopKDecisionsMatchUnbackedFrameByFrame() async throws {
         let models = try await loadModels()
+        let joint = try XCTUnwrap(models.joint)
+        let decoder = try XCTUnwrap(models.decoder)
+        let preprocessor = try XCTUnwrap(models.preprocessor)
         let encoderModel = try XCTUnwrap(models.encoder, "v3 runs a separate encoder")
         let asr = AsrManager()
         try await asr.loadModels(models)
@@ -59,7 +64,7 @@ final class TdtTopKOutputBackingTests: XCTestCase {
             "audio_signal": MLFeatureValue(multiArray: signal),
             "audio_length": MLFeatureValue(multiArray: signalLength),
         ])
-        let preprocessed = try await models.preprocessor.prediction(from: preprocessorInput)
+        let preprocessed = try await preprocessor.prediction(from: preprocessorInput)
         var encoderFeatures: [String: MLFeatureValue] = [:]
         for name in encoderModel.modelDescription.inputDescriptionsByName.keys {
             encoderFeatures[name] = try XCTUnwrap(
@@ -78,7 +83,7 @@ final class TdtTopKOutputBackingTests: XCTestCase {
         let targetLength = try MLMultiArray(shape: [1], dataType: .int32)
         targetLength[0] = 1
         let primed = try inference.runDecoder(
-            token: models.version.blankId, state: state, model: models.decoder, targetArray: target,
+            token: models.version.blankId, state: state, model: decoder, targetArray: target,
             targetLengthArray: targetLength)
         let decoderStep = try ANEMemoryUtils.createAlignedArray(
             shape: [1, NSNumber(value: ASRConstants.decoderHiddenSize), 1], dataType: .float32)
@@ -92,11 +97,11 @@ final class TdtTopKOutputBackingTests: XCTestCase {
         let tokenId = try MLMultiArray(shape: [1, 1, 1], dataType: .int32)
         let tokenProb = try MLMultiArray(shape: [1, 1, 1], dataType: .float32)
         let duration = try MLMultiArray(shape: [1, 1, 1], dataType: .int32)
-        let topK = try TdtModelInference.topKOutputBackings(for: models.joint)
+        let topK = try TdtModelInference.topKOutputBackings(for: joint)
 
         func decide(_ frame: Int, backed: Bool) throws -> TdtJointDecision {
             try inference.runJointPrepared(
-                encoderFrames: frames, timeIndex: frame, preparedDecoderStep: decoderStep, model: models.joint,
+                encoderFrames: frames, timeIndex: frame, preparedDecoderStep: decoderStep, model: joint,
                 encoderStep: encoderStep,
                 encoderDestPtr: encoderStep.dataPointer.bindMemory(to: Float.self, capacity: hidden),
                 encoderDestStride: encoderStep.strides[1].intValue, inputProvider: provider,

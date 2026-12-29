@@ -29,6 +29,7 @@ struct UnifiedStreamingWindower {
         let bufferStartFrame: Int
         /// Encoder frames withheld from decoding (right context; 0 on the final window).
         let holdbackFrames: Int
+        let endsAudio: Bool
     }
 
     init(config: UnifiedConfig) {
@@ -65,7 +66,8 @@ struct UnifiedStreamingWindower {
             bufferStart: bufferStart,
             bufferEnd: newConsumed,
             bufferStartFrame: bufferStart / config.frameSamples,
-            holdbackFrames: isLast ? 0 : config.rightFrames
+            holdbackFrames: isLast ? 0 : config.rightFrames,
+            endsAudio: isLast
         )
     }
 

@@ -94,9 +94,9 @@ final class Phonon25Tests: XCTestCase {
         }
         let local = try AsrModels.loadLocal(from: directory, version: .phonon25)
         XCTAssertEqual(local.encoder?.configuration.computeUnits, .cpuAndNeuralEngine)
-        XCTAssertEqual(local.preprocessor.configuration.computeUnits, .cpuOnly)
-        XCTAssertEqual(local.decoder.configuration.computeUnits, .cpuAndNeuralEngine)
-        XCTAssertEqual(local.joint.configuration.computeUnits, .cpuAndNeuralEngine)
+        XCTAssertEqual(local.preprocessor?.configuration.computeUnits, .cpuOnly)
+        XCTAssertEqual(local.decoder?.configuration.computeUnits, .cpuAndNeuralEngine)
+        XCTAssertEqual(local.joint?.configuration.computeUnits, .cpuAndNeuralEngine)
         XCTAssertEqual(local.vocabulary.count, 8192)
         // Exercise the registered, revision-aware managed loader as well as loadLocal.
         let models = try await AsrModels.downloadAndLoad(to: directory, version: .phonon25)

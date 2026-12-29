@@ -442,7 +442,7 @@ public actor StreamingUnifiedAsrManager {
             let validCount = plan.bufferEndSample - plan.bufferStartSample
             let (mel, melLength) = try audioSamples.withUnsafeBufferPointer { src in
                 let slice = UnsafeBufferPointer(start: src.baseAddress! + plan.bufferStartSample, count: validCount)
-                return try swiftMel.features(audioSlice: slice, validCount: validCount)
+                return try swiftMel.features(audioSlice: slice, validCount: validCount, endsAudio: plan.isLast)
             }
             let encoderOutput = try await encoder.prediction(
                 from: UnifiedEncoderFeatureProvider(mel: mel, melLength: melLength, promptId: promptId)
@@ -515,7 +515,9 @@ public actor StreamingUnifiedAsrManager {
                         let slice = UnsafeBufferPointer(
                             start: src.baseAddress! + plan.bufferStartSample, count: validCount
                         )
-                        return try swiftMel.features(audioSlice: slice, validCount: validCount, buffers: worker.buffers)
+                        return try swiftMel.features(
+                            audioSlice: slice, validCount: validCount, endsAudio: plan.isLast, buffers: worker.buffers
+                        )
                     }
                     let encoderOutput = try await sharedEncoder.prediction(from: worker.provider)
                     guard let encoded = encoderOutput.featureValue(for: "encoder")?.multiArrayValue,
@@ -546,7 +548,7 @@ public actor StreamingUnifiedAsrManager {
                                 start: src.baseAddress! + plan.bufferStartSample, count: validCount
                             )
                             return try swiftMel.features(
-                                audioSlice: slice, validCount: validCount, buffers: worker.buffers
+                                audioSlice: slice, validCount: validCount, endsAudio: plan.isLast, buffers: worker.buffers
                             )
                         }
                         let encoderOutput = try await sharedEncoder.prediction(from: worker.provider)
@@ -631,7 +633,7 @@ public actor StreamingUnifiedAsrManager {
         // 2. Window → mel (Accelerate FastMelSpectrogram + per_feature norm directly into MLMultiArray).
         let (mel, melLength) = try samples.withUnsafeBufferPointer { src in
             let slice = UnsafeBufferPointer(start: src.baseAddress! + localStart, count: validCount)
-            return try swiftMel.features(audioSlice: slice, validCount: validCount)
+            return try swiftMel.features(audioSlice: slice, validCount: validCount, endsAudio: plan.endsAudio)
         }
 
         // 3. Streaming encoder (chunked attention mask baked in)

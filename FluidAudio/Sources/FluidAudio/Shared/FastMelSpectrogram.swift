@@ -146,7 +146,8 @@ public final class FastMelSpectrogram: @unchecked Sendable {
         validCount: Int,
         windowSamples: Int,
         destination: MLMultiArray,
-        workspace: Workspace? = nil
+        workspace: Workspace? = nil,
+        validFrameCount: Int? = nil
     ) -> Int {
         let fixedFrames = destination.shape[2].intValue
         let melRowStride = destination.strides[1].intValue
@@ -160,7 +161,7 @@ public final class FastMelSpectrogram: @unchecked Sendable {
         case .floorDivPlusOne:
             rawValidFrames = clampedValid / hopLength + 1
         }
-        let activeFrames = min(rawValidFrames, fixedFrames)
+        let activeFrames = min(max(0, validFrameCount ?? rawValidFrames), clampedValid / hopLength + 1, fixedFrames)
 
         guard activeFrames > 0, clampedValid > 0, let audioBase = audio.baseAddress else {
             for m in 0..<nMels {

@@ -490,14 +490,12 @@ public actor UnifiedAsrManager {
 
         let validCount = chunkEnd - chunkStart
 
-        // Window → mel (native Swift `AudioMelSpectrogram` + per_feature norm).
-        var buffer = [Float](repeating: 0, count: layout.windowSamples)
-        samples.withUnsafeBufferPointer { src in
-            buffer.withUnsafeMutableBufferPointer { dst in
-                dst.baseAddress!.update(from: src.baseAddress! + chunkStart, count: validCount)
-            }
+        let (mel, melLength) = try samples.withUnsafeBufferPointer { source in
+            try swiftMel.features(
+                audioSlice: UnsafeBufferPointer(rebasing: source[chunkStart..<chunkEnd]),
+                validCount: validCount, endsAudio: chunkEnd == samples.count
+            )
         }
-        let (mel, melLength) = try swiftMel.features(window: buffer, validCount: validCount)
 
         let encoderOutput = try await encoder.prediction(
             from: UnifiedEncoderFeatureProvider(mel: mel, melLength: melLength, promptId: promptIdArray)
