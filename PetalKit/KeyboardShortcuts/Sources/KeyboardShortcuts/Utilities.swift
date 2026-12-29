@@ -48,32 +48,35 @@ final class RunLoopLocalEventMonitor {
 		self.callback = callback
 
 		self.observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeSources.rawValue, true, 0) { _, _ in
-			// Pull all events from the queue and handle the ones matching the given types.
-			// Non-matching events are left untouched, maintaining their order in the queue.
+			Self.handleLeadingEvents(
+				matching: events,
+				next: { NSApp.nextEvent(matching: $0, until: nil, inMode: runLoopMode, dequeue: $1) },
+				repost: { NSApp.postEvent($0, atStart: true) },
+				callback: callback
+			)
+		}
+	}
 
-			var eventsToHandle = [NSEvent]()
-
-			// Retrieve all events from the event queue to preserve their order (instead of using the `matching` parameter).
-			while let eventToHandle = NSApp.nextEvent(matching: .any, until: nil, inMode: .default, dequeue: true) {
-				eventsToHandle.append(eventToHandle)
+	static func handleLeadingEvents(
+		matching events: NSEvent.EventTypeMask,
+		next: (NSEvent.EventTypeMask, Bool) -> NSEvent?,
+		repost: (NSEvent) -> Void,
+		callback: (NSEvent) -> NSEvent?
+	) {
+		// Scanning past mouse events starves AppKit's menu tracking while the pointer is moving.
+		var unhandled: [NSEvent] = []
+		while
+			let head = next(.any, false),
+			events.contains(NSEvent.EventTypeMask(rawValue: 1 << head.type.rawValue)),
+			let event = next(events, true)
+		{
+			if let remaining = callback(event) {
+				unhandled.append(remaining)
 			}
+		}
 
-			// Iterate over the gathered events, instead of doing it directly in the `while` loop, to avoid potential infinite loops caused by re-retrieving undiscarded events.
-			for eventToHandle in eventsToHandle {
-				var handledEvent: NSEvent?
-
-				if !events.contains(NSEvent.EventTypeMask(rawValue: 1 << eventToHandle.type.rawValue)) {
-					handledEvent = eventToHandle
-				} else if let callbackEvent = callback(eventToHandle) {
-					handledEvent = callbackEvent
-				}
-
-				guard let handledEvent else {
-					continue
-				}
-
-				NSApp.postEvent(handledEvent, atStart: false)
-			}
+		for event in unhandled.reversed() {
+			repost(event)
 		}
 	}
 
