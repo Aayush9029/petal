@@ -1,4 +1,6 @@
+import AVFoundation
 import Dependencies
+import DependenciesTestSupport
 import DownloadClient
 import Foundation
 import LogClient
@@ -9,8 +11,13 @@ import Testing
 import TranscriptionClient
 
 /// PETAL_ASR_EVAL_MODELS limits the evaluation to comma-separated model IDs.
+/// PETAL_ASR_EVAL_REPEATS repeats each warmed clip. Transcript logging requires PETAL_ASR_EVAL_PRINT_TRANSCRIPTS=1.
 /// PETAL_ASR_EVAL_MANIFEST points to a JSON array of `{"set", "wav", "text"}` recordings to use instead of `say` clips.
-@Suite(.enabled(if: ProcessInfo.processInfo.environment["PETAL_TEST_ASR_EVAL"] == "1"), .serialized)
+@Suite(
+    .enabled(if: ProcessInfo.processInfo.environment["PETAL_TEST_ASR_EVAL"] == "1"),
+    .dependencies { $0.defaultAppStorage = .inMemory },
+    .serialized
+)
 struct SpeechModelEvaluationTests {
     struct Clip: Sendable {
         let voice: String
@@ -32,7 +39,11 @@ struct SpeechModelEvaluationTests {
         "Honestly, I think we should ship the beta next week and fix the rest later.",
     ]
     static let multilingualClips = [
-        Clip(voice: "Mónica", language: "es", text: "Mañana tenemos una reunión importante con el equipo de ventas."),
+        Clip(voice: "Paulina", language: "es", text: "Mañana tenemos una reunión importante con el equipo de ventas."),
+        Clip(voice: "Alice", language: "it", text: "Oggi è una bella giornata per andare al parco con gli amici."),
+        Clip(voice: "Luciana", language: "pt", text: "A reunião de amanhã vai começar às nove horas da manhã."),
+        Clip(voice: "Milena", language: "ru", text: "Сегодня хорошая погода. Давайте пойдём гулять после работы."),
+        Clip(voice: "Lesya", language: "uk", text: "Сьогодні гарна погода. Ходімо на прогулянку після роботи."),
         Clip(voice: "Thomas", language: "fr", text: "Je voudrais réserver une table pour quatre personnes ce soir."),
         Clip(voice: "Anna", language: "de", text: "Bitte schicken Sie mir die Unterlagen bis Ende der Woche."),
     ]
@@ -45,14 +56,19 @@ struct SpeechModelEvaluationTests {
 
     @Test
     func evaluateSpeechModels() async throws {
-        let audio = try ProcessInfo.processInfo.environment["PETAL_ASR_EVAL_MANIFEST"].map(recordings) ?? synthesizedClips()
+        let scratch = URL.temporaryDirectory.appending(component: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        let audio = try ProcessInfo.processInfo.environment["PETAL_ASR_EVAL_MANIFEST"].map(recordings) ?? synthesizedClips(in: scratch)
 
         let requested = ProcessInfo.processInfo.environment["PETAL_ASR_EVAL_MODELS"]?
             .split(separator: ",").map { String($0).trimmingCharacters(in: .whitespaces) }
         let models = ModelOption.allCases.filter { requested?.contains($0.rawValue) ?? true }
 
         try #require(!models.isEmpty, "No speech models matched the requested IDs.")
-        var report = ["model | en WER | worst voice or set | multilingual WER | RTFx | failures"]
+        if let requested {
+            try #require(Set(models.map(\.rawValue)) == Set(requested), "A requested model ID is unavailable on this Mac.")
+        }
+        var report = ["model | clips | en WER | worst voice or set | multilingual WER | RTFx | median | p95 | failures"]
         for model in models {
             let result = try await withDependencies {
                 $0.logClient.debug = { _, _ in }
@@ -70,11 +86,12 @@ struct SpeechModelEvaluationTests {
 
     @Test
     func qwenUsesTheSpokenLanguage() async throws {
-        let directory = FileManager.default.temporaryDirectory.appending(path: "petal-asr-eval")
+        let directory = URL.temporaryDirectory.appending(component: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let clip = Clip(voice: "Samantha", language: "en", text: "Yeah, send the report to the team before Friday.")
         let url = directory.appending(path: "language.wav")
-        try synthesize(clip, to: url)
+        try synthesizeSpeech(voice: clip.voice, text: clip.text, to: url)
 
         try await withDependencies {
             $0.logClient.debug = { _, _ in }
@@ -100,15 +117,12 @@ struct SpeechModelEvaluationTests {
         }
     }
 
-    private func synthesizedClips() throws -> [(clip: Clip, url: URL, duration: Double)] {
-        let directory = FileManager.default.temporaryDirectory.appending(path: "petal-asr-eval")
+    private func synthesizedClips(in directory: URL) throws -> [(clip: Clip, url: URL, duration: Double)] {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         return try Self.clips.enumerated().map { index, clip in
             let url = directory.appending(path: "clip-\(index).wav")
-            if !FileManager.default.fileExists(atPath: url.path) {
-                try synthesize(clip, to: url)
-            }
-            return (clip, url, try wavDuration(url))
+            try synthesizeSpeech(voice: clip.voice, text: clip.text, to: url)
+            return (clip, url, try audioDuration(url))
         }
     }
 
@@ -117,18 +131,20 @@ struct SpeechModelEvaluationTests {
             let set: String
             let wav: String
             let text: String
+            let language: String?
         }
         let entries = try JSONDecoder().decode([Entry].self, from: Data(contentsOf: URL(fileURLWithPath: path)))
+        try #require(!entries.isEmpty, "The evaluation manifest has no recordings.")
         return try entries.map { entry in
             let url = URL(fileURLWithPath: entry.wav)
-            return (Clip(voice: entry.set, language: "en", text: entry.text), url, try wavDuration(url))
+            return (Clip(voice: entry.set, language: entry.language ?? "en", text: entry.text), url, try audioDuration(url))
         }
     }
 
-    /// Expects 16 kHz mono 16-bit PCM.
-    private func wavDuration(_ url: URL) throws -> Double {
-        let size = try FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int ?? 0
-        return Double(max(size - 44, 0)) / 32_000
+    private func audioDuration(_ url: URL) throws -> Double {
+        let file = try AVAudioFile(forReading: url)
+        try #require(file.length > 0 && file.processingFormat.sampleRate > 0, "Invalid audio duration.")
+        return Double(file.length) / file.processingFormat.sampleRate
     }
 
     private func evaluate(_ model: ModelOption, audio: [(clip: Clip, url: URL, duration: Double)]) async throws -> String {
@@ -139,22 +155,45 @@ struct SpeechModelEvaluationTests {
         let transcription = TranscriptionClient.liveValue
         try await transcription.prepareModelIfNeeded(model)
 
+        let env = ProcessInfo.processInfo.environment
+        let repeats = max(1, Int(env["PETAL_ASR_EVAL_REPEATS"] ?? "") ?? 1)
+        let logText = env["PETAL_ASR_EVAL_PRINT_TRANSCRIPTS"] == "1"
+        @Shared(.spokenLanguageCode) var language
+        let languages = Set(model.spokenLanguages.map(\.code))
+        let clips = languages.isEmpty ? audio : audio.filter { languages.contains($0.clip.language) }
+        let warmup = try #require(clips.first)
+        $language.withLock { $0 = warmup.clip.language }
+        _ = try await transcription.transcribe(warmup.url, model)
+        var timings: [Double] = []
         var englishErrors = 0, englishWords = 0, multiErrors = 0, multiWords = 0, failures = 0
         var voiceErrors: [String: (Int, Int)] = [:]
         var audioSeconds = 0.0
         var elapsed = Duration.zero
-        for item in audio {
-            let start = ContinuousClock.now
-            let text: String
+        for (index, item) in clips.enumerated() {
+            $language.withLock { $0 = item.clip.language }
+            var text = ""
+            var samples: [Double] = []
             do {
-                text = try await transcription.transcribe(item.url, model)
+                for pass in 0..<repeats {
+                    let start = ContinuousClock.now
+                    let transcript = try await transcription.transcribe(item.url, model)
+                    let duration = ContinuousClock.now - start
+                    elapsed += duration
+                    samples.append(Double(duration.components.seconds) + Double(duration.components.attoseconds) / 1e18)
+                    audioSeconds += item.duration
+                    if pass == 0 {
+                        text = transcript
+                    } else if model.provider == .telegram, text != transcript {
+                        Issue.record("TinyASR output changed on repeat \(pass + 1) of clip \(index).")
+                    }
+                }
+                samples.sort()
+                timings.append((samples[(repeats - 1) / 2] + samples[repeats / 2]) / 2)
             } catch {
                 failures += 1
-                Issue.record(error, "Could not transcribe \(item.url.lastPathComponent) with \(model.rawValue).")
+                Issue.record(error, "Could not transcribe clip \(index) with \(model.rawValue).")
                 continue
             }
-            elapsed += ContinuousClock.now - start
-            audioSeconds += item.duration
             let (errors, words) = WordErrorRate.errors(reference: item.clip.text, hypothesis: text)
             if item.clip.language == "en" {
                 englishErrors += errors
@@ -164,9 +203,9 @@ struct SpeechModelEvaluationTests {
             } else {
                 multiErrors += errors
                 multiWords += words
-                print("ASR_EVAL_ML \(model.rawValue) [\(item.clip.language)] \(text)")
+                if logText { print("ASR_EVAL_ML \(model.rawValue) [\(item.clip.language)] \(text)") }
             }
-            if errors > 2 {
+            if logText && errors > 2 {
                 print("ASR_EVAL_MISS \(model.rawValue) [\(item.clip.voice) \(item.url.lastPathComponent)] \(text)")
             }
         }
@@ -175,15 +214,29 @@ struct SpeechModelEvaluationTests {
             print("ASR_EVAL_SET \(model.rawValue) [\(set)] \(percent(counts.0, counts.1))")
         }
 
-        #expect(englishErrors < englishWords, "English speech must score better than an empty transcript.")
-        let worst = voiceErrors.max { Double($0.value.0) / Double($0.value.1) < Double($1.value.0) / Double($1.value.1) }
+        if englishWords > 0 { #expect(englishErrors < englishWords, "English speech must beat an empty transcript.") }
+        if multiWords > 0, model.provider == .telegram {
+            #expect(multiErrors < multiWords, "Multilingual speech must beat an empty transcript.")
+        }
+        let worst = voiceErrors.filter { $0.value.1 > 0 }.max { Double($0.value.0) / Double($0.value.1) < Double($1.value.0) / Double($1.value.1) }
+        timings.sort()
+        func percentile(_ fraction: Double) -> String {
+            guard !timings.isEmpty else { return "-" }
+            let index = Double(timings.count - 1) * fraction
+            let lower = timings[Int(index)]
+            let upper = timings[Int(ceil(index))]
+            return String(format: "%.1f ms", (lower + (upper - lower) * (index - floor(index))) * 1_000)
+        }
         let seconds = Double(elapsed.components.seconds) + Double(elapsed.components.attoseconds) / 1e18
         return [
             model.rawValue,
+            String(timings.count),
             percent(englishErrors, englishWords),
             worst.map { "\($0.key) \(percent($0.value.0, $0.value.1))" } ?? "-",
             percent(multiErrors, multiWords),
             String(format: "%.0fx", audioSeconds / max(seconds, 0.001)),
+            percentile(0.5),
+            percentile(0.95),
             "\(failures)",
         ].joined(separator: " | ")
     }
@@ -191,13 +244,24 @@ struct SpeechModelEvaluationTests {
     private func percent(_ errors: Int, _ words: Int) -> String {
         words == 0 ? "-" : String(format: "%.1f%%", 100 * Double(errors) / Double(words))
     }
+}
 
-    private func synthesize(_ clip: Clip, to url: URL) throws {
+func synthesizeSpeech(voice: String, text: String, to url: URL) throws {
+    for _ in 0..<2 {
+        try Task.checkCancellation()
         let process = Process()
+        let finished = DispatchSemaphore(value: 0)
         process.executableURL = URL(fileURLWithPath: "/usr/bin/say")
-        process.arguments = ["-v", clip.voice, "-o", url.path, "--file-format=WAVE", "--data-format=LEI16@16000", clip.text]
+        process.arguments = ["-v", voice, "-o", url.path, "--file-format=WAVE", "--data-format=LEI16@16000", text]
+        process.terminationHandler = { _ in finished.signal() }
         try process.run()
-        process.waitUntilExit()
-        #expect(process.terminationStatus == 0, "say failed for \(clip.voice)")
+        if finished.wait(timeout: .now() + 15) == .success {
+            try #require(process.terminationStatus == 0, "say failed for \(voice)")
+            return
+        }
+        if process.isRunning { process.terminate() }
+        try #require(finished.wait(timeout: .now() + 3) == .success, "Could not stop say for \(voice)")
+        try? FileManager.default.removeItem(at: url)
     }
+    throw CocoaError(.executableLoad, userInfo: [NSLocalizedDescriptionKey: "Speech synthesis timed out for \(voice)."])
 }

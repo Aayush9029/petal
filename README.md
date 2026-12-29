@@ -32,6 +32,10 @@
             <video src="https://github.com/user-attachments/assets/bd173a8c-604d-4e56-8d39-fb6c63481113"/></video>
   </p>
 
+## Telegram TinyASR
+
+On Apple silicon, open **Settings > Models** to download [Telegram TinyASR](docs/tinyasr.md) for offline dictation and file transcription. Choose English, Russian and Ukrainian, or the smaller Latin pack for English, Spanish, Italian and Portuguese. The Metal 4 packs each take about 32 MB.
+
 ## Petal W1
 
 [Petal W1](https://huggingface.co/Aayush9029/petal-w1) is Petal's optional on-device cleanup model for polishing dictation locally.
@@ -49,6 +53,7 @@ alias petal=/Applications/Petal.app/Contents/MacOS/petal
 
 petal models
 petal transcribe meeting.m4a
+petal transcribe memo.wav -m telegram-tinyasr
 petal transcribe memo.wav -m cohere-transcribe -o memo.txt
 ```
 
