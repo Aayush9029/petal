@@ -137,10 +137,22 @@ final public class AudioConverter: Sendable {
         return samples
     }
 
+    /// Emit consecutive mono Float32 buffers without retaining a full converted file.
+    public func resampleAudioFile(_ url: URL, emit: (UnsafeBufferPointer<Float>) throws -> Void) throws {
+        let rate = Int(targetFormat.sampleRate)
+        if let direct = Self.tryReadDirectMonoPCMWav(url, expectedSampleRate: rate, maximumSamples: 60 * rate) {
+            try direct.withUnsafeBufferPointer(emit)
+            return
+        }
+        try convertFile(AVAudioFile(forReading: url), maxDirectFrames: Int64(rate) * 5, emit: emit)
+    }
+
     /// Fast direct reader for standard mono PCM/IEEE-Float RIFF WAV files already at the target sample rate.
     /// Avoids CoreAudio/ExtAudioFile initialization overhead (~3–8 ms) while matching its Int16->Float32 scaling
     /// (`sample / 32768.0`) bit-for-bit. Returns `nil` for any other format to fall back to `AVAudioFile`.
-    private static func tryReadDirectMonoPCMWav(_ url: URL, expectedSampleRate: Int) -> [Float]? {
+    private static func tryReadDirectMonoPCMWav(
+        _ url: URL, expectedSampleRate: Int, maximumSamples: Int = .max
+    ) -> [Float]? {
         guard url.isFileURL, url.pathExtension.lowercased() == "wav" else { return nil }
         guard let data = try? Data(contentsOf: url, options: .mappedIfSafe), data.count >= 44 else { return nil }
         return data.withUnsafeBytes { raw -> [Float]? in
@@ -192,6 +204,7 @@ final public class AudioConverter: Sendable {
             if audioFormat == 1 && bitsPerSample == 16 {
                 guard (dataBytes & 1) == 0 else { return nil }
                 let sampleCount = dataBytes / 2
+                guard sampleCount <= maximumSamples else { return nil }
                 var samples = [Float](repeating: 0, count: sampleCount)
                 let srcPtr = base.advanced(by: dataStart)
                 var scale: Float = 1.0 / 32768.0
@@ -215,6 +228,7 @@ final public class AudioConverter: Sendable {
             } else if audioFormat == 3 && bitsPerSample == 32 {
                 guard (dataBytes & 3) == 0 else { return nil }
                 let sampleCount = dataBytes / 4
+                guard sampleCount <= maximumSamples else { return nil }
                 var samples = [Float](repeating: 0, count: sampleCount)
                 samples.withUnsafeMutableBytes { memcpy($0.baseAddress!, base.advanced(by: dataStart), dataBytes) }
                 return samples
@@ -229,7 +243,10 @@ final public class AudioConverter: Sendable {
     /// `resampleAudioFile` and `AudioSourceFactory` both read files through
     /// here, so a file gives the same samples whether a host transcribes its
     /// URL or the samples it read itself (#1112).
-    func convertFile(_ audioFile: AVAudioFile, emit: (UnsafeBufferPointer<Float>) throws -> Void) throws {
+    func convertFile(
+        _ audioFile: AVAudioFile, maxDirectFrames: Int64 = 16_000 * 600,
+        emit: (UnsafeBufferPointer<Float>) throws -> Void
+    ) throws {
         let inputFormat = audioFile.processingFormat
         // Files always convert to mono Float32 at the target rate, whatever
         // the target format's other fields say.
@@ -277,7 +294,6 @@ final public class AudioConverter: Sendable {
         if inputFormat.sampleRate == outputFormat.sampleRate && inputFormat.channelCount == 1
             && inputFormat.commonFormat == .pcmFormatFloat32 && !inputFormat.isInterleaved
         {
-            let maxDirectFrames: Int64 = 16_000 * 600  // up to 10 min in one read (~38 MB)
             let directCapacity = AVAudioFrameCount(max(1, min(audioFile.length, maxDirectFrames)))
             if directCapacity > chunkFrames,
                 let largeBuffer = AVAudioPCMBuffer(pcmFormat: inputFormat, frameCapacity: directCapacity),

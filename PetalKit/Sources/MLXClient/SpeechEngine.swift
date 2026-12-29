@@ -150,8 +150,12 @@ actor SpeechEngine {
     func transcribe(_ url: URL) async throws -> String {
         switch backend {
         case let .tinyASR(engine):
-            let samples = try AudioConverter().resampleAudioFile(url)
-            return try engine.transcribe(samples, language: SpokenLanguage.tinyASRLanguage(chosen: language, pack: engine.pack).code)
+            let code = SpokenLanguage.tinyASRLanguage(chosen: language, pack: engine.pack).code
+            return try TinyASREngine.transcribeFile { receive in
+                try AudioConverter().resampleAudioFile(url, emit: receive)
+            } decode: { samples in
+                try engine.transcribe(samples, language: code)
+            }
         case let .cohereNano(engine):
             let samples = try AudioConverter().resampleAudioFile(url)
             let (text, _) = try engine.transcribe(samples, mode: .verbatim, language: cohereLanguage.code)

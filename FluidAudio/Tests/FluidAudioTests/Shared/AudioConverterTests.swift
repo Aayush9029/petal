@@ -404,11 +404,35 @@ final class AudioConverterTests: XCTestCase {
         }
 
         let streamed = try audioConverter.resampleAudioFile(url)
+        var emitted = [Float]()
+        try audioConverter.resampleAudioFile(url) { emitted.append(contentsOf: $0) }
+        XCTAssertTrue(emitted.elementsEqual(streamed))
         let whole = try audioConverter.resampleWithAVAudio(samples, from: rate, to: 16_000, sliceFrames: count)
         XCTAssertEqual(streamed.count, whole.count, "streaming changed the output length")
         var maxDiff: Float = 0
         for (a, b) in zip(streamed, whole) { maxDiff = max(maxDiff, abs(a - b)) }
         XCTAssertLessThan(maxDiff, 1e-5, "streaming changed the samples")
+    }
+
+    func testLongMonoFileEmitsBoundedChunksAndPropagatesCancellation() throws {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("fluidaudio-chunks-\(UUID().uuidString).wav")
+        defer { try? FileManager.default.removeItem(at: url) }
+        var samples = [Float](repeating: 0.25, count: 16_000 * 60 + 1)
+        samples[0] = -0.5
+        samples[samples.count - 1] = 0.75
+        try AudioWAV.data(from: samples, sampleRate: 16_000).write(to: url)
+        let expected = try audioConverter.resampleAudioFile(url)
+        var count = 0
+        try audioConverter.resampleAudioFile(url) { buffer in
+            XCTAssertLessThanOrEqual(buffer.count, 5 * 16_000)
+            XCTAssertTrue(buffer.elementsEqual(expected.dropFirst(count).prefix(buffer.count)))
+            count += buffer.count
+        }
+        XCTAssertEqual(count, samples.count)
+        XCTAssertThrowsError(try audioConverter.resampleAudioFile(url) { _ in throw CancellationError() }) {
+            XCTAssertTrue($0 is CancellationError)
+        }
     }
 
     /// `transcribe(url)` converts files past `streamingThreshold` to disk,
