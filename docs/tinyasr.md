@@ -34,6 +34,8 @@ actor DictationSession {
 
 Reuse the session for each recording. Input is normalized mono Float32 PCM at 16 kHz. Pass a language code from `pack.languages`. The engine reuses mutable scratch buffers, so serialize calls and release the session when switching packs.
 
+For long imports, use `TinyASREngine.transcribeFile(read:decode:)`. In `read`, pass each successive PCM buffer to the receiver before reusing the buffer. In `decode`, call `engine.transcribe(_:language:)` with the same language throughout the file. The helper retains up to 90 seconds of input and 300 ms of lookahead to find a quiet cut. The final word stays in the recording even when a file ends just after a cut.
+
 The engine adapts the [TinyASR reference implementation](https://github.com/dkaraush/tinyasr) to Swift. It computes 80 log-mel features per frame and runs a Zipformer encoder with either Metal or Core ML. For long recordings, overlapping windows share context and the decoder carries pending tokens across windows. Every 90 seconds or less, the engine splits near a low-energy interval to bound working memory. The [Apache 2.0 license and attribution](../PetalKit/Sources/TinyASR/Resources/TinyASR-LICENSE.txt) ship with the engine.
 
 ## Testing with saved audio

@@ -2,6 +2,9 @@ import Accelerate
 import Foundation
 
 public final class TinyASREngine {
+    private static let sampleLimit = 90 * TinyASRFeatures.sampleRate
+    private static let minimumTail = 4_800
+
     public let pack: TinyASRPack
     private let metadata: TinyASRMetadata
     private let features: TinyASRFeatures
@@ -48,13 +51,11 @@ public final class TinyASREngine {
             throw TinyASRError.unsupportedLanguage(language)
         }
         let padding = 12 * TinyASRFeatures.frameShift
-        // Bound feature, projection and decoder storage for file imports.
-        let limit = 90 * TinyASRFeatures.sampleRate
         var text: [String] = []
         var start = 0
         while start < samples.count {
             try Task.checkCancellation()
-            let end = Self.nextBoundary(in: samples, from: start, limit: limit)
+            let end = Self.nextBoundary(in: samples, from: start, limit: Self.sampleLimit)
             let chunk = samples[start..<end]
             guard vDSP.sumOfSquares(chunk).isFinite else { throw TinyASRError.invalidAudio }
             if chunk.count >= 16 * 160, vDSP.maximumMagnitude(chunk) > 0.0001 {
@@ -71,10 +72,44 @@ public final class TinyASREngine {
         return text.joined(separator: " ")
     }
 
+    /// Feed consecutive mono 16 kHz buffers. The read callback owns each buffer until its receiver returns.
+    public static func transcribeFile(
+        read: (_ receive: (UnsafeBufferPointer<Float>) throws -> Void) throws -> Void,
+        decode: @escaping ([Float]) throws -> String
+    ) throws -> String {
+        // Wait for the minimum tail so a file ending just past the limit uses the same cut as an in-memory decode.
+        let capacity = sampleLimit + minimumTail
+        var pending = [Float]()
+        var parts = [String]()
+
+        func flush() throws {
+            try Task.checkCancellation()
+            let end = nextBoundary(in: pending, from: 0, limit: sampleLimit)
+            let text = try decode(end == pending.count ? pending : Array(pending[..<end]))
+            try Task.checkCancellation()
+            if !text.isEmpty { parts.append(text) }
+            pending.removeFirst(end)
+        }
+
+        try Task.checkCancellation()
+        try read { buffer in
+            try Task.checkCancellation()
+            var start = 0
+            while start < buffer.count {
+                let end = start + min(buffer.count - start, capacity - pending.count)
+                pending.append(contentsOf: buffer[start..<end])
+                if pending.count == capacity { try flush() }
+                start = end
+            }
+        }
+        while !pending.isEmpty { try flush() }
+        return parts.joined(separator: " ")
+    }
+
     static func nextBoundary(in samples: [Float], from start: Int, limit: Int) -> Int {
         guard samples.count - start > limit else { return samples.count }
         let window = 1_600
-        let last = min(start + limit, samples.count - 4_800)
+        let last = min(start + limit, samples.count - minimumTail)
         let first = max(start + limit / 2, last - 5 * 16_000)
         var best = last
         var energy = Float.infinity

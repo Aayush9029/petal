@@ -210,6 +210,62 @@ struct TinyASRTests {
         #expect(TinyASREngine.nextBoundary(in: samples, from: 1, limit: limit) == samples.count)
     }
 
+    @Test func fileInputPreservesEverySampleAcrossReadSizesAndShortTails() throws {
+        let limit = 90 * 16_000
+        let pause = limit - 32_000
+        var samples = [Float](repeating: 0.25, count: limit * 2 + 1)
+        samples.replaceSubrange((pause - 800)..<(pause + 800), with: repeatElement(0, count: 1_600))
+        samples[0] = 0.5
+        samples[samples.count - 1] = 1
+        for count in [limit, limit + 1, samples.count] {
+            let whole = Array(samples.prefix(count))
+            var expected = [Int]()
+            while (expected.last ?? 0) < count {
+                expected.append(TinyASREngine.nextBoundary(in: whole, from: expected.last ?? 0, limit: limit))
+            }
+            for size in [4_093, limit + 4_800, samples.count] {
+                var consumed = 0
+                var cuts = [Int]()
+                let text = try TinyASREngine.transcribeFile { receive in
+                    try samples.withUnsafeBufferPointer { buffer in
+                        for start in stride(from: 0, to: count, by: size) {
+                            try receive(UnsafeBufferPointer(rebasing: buffer[start..<min(start + size, count)]))
+                        }
+                    }
+                } decode: { chunk in
+                    let end = min(count, consumed + chunk.count)
+                    #expect(chunk.count <= limit)
+                    #expect(chunk.elementsEqual(samples[consumed..<end]))
+                    consumed = end
+                    cuts.append(end)
+                    return end == count ? "end" : (cuts.count == 1 ? "start" : "")
+                }
+                #expect(consumed == count)
+                #expect(cuts == expected)
+                #expect(text == (count == limit ? "end" : "start end"))
+            }
+        }
+    }
+
+    @Test func fileInputHandlesEmptyReadsAndStopsOnFailure() throws {
+        let empty = try TinyASREngine.transcribeFile { receive in
+            try receive(UnsafeBufferPointer(start: nil, count: 0))
+        } decode: { _ in
+            Issue.record("Empty input should not reach the decoder.")
+            return ""
+        }
+        #expect(empty.isEmpty)
+        let samples = [Float](repeating: 0.2, count: 91 * 16_000)
+        #expect(throws: CancellationError.self) {
+            try TinyASREngine.transcribeFile { receive in
+                try samples.withUnsafeBufferPointer(receive)
+                Issue.record("Reading continued after a failed decode.")
+            } decode: { _ in
+                throw CancellationError()
+            }
+        }
+    }
+
     @Test(
         .enabled(if: ProcessInfo.processInfo.environment["PETAL_TEST_TINYASR"] == "1"),
         arguments: ModelOption.allCases.filter { $0.provider == .telegram }
