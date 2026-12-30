@@ -23,14 +23,15 @@
   </a>
 </p>
 
+<p align="center">
+  <img src="https://github.com/user-attachments/assets/3b5190e8-fe02-4225-9b77-f57c2127fe8d" width="100%">
+</p>
 
-
-
-
-  <p align="center">
-    <img src="https://github.com/user-attachments/assets/3b5190e8-fe02-4225-9b77-f57c2127fe8d" width="100%">
-            <video src="https://github.com/user-attachments/assets/bd173a8c-604d-4e56-8d39-fb6c63481113"/></video>
-  </p>
+<p align="center">
+  <a href="https://github.com/user-attachments/assets/bd173a8c-604d-4e56-8d39-fb6c63481113">
+    <img src="assets/readme/transcribe-file-to-clipboard.webp" width="100%" alt="Drag an audio file onto Petal in the menu bar, then paste the transcript with Command-V.">
+  </a>
+</p>
 
 ## ✨ Optional Text Cleanup
 
