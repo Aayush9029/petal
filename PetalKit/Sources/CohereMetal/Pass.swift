@@ -2,24 +2,44 @@ import Foundation
 import Metal
 
 final class Pass {
+    enum Error: LocalizedError {
+        case encoderUnavailable
+
+        var errorDescription: String? {
+            switch self {
+            case .encoderUnavailable: "Could not create Metal compute command encoder"
+            }
+        }
+    }
+
     let cb: MTLCommandBuffer
     private(set) var encoder: MTLComputeCommandEncoder
     private let profiler: Profiler?
+    private var ended = false
 
-    init(_ cb: MTLCommandBuffer, profiler: Profiler? = nil) {
+    init(_ cb: MTLCommandBuffer, profiler: Profiler? = nil) throws {
+        guard let encoder = cb.makeComputeCommandEncoder() else { throw Error.encoderUnavailable }
         self.cb = cb
         self.profiler = profiler
-        encoder = cb.makeComputeCommandEncoder()!
+        self.encoder = encoder
     }
 
-    func begin(_ category: String) -> MTLComputeCommandEncoder {
-        guard let profiler, let (descriptor, ok) = profiler.passDescriptor(category), ok else { return encoder }
+    func begin(_ category: String) throws -> MTLComputeCommandEncoder {
+        guard !ended else { throw Error.encoderUnavailable }
+        guard let profiler, let descriptor = profiler.passDescriptor(category) else { return encoder }
         encoder.endEncoding()
-        encoder = cb.makeComputeCommandEncoder(descriptor: descriptor)!
+        ended = true
+        guard let next = cb.makeComputeCommandEncoder(descriptor: descriptor) else { throw Error.encoderUnavailable }
+        encoder = next
+        ended = false
         return encoder
     }
 
-    func end() { encoder.endEncoding() }
+    func end() {
+        guard !ended else { return }
+        ended = true
+        encoder.endEncoding()
+    }
 }
 
 /// GPU time per category, from stage-boundary timestamps (several sample buffers: each holds at most 4096 samples).
@@ -37,7 +57,7 @@ public final class Profiler {
         self.set = set
     }
 
-    func passDescriptor(_ category: String) -> (MTLComputePassDescriptor, Bool)? {
+    func passDescriptor(_ category: String) -> MTLComputePassDescriptor? {
         let slot = labels.count % Profiler.perBuffer
         if slot == 0 {
             let d = MTLCounterSampleBufferDescriptor()
@@ -47,12 +67,13 @@ public final class Profiler {
             guard let b = try? device.makeCounterSampleBuffer(descriptor: d) else { return nil }
             buffers.append(b)
         }
+        guard let sampleBuffer = buffers.last else { return nil }
         let d = MTLComputePassDescriptor()
-        d.sampleBufferAttachments[0].sampleBuffer = buffers.last!
+        d.sampleBufferAttachments[0].sampleBuffer = sampleBuffer
         d.sampleBufferAttachments[0].startOfEncoderSampleIndex = slot * 2
         d.sampleBufferAttachments[0].endOfEncoderSampleIndex = slot * 2 + 1
         labels.append(category)
-        return (d, true)
+        return d
     }
 
     public func reset() { labels.removeAll(); buffers.removeAll() }
@@ -67,6 +88,7 @@ public final class Profiler {
         }
         var totals: [String: (Double, Int)] = [:]
         for (i, label) in labels.enumerated() {
+            guard 2 * i + 1 < stamps.count else { break }
             let a = stamps[2 * i], b = stamps[2 * i + 1]
             guard b >= a, a != 0 else { continue }
             let us = Double(b - a) / 1000  // Apple GPU timestamps are in nanoseconds

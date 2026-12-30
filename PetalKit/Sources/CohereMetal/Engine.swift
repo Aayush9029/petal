@@ -31,11 +31,23 @@ public final class Engine {
     private let x, xn, h, qkv, ah, g, g2, enc: MTLBuffer
     private let encCosSin, decCosSin: MTLBuffer
     private let crossKV, crossKVW, crossKNW, xd, dqkv, dah, dq, dh, logits, cacheK, cacheV, tokens, state, indirectArgs: MTLBuffer
+    // A completion word belongs to a single command until the CPU observes its result.
+    private let doneFlags: [MTLBuffer]
+    private let copyDone: MTLComputePipelineState
+    private static let serialDoneByteOffset = MemoryLayout<Int32>.stride
+    private static let batchDoneByteOffset = 2 * MemoryLayout<Int32>.stride
     /// Decoder rows fed per step at most (Kernels.metal MAX_ROWS): the first step feeds the whole prompt.
     static let maxRows = 8
+    // With fewer than three active chunks, serial decoding is as fast and uses less memory.
+    private static let minBatch = 3
+    private static let maxBatch = maxRows
     private var packed: MTLBuffer!
     private var dec: DecoderRefs!
     private var encRefs: EncoderRefs!
+    private let supportsBatchDecode: Bool
+    private lazy var batchCore = makeBatchCore()
+    private lazy var batch4Mats = makeBatchMatSet(nv: 4)
+    private lazy var batch8Mats = makeBatchMatSet(nv: 8)
 
     /// `int4`: decoder roles stored at 4 bits; the rest are int8. All 4-bit scores the same as fp16 (see README, Accuracy)
     /// and reads 37% fewer bytes per token than int8.
@@ -129,7 +141,7 @@ public final class Engine {
         cacheK = bp(L * cfg.decoder.kv_heads * maxLen * cfg.decoder.head_dim * 2)
         cacheV = bp(L * cfg.decoder.kv_heads * maxLen * cfg.decoder.head_dim * 2)
         tokens = b(maxLen * 4)
-        state = b(32)
+        state = b(MemoryLayout<DecState>.stride)
         indirectArgs = b(16 * 12)
 
         func ropeTablePacked(_ positions: Int, _ headDim: Int, _ theta: Double) -> MTLBuffer {
@@ -146,9 +158,16 @@ public final class Engine {
         }
         encCosSin = ropeTablePacked(maxT3 + 8, D / cfg.encoder.heads, cfg.encoder.rope_theta)
         decCosSin = ropeTablePacked(maxLen + 8, cfg.decoder.head_dim, cfg.decoder.rope_theta)
+        doneFlags = try (0..<DecodeQueue<MTLCommandBuffer>.maxInFlight).map { _ in
+            guard let buf = device.makeBuffer(length: 16, options: .storageModeShared) else {
+                throw EngineRuntimeError.bufferAllocationFailed
+            }
+            return buf
+        }
+        copyDone = try gpu.pipeline("copy_done")
+        supportsBatchDecode = int4 == Set(Role.allCases) && rows.isEmpty
         let preferWideLongTiles = Engine.prefersWideLongWindowTiles(device)
         try warmPipelines(preferWideLongTiles: preferWideLongTiles)
-        guard cfg.decoder.dim == 1024 else { throw EngineError.badModel("dec_next expects a decoder width of 1024") }
         guard cfg.prompts.values.allSatisfy({ $0.values.allSatisfy { $0.count <= Engine.maxRows } }) else {
             throw EngineError.badModel("prompt longer than \(Engine.maxRows)")
         }
@@ -159,9 +178,82 @@ public final class Engine {
         try quantizeDecoder(int4: int4, rows: rows)
     }
 
+    private enum EngineRuntimeError: LocalizedError {
+        case commandBufferUnavailable, commandEncoderUnavailable, commandBufferFailed, bufferAllocationFailed
+        case invalidStepCostParameters
+        case invalidBatchLayout
+        case chunkOutOfBounds(samples: Int, maxBytes: Int)
+
+        var errorDescription: String? {
+            switch self {
+            case .commandBufferUnavailable: "Could not create Metal command buffer"
+            case .commandEncoderUnavailable: "Could not create Metal command encoder"
+            case .commandBufferFailed: "Metal command buffer failed"
+            case .bufferAllocationFailed: "Could not allocate Metal buffer"
+            case .invalidStepCostParameters: "Invalid stepCost parameters"
+            case .invalidBatchLayout: "The Metal decoder batch exceeds the available slots or score storage"
+            case let .chunkOutOfBounds(samples, maxBytes):
+                "Audio chunk (\(samples) samples) exceeds buffer limit (\(maxBytes) bytes)"
+            }
+        }
+    }
+
+    private func makeCommandBuffer() throws -> MTLCommandBuffer {
+        guard let cb = gpu.queue.makeCommandBuffer() else { throw EngineRuntimeError.commandBufferUnavailable }
+        return cb
+    }
+
+    private static func commandBufferError(_ cb: MTLCommandBuffer) -> Error? {
+        cb.error ?? (cb.status == .error ? EngineRuntimeError.commandBufferFailed : nil)
+    }
+
+    private func makeCommandQueue() -> DecodeQueue<MTLCommandBuffer> {
+        let flags = doneFlags
+        return DecodeQueue(
+            wait: { cb in
+                cb.waitUntilCompleted()
+                let gpuTime = cb.gpuEndTime > cb.gpuStartTime ? cb.gpuEndTime - cb.gpuStartTime : 0
+                return (Self.commandBufferError(cb), gpuTime)
+            },
+            readDone: { slot in
+                flags[slot].contents().load(as: Int32.self)
+            }
+        )
+    }
+
+    private func submitCommandBuffer(
+        doneSource: (buffer: MTLBuffer, offset: Int)? = nil,
+        doneSlot: Int? = nil,
+        _ encode: (Pass) throws -> Void
+    ) throws -> MTLCommandBuffer {
+        try autoreleasepool {
+            let cb = try makeCommandBuffer()
+            let pass = try Pass(cb, profiler: profiler)
+            defer { pass.end() }
+            try encode(pass)
+            if let doneSource, let doneSlot {
+                let e = try pass.begin("copy_done")
+                e.setComputePipelineState(copyDone)
+                e.setBuffer(doneSource.buffer, offset: doneSource.offset, index: 0)
+                e.setBuffer(doneFlags[doneSlot], offset: 0, index: 1)
+                e.dispatchThreadgroups(
+                    MTLSize(width: 1, height: 1, depth: 1),
+                    threadsPerThreadgroup: MTLSize(width: 1, height: 1, depth: 1)
+                )
+            }
+            pass.end()
+            cb.commit()
+            return cb
+        }
+    }
+
     /// The decoder's matrices, by role. Each is stored as int8 (a scale per row) or 4-bit (a scale and offset per group
     /// of 32), chosen per role: `int4` lists the roles kept at 4 bits.
     public enum Role: String, CaseIterable { case qkv, selfO = "self-o", crossQ = "cross-q", crossO = "cross-o", gateUp = "gate-up", down, head }
+
+    private struct BatchMat { let pipeline: MTLComputePipelineState; let perGroup, threads, tgBytes: Int }
+    private struct BatchMatSet { let qkv, selfO, crossQ, crossO, gateUp, down, head: BatchMat; let headPairs: Int }
+    private struct BatchCorePipelines { let batchInit, selfAttnOneBatch, crossAttnBatch, nextBatch: MTLComputePipelineState }
 
     private struct Mat {
         let q: Int, s: Int  // offsets of the packed weights and of the scales
@@ -188,87 +280,230 @@ public final class Engine {
         let selfAttnThreads, crossAttnThreads, selfAttnOneThreads, selfAttnOneGroups: Int
     }
 
+    // The field order and padding must match DecState and BatchDecState in Kernels.metal.
+    struct DecState {
+        var pos: Int32
+        var done: Int32 = 0
+        var promptLen: Int32
+        var maxLen: Int32
+        var eos: Int32
+        var padding: (Int32, Int32, Int32) = (0, 0, 0)
+    }
+
+    struct BatchDecState {
+        var activeCount: Int32
+        var activeMask: Int32 = 0
+        var allDone: Int32 = 0
+        var maxLen: Int32
+        var eos: Int32
+        var padding: (Int32, Int32, Int32) = (0, 0, 0)
+        var pos = SIMD8<Int32>()
+        var done = SIMD8<Int32>(repeating: 1)
+        var encLen = SIMD8<Int32>()
+    }
+
+    // Keep the extra caches only for the duration of the file transcription.
+    private struct BatchBuffers {
+        let slots, maxHeadPairs, audioSlotBytes, crossKVSlotBytes, cacheSlotBytes: Int
+        let audio, crossKV, cacheK, cacheV, xd, logits, tokens, slotStates, batchState: MTLBuffer
+
+        init?(engine: Engine, slots: Int, headPairs: Int) {
+            let device = engine.device
+            guard (Engine.minBatch...Engine.maxBatch).contains(slots),
+                  engine.crossKV.length / 2 <= Int32.max, engine.cacheK.length / 2 <= Int32.max else { return nil }
+            let hiddenBytes = engine.cfg.decoder.dim * MemoryLayout<Float>.stride
+            let scoreBytes = headPairs * 8
+            let bytesPerSlot = engine.audioBuf.length + engine.crossKV.length + 2 * engine.cacheK.length
+                + engine.tokens.length + engine.state.length + hiddenBytes + scoreBytes
+            let budget = device.recommendedMaxWorkingSetSize
+            let projected = device.currentAllocatedSize + slots * bytesPerSlot + MemoryLayout<BatchDecState>.stride
+            guard budget == 0 || UInt64(projected) <= budget else { return nil }
+
+            // The batch encoder uses exactly the same strides and storage modes as the serial encoder.
+            func repeated(_ buffer: MTLBuffer) -> MTLBuffer? {
+                guard buffer.length <= device.maxBufferLength / slots else { return nil }
+                return device.makeBuffer(length: slots * buffer.length, options: buffer.resourceOptions)
+            }
+            guard let audio = repeated(engine.audioBuf), let crossKV = repeated(engine.crossKV),
+                  let cacheK = repeated(engine.cacheK), let cacheV = repeated(engine.cacheV),
+                  let tokens = repeated(engine.tokens), let states = repeated(engine.state),
+                  let xd = device.makeBuffer(length: slots * hiddenBytes, options: .storageModePrivate),
+                  let logits = device.makeBuffer(length: slots * scoreBytes, options: .storageModePrivate),
+                  let state = device.makeBuffer(length: MemoryLayout<BatchDecState>.stride, options: .storageModeShared)
+            else { return nil }
+            self.slots = slots
+            maxHeadPairs = headPairs
+            audioSlotBytes = engine.audioBuf.length
+            crossKVSlotBytes = engine.crossKV.length
+            cacheSlotBytes = engine.cacheK.length
+            self.audio = audio
+            self.crossKV = crossKV
+            self.cacheK = cacheK
+            self.cacheV = cacheV
+            self.xd = xd
+            self.logits = logits
+            self.tokens = tokens
+            slotStates = states
+            batchState = state
+        }
+    }
+
+    private static func roleSpec(_ role: Role) -> (epi: Epi, norm: Bool) {
+        switch role {
+        case .qkv, .crossQ: (.store, true)
+        case .selfO, .crossO, .down: (.residual, false)
+        case .gateUp: (.swiglu, true)
+        case .head: (.argmax, true)
+        }
+    }
+
+    private static func q4Choice(_ role: Role, batched: Bool = false) -> (lanes: Int, r: Int, threads: Int) {
+        switch role {
+        case .qkv:    (8, 1, 128)
+        case .selfO:  (32, 1, batched ? 256 : 64)
+        case .crossO: (16, 1, batched ? 128 : 256)
+        case .crossQ, .gateUp, .down: (32, 1, 256)
+        case .head:   (32, 2, 256)
+        }
+    }
+
+    private typealias BatchPipelines = (core: BatchCorePipelines, mats: BatchMatSet)
+
+    private func resolveBatchPipelines(batch: Int) -> BatchPipelines? {
+        guard supportsBatchDecode, (Self.minBatch...Self.maxBatch).contains(batch),
+              let core = batchCore, let mats = batch <= 4 ? batch4Mats : batch8Mats else { return nil }
+        return (core, mats)
+    }
+
+    private func makeBatchCore() -> BatchCorePipelines? {
+        guard let start = try? gpu.pipeline("dec_batch_init"),
+              let selfAttention = try? gpu.pipeline("dec_self_attn_one_batch"),
+              let crossAttention = try? gpu.pipeline("dec_cross_attn_batch"),
+              let next = try? gpu.pipeline("dec_next_batch"),
+              [start, selfAttention, crossAttention, next].allSatisfy({ $0.threadExecutionWidth == 32 }),
+              start.maxTotalThreadsPerThreadgroup >= 32,
+              selfAttention.maxTotalThreadsPerThreadgroup >= dec.selfAttnOneThreads,
+              crossAttention.maxTotalThreadsPerThreadgroup >= dec.crossAttnThreads,
+              next.maxTotalThreadsPerThreadgroup >= 256 else { return nil }
+        return BatchCorePipelines(batchInit: start, selfAttnOneBatch: selfAttention,
+                                  crossAttnBatch: crossAttention, nextBatch: next)
+    }
+
+    private func makeBatchMatSet(nv: Int) -> BatchMatSet? {
+        let dc = cfg.decoder
+        func makeMat(_ role: Role, K: Int) throws -> BatchMat? {
+            let (epi, norm) = Self.roleSpec(role), bc = Self.q4Choice(role, batched: true)
+            let bName = bc.lanes == 32 ? "gemv_q4_batch\(nv)_r\(bc.r)" : "gemv_q4_batch\(nv)_l\(bc.lanes)_r\(bc.r)"
+            let bPipe = try gpu.pipeline(bName, ints: [0: epi.rawValue, 7: Int32(K / 32)], bools: [4: norm, 6: role == .head])
+            // The normalized path caches one tile, 32 group sums and up to eight SIMD partials per lane.
+            let scratch = norm ? nv * (16 * 33 + 32 + 8) * 4 : 16
+            guard bPipe.threadExecutionWidth == 32, bc.threads <= min(256, bPipe.maxTotalThreadsPerThreadgroup),
+                  scratch + bPipe.staticThreadgroupMemoryLength <= gpu.device.maxThreadgroupMemoryLength else { return nil }
+            return BatchMat(pipeline: bPipe, perGroup: bc.threads / bc.lanes * bc.r, threads: bc.threads, tgBytes: scratch)
+        }
+
+        do {
+            guard let qkv = try makeMat(.qkv, K: dc.dim), let selfO = try makeMat(.selfO, K: dc.dim),
+                  let crossQ = try makeMat(.crossQ, K: dc.dim), let crossO = try makeMat(.crossO, K: dc.dim),
+                  let gateUp = try makeMat(.gateUp, K: dc.dim), let down = try makeMat(.down, K: dc.ffn),
+                  let head = try makeMat(.head, K: dc.dim)
+            else { return nil }
+            let headPairs = (dc.vocab + head.perGroup - 1) / head.perGroup
+            return BatchMatSet(qkv: qkv, selfO: selfO, crossQ: crossQ, crossO: crossO,
+                               gateUp: gateUp, down: down, head: head, headPairs: headPairs)
+        } catch {
+            return nil
+        }
+    }
+
+    private func prepareBatchExecution(activeCount: Int) -> BatchBuffers? {
+        guard supportsBatchDecode, activeCount >= Engine.minBatch else { return nil }
+        let desired = min(Engine.maxBatch, activeCount)
+        for slots in (desired > 4 ? [desired, 4] : [desired]) {
+            guard let pipelines = resolveBatchPipelines(batch: slots) else { continue }
+            if let buffers = BatchBuffers(engine: self, slots: slots, headPairs: pipelines.mats.headPairs) {
+                return buffers
+            }
+        }
+        return nil
+    }
+
     /// Makes the quantised copies of the decoder's matrices on the GPU. The tied embedding gets a copy for the output
     /// head; the fp16 original stays for looking up token embeddings.
     private func quantizeDecoder(int4: Set<Role>, rows rowChoice: [Role: Int]) throws {
         let dc = cfg.decoder
         let names: [(Role, String)] = [(.qkv, "self.qkv.w"), (.selfO, "self.o.w"), (.crossQ, "cross.q.w"), (.crossO, "cross.o.w"),
                                        (.gateUp, "mlp.gu.w"), (.down, "mlp.down.w")]
-        var jobs: [(role: Role, name: String)] = [(.head, "dec.embed")]
-        for i in 0..<dc.layers { jobs += names.map { ($0.0, "dec.\(i).\($0.1)") } }
+        var specs: [(role: Role, name: String)] = [(.head, "dec.embed")]
+        for i in 0..<dc.layers { specs += names.map { ($0.0, "dec.\(i).\($0.1)") } }
 
-        func q4Choice(_ role: Role) -> (lanes: Int, r: Int, threads: Int, tgCache: Bool) {
-            switch role {
-            case .qkv:    (8, 1, 128, true)
-            case .selfO:  (32, 1, 64, false)
-            case .crossQ: (32, 1, 256, true)
-            case .crossO: (16, 1, 256, false)
-            case .gateUp: (32, 1, 256, true)
-            case .down:   (32, 1, 256, false)
-            case .head:   (32, 2, 256, true)
-            }
-        }
-
-        var at: [String: (q: Int, s: Int)] = [:]
+        struct QuantJob { let role: Role; let name: String; let rows, K, q, s, srcOffset: Int }
+        var jobs: [QuantJob] = []
+        jobs.reserveCapacity(specs.count)
+        var at: [String: QuantJob] = [:]
         var size = 0
-        for job in jobs {
-            let shape = model.entries[job.name]!.shape, rows = shape[0], K = shape[1]
-            let four = int4.contains(job.role)
+        for spec in specs {
+            guard let entry = model.entries[spec.name], entry.shape.count == 2 else {
+                throw EngineError.badModel("missing tensor \(spec.name)")
+            }
+            let rows = entry.shape[0], K = entry.shape[1]
+            let four = int4.contains(spec.role)
             let q = size, sc = q + (four ? rows * K / 2 : rows * K)
             size = (sc + (four ? rows * K / 32 * 4 : rows * 4) + 255) / 256 * 256
-            at[job.name] = (q, sc)
+            let job = QuantJob(role: spec.role, name: spec.name, rows: rows, K: K, q: q, s: sc, srcOffset: entry.offset)
+            jobs.append(job)
+            at[spec.name] = job
         }
-        let buffer = gpu.device.makeBuffer(length: size, options: .storageModePrivate)!
-        let cb = gpu.queue.makeCommandBuffer()!
-        let e = cb.makeComputeCommandEncoder(dispatchType: .concurrent)!
+        guard let buffer = gpu.device.makeBuffer(length: max(size, 16), options: .storageModePrivate) else {
+            throw EngineRuntimeError.bufferAllocationFailed
+        }
         let q8Pipe = try gpu.pipeline("quantize_rows"), q4Pipe = try gpu.pipeline("quantize_rows_q4")
+        let cb = try makeCommandBuffer()
+        guard let e = cb.makeComputeCommandEncoder(dispatchType: .concurrent) else {
+            throw EngineRuntimeError.commandEncoderUnavailable
+        }
         for job in jobs {
-            let shape = model.entries[job.name]!.shape, (q, sc) = at[job.name]!
-            var K = Int32(shape[1])
-            e.setBuffer(model.buffer, offset: model.offset(job.name), index: 0)
-            e.setBuffer(buffer, offset: q, index: 1)
-            e.setBuffer(buffer, offset: sc, index: 2)
+            var K = Int32(job.K)
+            e.setBuffer(model.buffer, offset: job.srcOffset, index: 0)
+            e.setBuffer(buffer, offset: job.q, index: 1)
+            e.setBuffer(buffer, offset: job.s, index: 2)
             e.setBytes(&K, length: 4, index: 3)
             if int4.contains(job.role) {
                 e.setComputePipelineState(q4Pipe)
-                e.dispatchThreads(MTLSize(width: shape[1] / 32, height: shape[0], depth: 1), threadsPerThreadgroup: MTLSize(width: 32, height: 8, depth: 1))
+                e.dispatchThreads(MTLSize(width: job.K / 32, height: job.rows, depth: 1), threadsPerThreadgroup: MTLSize(width: 32, height: 8, depth: 1))
             } else {
                 e.setComputePipelineState(q8Pipe)
-                e.dispatchThreadgroups(MTLSize(width: shape[0], height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1))
+                e.dispatchThreadgroups(MTLSize(width: job.rows, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1))
             }
         }
         e.endEncoding()
         cb.commit()
         cb.waitUntilCompleted()
-        if let error = cb.error { throw error }
+        if let error = Self.commandBufferError(cb) { throw error }
         packed = buffer
 
         func mat(_ name: String, _ role: Role) throws -> Mat {
-            let (epi, norm): (Epi, Bool) = switch role {
-            case .qkv, .crossQ: (.store, true)
-            case .selfO, .crossO, .down: (.residual, false)
-            case .gateUp: (.swiglu, true)
-            case .head: (.argmax, true)
-            }
-            let four = int4.contains(role), (q, sc) = at[name]!
+            let (epi, norm) = Self.roleSpec(role)
+            guard let job = at[name] else { throw EngineError.badModel("missing tensor \(name)") }
+            let four = int4.contains(role)
             if four {
-                let choice = q4Choice(role)
+                let choice = Self.q4Choice(role)
                 let r = rowChoice[role] ?? choice.r
                 let lanes = rowChoice[role] != nil ? 32 : choice.lanes
                 let threads = rowChoice[role] != nil ? 256 : choice.threads
-                let K = model.entries[name]!.shape[1]
+                let K = job.K
                 let kName = lanes == 32 ? "gemv_q4_r\(r)" : "gemv_q4_l\(lanes)_r\(r)"
-                let pipeline = try gpu.pipeline(kName, ints: [0: epi.rawValue, 7: Int32(K / 32)], bools: [2: true, 4: norm, 5: choice.tgCache, 6: role == .head])
+                let pipeline = try gpu.pipeline(kName, ints: [0: epi.rawValue, 7: Int32(K / 32)], bools: [2: true, 4: norm, 5: norm, 6: role == .head])
                 let multiRow = try gpu.pipeline("gemv_q4_r1_rows", ints: [0: epi.rawValue, 7: Int32(K / 32)], bools: [2: true, 4: norm, 5: false, 6: false])
-                let tgBytes = choice.tgCache ? (16 * (K / 32 + 1) + K / 32 + 8) * 4 : 16
+                let tgBytes = norm ? (16 * (K / 32 + 1) + K / 32 + 8) * 4 : 16
                 let perGroup = (threads / 32) * (32 / lanes) * r
-                return Mat(q: q, s: sc, pipeline: pipeline, perGroup: perGroup, threads: threads, tgBytes: tgBytes,
+                return Mat(q: job.q, s: job.s, pipeline: pipeline, perGroup: perGroup, threads: threads, tgBytes: tgBytes,
                            multiRow: multiRow, multiPerGroup: 8, multiThreads: 256)
             } else {
                 let r = rowChoice[role] ?? (role == .gateUp ? 2 : 4)
                 let pipeline = try gpu.pipeline("gemv_q8_r\(r)", ints: [0: epi.rawValue], bools: [2: true, 4: norm, 6: role == .head])
                 let multiRow = try gpu.pipeline("gemv_q8_r1_rows", ints: [0: epi.rawValue], bools: [2: true, 4: norm, 6: false])
-                return Mat(q: q, s: sc, pipeline: pipeline, perGroup: 8 * r, threads: 256, tgBytes: 16,
+                return Mat(q: job.q, s: job.s, pipeline: pipeline, perGroup: 8 * r, threads: 256, tgBytes: 16,
                            multiRow: multiRow, multiPerGroup: 8, multiThreads: 256)
             }
         }
@@ -394,17 +629,55 @@ public final class Engine {
 
     /// Transcribes 16 kHz mono samples in [-1, 1). Pass `language` (ISO 639-1 code such as `"en"`, `"fr"`, `"es"`, or `"auto"`) or `nil` for auto-detect.
     public func transcribe(_ audio: [Float], mode: Mode = .clean, language: String? = nil) throws -> (text: String, timing: Timing) {
+        try Task.checkCancellation()
         let resolvedLanguage = language ?? (cfg.prompts["auto"] != nil ? "auto" : "en")
         let limit = Int((cfg.mel.max_clip_s - cfg.mel.overlap_s) * 16000)
         let chunks = audio.count <= limit ? [audio[...]] : Engine.split(audio, config: cfg.mel)
-        var timing = Timing()
-        var texts: [String] = []
-        for chunk in chunks {
-            let (text, t) = try transcribeGuarded(chunk, mode: mode, language: resolvedLanguage, depth: 0)
-            timing.add(t)
-            if !text.isEmpty { texts.append(text) }
+        if chunks.count == 1 {
+            return try transcribeGuarded(chunks[0], mode: mode, language: resolvedLanguage, depth: 0)
         }
-        return (texts.joined(separator: Engine.separator(resolvedLanguage)), timing)
+
+        let active = try chunks.filter { chunk in
+            try Task.checkCancellation()
+            return isActiveChunk(chunk)
+        }
+        guard !active.isEmpty else { return ("", Timing()) }
+        let prompt = try resolvePrompt(mode: mode, language: resolvedLanguage)
+        return try autoreleasepool {
+            var timing = Timing()
+            var texts: [String] = []
+            let buffers = prepareBatchExecution(activeCount: active.count)
+            var remaining = active[...]
+            while !remaining.isEmpty {
+                try Task.checkCancellation()
+                let count = min(remaining.count, buffers?.slots ?? 1)
+                let group = remaining.prefix(count)
+                remaining = remaining.dropFirst(count)
+                guard let buffers, let pipelines = resolveBatchPipelines(batch: count),
+                      pipelines.mats.headPairs <= buffers.maxHeadPairs else {
+                    for chunk in group {
+                        let (text, t) = try transcribeActiveChunk(chunk, mode: mode, language: resolvedLanguage, depth: 0)
+                        timing.add(t)
+                        if !text.isEmpty { texts.append(text) }
+                    }
+                    continue
+                }
+
+                let (results, t) = try transcribeBatch(group, prompt: prompt, bufs: buffers, pipelines: pipelines)
+                timing.add(t)
+                for (chunk, result) in zip(group, results) {
+                    if needsRecovery(chunk, text: result.text, hitCap: result.hitCap, depth: 0) {
+                        let (text, recovery) = try recover(chunk, mode: mode, language: resolvedLanguage, depth: 0, spent: Timing())
+                        timing.add(recovery)
+                        if !text.isEmpty { texts.append(text) }
+                    } else {
+                        timing.tokens += result.tokens
+                        if !result.text.isEmpty { texts.append(result.text) }
+                    }
+                }
+            }
+            return (texts.joined(separator: Engine.separator(resolvedLanguage)), timing)
+        }
     }
 
     /// Runs the model once on a second of silence and drops the text. `transcribe` skips silence, so this is the way
@@ -482,8 +755,16 @@ public final class Engine {
         return split
     }
 
+    private func isActiveChunk(_ chunk: ArraySlice<Float>) -> Bool {
+        chunk.count / cfg.mel.hop >= 2 && Self.peakAmplitude(chunk) >= Self.silencePeakThreshold
+    }
+
     private func transcribeGuarded(_ chunk: ArraySlice<Float>, mode: Mode, language: String, depth: Int) throws -> (String, Timing) {
-        guard Self.peakAmplitude(chunk) >= Self.silencePeakThreshold else { return ("", Timing()) }
+        guard isActiveChunk(chunk) else { return ("", Timing()) }
+        return try transcribeActiveChunk(chunk, mode: mode, language: language, depth: depth)
+    }
+
+    private func transcribeActiveChunk(_ chunk: ArraySlice<Float>, mode: Mode, language: String, depth: Int) throws -> (String, Timing) {
         let (text, t, hitCap) = try transcribeChunk(chunk, mode: mode, language: language)
         if needsRecovery(chunk, text: text, hitCap: hitCap, depth: depth) {
             return try recover(chunk, mode: mode, language: language, depth: depth, spent: t)
@@ -491,14 +772,16 @@ public final class Engine {
         return (text, t)
     }
 
-    func needsRecovery(_ chunk: ArraySlice<Float>, text: String, hitCap: Bool, depth: Int) -> Bool {
+    private func needsRecovery(_ chunk: ArraySlice<Float>, text: String, hitCap: Bool, depth: Int) -> Bool {
         (hitCap || (!text.isEmpty && Self.hasLoop(text))) && depth < Self.maxRecoveryDepth
             && chunk.count >= 2 * Self.minRecoverySplitSamples
     }
 
     private func recover(_ chunk: ArraySlice<Float>, mode: Mode, language: String, depth: Int, spent: Timing) throws -> (String, Timing) {
+        try Task.checkCancellation()
         let cut = Self.quietMidpoint(chunk, win: cfg.mel.min_energy_window)
         let (leftText, leftT) = try transcribeGuarded(chunk[chunk.startIndex..<cut], mode: mode, language: language, depth: depth + 1)
+        try Task.checkCancellation()
         let (rightText, rightT) = try transcribeGuarded(chunk[cut..<chunk.endIndex], mode: mode, language: language, depth: depth + 1)
         var total = spent
         total.add(leftT)
@@ -541,67 +824,235 @@ public final class Engine {
         return out
     }
 
-    private func transcribeChunk(_ audio: ArraySlice<Float>, mode: Mode, language: String) throws -> (String, Timing, Bool) {
-        var timing = Timing()
-        let t0 = Date()
-        let T = audio.count / cfg.mel.hop  // the frames the extractor keeps
-        guard T >= 2 else { return ("", timing, false) }
-        let T1 = (T - 1) / 2 + 1, T2 = (T1 - 1) / 2 + 1, T3 = (T2 - 1) / 2 + 1
-        audio.withUnsafeBytes { _ = memcpy(audioBuf.contents(), $0.baseAddress!, $0.count) }
-        timing.mel = Date().timeIntervalSince(t0)  // the copy; the features themselves are made on the GPU
+    private struct ChunkDims {
+        let samples, T, T1, T2, T3: Int
+    }
 
+    private struct ChunkResult {
+        let text: String
+        let tokens: Int
+        let hitCap: Bool
+    }
+
+    private func resolvePrompt(mode: Mode, language: String) throws -> [Int] {
         guard let prompt = cfg.prompts[language]?[mode.rawValue] ?? cfg.prompts["en"]?[mode.rawValue] else {
             let supported = cfg.prompts.keys.sorted().joined(separator: ", ")
             throw EngineError.badModel("unsupported language '\(language)' (exported: \(supported))")
         }
+        return prompt
+    }
+
+    private func chunkDims(for audio: ArraySlice<Float>, maxBytes: Int) throws -> ChunkDims? {
+        let T = audio.count / cfg.mel.hop  // the frames the extractor keeps
+        guard T >= 2 else { return nil }
+        let T1 = (T - 1) / 2 + 1
+        let T2 = (T1 - 1) / 2 + 1
+        let T3 = (T2 - 1) / 2 + 1
+        let (byteCount, overflow) = audio.count.multipliedReportingOverflow(by: MemoryLayout<Float>.stride)
+        guard !overflow, byteCount <= maxBytes, T <= maxFrames, T1 <= maxT1, T2 <= maxT2, T3 <= maxT3 else {
+            throw EngineRuntimeError.chunkOutOfBounds(samples: audio.count, maxBytes: maxBytes)
+        }
+        return ChunkDims(samples: audio.count, T: T, T1: T1, T2: T2, T3: T3)
+    }
+
+    private func copyAudio(_ audio: ArraySlice<Float>, to buffer: MTLBuffer, offset: Int, capacity: Int) throws {
+        let (byteCount, overflow) = audio.count.multipliedReportingOverflow(by: MemoryLayout<Float>.stride)
+        guard !overflow, byteCount > 0, offset >= 0, byteCount <= capacity, offset + byteCount <= buffer.length else {
+            throw EngineRuntimeError.chunkOutOfBounds(samples: audio.count, maxBytes: capacity)
+        }
+        try audio.withUnsafeBytes { raw in
+            guard let base = raw.baseAddress, raw.count == byteCount else {
+                throw EngineRuntimeError.chunkOutOfBounds(samples: audio.count, maxBytes: capacity)
+            }
+            memcpy(buffer.contents().advanced(by: offset), base, byteCount)
+        }
+    }
+
+    private func initSlotState(tokens: UnsafeMutablePointer<Int32>, state: UnsafeMutableRawPointer, prompt: [Int]) {
+        for (i, id) in prompt.enumerated() { tokens[i] = Int32(id) }
+        let initial = DecState(pos: Int32(prompt.count - 1), promptLen: Int32(prompt.count),
+                               maxLen: Int32(maxLen), eos: Int32(cfg.eos))
+        state.storeBytes(of: initial, as: DecState.self)
+    }
+
+    private func decodeSlotResult(
+        tokens tok: UnsafePointer<Int32>, pos: Int32, done: Int32, promptCount: Int
+    ) -> ChunkResult {
+        let maxSteps = max(0, maxLen - promptCount)
+        let rawEnd = done != 0 ? Int(pos) + 2 : Int(pos) + 1
+        let clampedEnd = max(promptCount, min(rawEnd, maxLen))
+        let ids = (promptCount..<clampedEnd).map { Int(tok[$0]) }
+        let hitCap = done == 0 || (ids.count >= maxSteps && ids.last != cfg.eos)
+        return ChunkResult(text: detok.decode(ids), tokens: ids.count, hitCap: hitCap)
+    }
+
+    // Reuse the serial prompt pass for each chunk, then share weight reads across active lanes.
+    private func transcribeBatch(
+        _ chunks: ArraySlice<ArraySlice<Float>>, prompt: [Int], bufs: BatchBuffers,
+        pipelines: BatchPipelines
+    ) throws -> ([ChunkResult], Timing) {
+        let B = chunks.count
+        guard B >= Engine.minBatch, B <= bufs.slots, B <= Engine.maxBatch, pipelines.mats.headPairs <= bufs.maxHeadPairs else {
+            throw EngineRuntimeError.invalidBatchLayout
+        }
+        var timing = Timing()
+
+        let t0 = ProcessInfo.processInfo.systemUptime
+        var dims: [ChunkDims] = []
+        dims.reserveCapacity(B)
+        for (s, chunk) in chunks.enumerated() {
+            try Task.checkCancellation()
+            guard let d = try chunkDims(for: chunk, maxBytes: bufs.audioSlotBytes) else {
+                throw EngineRuntimeError.chunkOutOfBounds(samples: chunk.count, maxBytes: bufs.audioSlotBytes)
+            }
+            try copyAudio(chunk, to: bufs.audio, offset: s * bufs.audioSlotBytes, capacity: bufs.audioSlotBytes)
+            dims.append(d)
+        }
+        timing.mel = max(0, ProcessInfo.processInfo.systemUptime - t0)
+
+        let tokBase = bufs.tokens.contents().assumingMemoryBound(to: Int32.self)
+        let slotStBase = bufs.slotStates.contents()
+        let stateStride = MemoryLayout<DecState>.stride
+        for s in 0..<B {
+            initSlotState(tokens: tokBase.advanced(by: s * maxLen), state: slotStBase.advanced(by: s * stateStride), prompt: prompt)
+        }
+
+        var initial = BatchDecState(activeCount: Int32(B), maxLen: Int32(maxLen), eos: Int32(cfg.eos))
+        for s in 0..<B { initial.encLen[s] = Int32(dims[s].T3) }
+        bufs.batchState.contents().storeBytes(of: initial, as: BatchDecState.self)
+
+        let maxSteps = maxLen - prompt.count
+        let maxBatchSteps = max(0, maxSteps - 1)
+        initBatchIndirectArgs(mats: pipelines.mats, batch: B, idle: maxBatchSteps == 0)
+
+        let t1 = ProcessInfo.processInfo.systemUptime
+        var queue = makeCommandQueue()
+        defer { queue.drain() }
+
+        let batchDoneSource = (buffer: bufs.batchState, offset: Self.batchDoneByteOffset)
+        for s in 0..<B {
+            let d = dims[s]
+            let isLast = s == B - 1
+            try queue.submitEncoder(trackDone: isLast && maxBatchSteps > 0) { doneSlot in
+                let encStart = ProcessInfo.processInfo.systemUptime
+                let cb = try submitCommandBuffer(
+                    doneSource: doneSlot != nil ? batchDoneSource : nil,
+                    doneSlot: doneSlot
+                ) { pass in
+                    try encodeEncoder(
+                        pass,
+                        audioBuffer: bufs.audio, audioOffset: s * bufs.audioSlotBytes,
+                        crossKVBuffer: bufs.crossKV, crossKVOffset: s * bufs.crossKVSlotBytes,
+                        samples: d.samples, T: d.T, T1: d.T1, T2: d.T2, T3: d.T3
+                    )
+                    try encodeEmbedding(
+                        pass,
+                        tokensBuffer: bufs.tokens, tokensOffset: s * maxLen * 4,
+                        stateBuffer: bufs.slotStates, stateOffset: s * stateStride,
+                        rows: prompt.count
+                    )
+                    let slotTarget = SingleDecodeTarget(
+                        tokens: (bufs.tokens, s * maxLen * 4),
+                        state: (bufs.slotStates, s * stateStride),
+                        cacheK: (bufs.cacheK, s * bufs.cacheSlotBytes),
+                        cacheV: (bufs.cacheV, s * bufs.cacheSlotBytes),
+                        crossKV: (bufs.crossKV, s * bufs.crossKVSlotBytes),
+                        nextXD: (bufs.xd, s * cfg.decoder.dim * 4),
+                        numIndirect: 0
+                    )
+                    try encodeSteps(pass, count: 1, S: d.T3, firstRows: prompt.count, target: slotTarget)
+                    if isLast {
+                        let e = try pass.begin("dec_batch_init")
+                        e.setComputePipelineState(pipelines.core.batchInit)
+                        e.setBuffer(bufs.slotStates, offset: 0, index: 0)
+                        e.setBuffer(bufs.batchState, offset: 0, index: 1)
+                        e.setBuffer(indirectArgs, offset: 0, index: 2)
+                        var numIndirect = Int32(10)
+                        e.setBytes(&numIndirect, length: 4, index: 3)
+                        e.dispatchThreadgroups(
+                            MTLSize(width: 1, height: 1, depth: 1),
+                            threadsPerThreadgroup: MTLSize(width: 32, height: 1, depth: 1)
+                        )
+                    }
+                }
+                timing.cpuEncode += max(0, ProcessInfo.processInfo.systemUptime - encStart)
+                return cb
+            }
+        }
+
+        let encodedSteps = try queue.runDecode(maxSteps: maxBatchSteps) { _, count, slot in
+            try submitCommandBuffer(doneSource: batchDoneSource, doneSlot: slot) { pass in
+                try encodeBatchSteps(pass, bufs: bufs, pipelines: pipelines, batch: B, count: count)
+            }
+        }
+        if let error = queue.drain() { throw error }
+        try Task.checkCancellation()
+
+        let wallGpu = max(0, ProcessInfo.processInfo.systemUptime - t1)
+        timing.encoder = min(queue.encoderGpuTime, wallGpu)
+        timing.decoder = max(0, wallGpu - timing.encoder)
+        timing.steps = B + encodedSteps
+
+        let state = bufs.batchState.contents().load(as: BatchDecState.self)
+        var results: [ChunkResult] = []
+        results.reserveCapacity(B)
+        for s in 0..<B {
+            let res = decodeSlotResult(
+                tokens: tokBase.advanced(by: s * maxLen), pos: state.pos[s], done: state.done[s], promptCount: prompt.count
+            )
+            results.append(res)
+        }
+        return (results, timing)
+    }
+
+    private func transcribeChunk(_ audio: ArraySlice<Float>, mode: Mode, language: String) throws -> (String, Timing, Bool) {
+        try Task.checkCancellation()
+        var timing = Timing()
+        let t0 = ProcessInfo.processInfo.systemUptime
+        guard let dims = try chunkDims(for: audio, maxBytes: audioBuf.length) else { return ("", timing, false) }
+        try copyAudio(audio, to: audioBuf, offset: 0, capacity: audioBuf.length)
+        timing.mel = max(0, ProcessInfo.processInfo.systemUptime - t0)  // the copy; the features themselves are made on the GPU
+
+        let prompt = try resolvePrompt(mode: mode, language: language)
         let tok = tokens.contents().assumingMemoryBound(to: Int32.self)
-        for (i, id) in prompt.enumerated() { tok[i] = Int32(id) }
-        let st = state.contents().assumingMemoryBound(to: Int32.self)
-        st[0] = Int32(prompt.count - 1); st[1] = 0; st[2] = Int32(prompt.count); st[3] = Int32(maxLen); st[4] = Int32(cfg.eos)
+        initSlotState(tokens: tok, state: state.contents(), prompt: prompt)
 
-        let t1 = Date()
-        let cb = gpu.queue.makeCommandBuffer()!
-        let pass = Pass(cb, profiler: profiler)
-        encodeEncoder(pass, samples: audio.count, T: T, T1: T1, T2: T2, T3: T3)
-        encodeEmbedding(pass, rows: prompt.count)
-        pass.end()
-        cb.commit()
-        timing.cpuEncode = Date().timeIntervalSince(t1)
-
-        // Decoder steps (the first feeds the whole prompt, each later one a token), pipelined in 8-step chunks so the
-        // GPU stays fed with zero bubbles while reducing CB overhead and checking unified-memory `st[1]` between chunks.
         let maxSteps = maxLen - prompt.count
         initIndirectArgs(idle: false)
-        var encodedSteps = 0
-        var inflight: [MTLCommandBuffer] = [cb]
-        while encodedSteps < maxSteps && st[1] == 0 {
-            while inflight.count >= 2 { inflight.removeFirst().waitUntilCompleted() }
-            if st[1] != 0 { break }
-            let n = min(8, maxSteps - encodedSteps)
-            let cbStep = gpu.queue.makeCommandBuffer()!
-            let stepPass = Pass(cbStep, profiler: profiler)
-            encodeSteps(stepPass, count: n, S: T3, firstRows: encodedSteps == 0 ? prompt.count : 1)
-            stepPass.end()
-            cbStep.commit()
-            inflight.append(cbStep)
-            encodedSteps += n
+
+        let t1 = ProcessInfo.processInfo.systemUptime
+        var queue = makeCommandQueue()
+        defer { queue.drain() }
+
+        try queue.submitEncoder { _ in
+            let cb = try submitCommandBuffer { pass in
+                try encodeEncoder(pass, samples: dims.samples, T: dims.T, T1: dims.T1, T2: dims.T2, T3: dims.T3)
+                try encodeEmbedding(pass, rows: prompt.count)
+            }
+            timing.cpuEncode = max(0, ProcessInfo.processInfo.systemUptime - t1)
+            return cb
         }
-        for c in inflight { c.waitUntilCompleted() }
-        if let error = cb.error ?? inflight.compactMap(\.error).first { throw error }
-        let end = Date()
-        timing.encoder = cb.gpuEndTime - cb.gpuStartTime
-        timing.decoder = end.timeIntervalSince(t1) - timing.encoder
-        let count = Int(st[0]) + 2
-        let ids = (prompt.count..<min(count, maxLen)).map { Int(tok[$0]) }
-        timing.tokens = ids.count
+
+        let serialDoneSource = (buffer: state, offset: Self.serialDoneByteOffset)
+        let encodedSteps = try queue.runDecode(maxSteps: maxSteps) { offset, count, slot in
+            try submitCommandBuffer(doneSource: serialDoneSource, doneSlot: slot) { pass in
+                try encodeSteps(pass, count: count, S: dims.T3, firstRows: offset == 0 ? prompt.count : 1, target: serialDecodeTarget)
+            }
+        }
+        if let error = queue.drain() { throw error }
+        try Task.checkCancellation()
+
+        let wallGpu = max(0, ProcessInfo.processInfo.systemUptime - t1)
+        timing.encoder = min(queue.encoderGpuTime, wallGpu)
+        timing.decoder = max(0, wallGpu - timing.encoder)
+        let slot = state.contents().load(as: DecState.self)
+        let res = decodeSlotResult(tokens: tok, pos: slot.pos, done: slot.done, promptCount: prompt.count)
+        timing.tokens = res.tokens
         timing.steps = encodedSteps
-        let hitCap = ids.count >= maxSteps && ids.last != cfg.eos
-        return (detok.decode(ids), timing, hitCap)
+        return (res.text, timing, res.hitCap)
     }
 
     private enum Epi: Int32 { case store = 0, swiglu = 1, glu = 2, silu = 3, residual = 4, float = 5, argmax = 6 }
-
-    private func w(_ name: String) -> (MTLBuffer, Int) { (model.buffer, model.offset(name)) }
 
     /// M5-generation GPUs prefer wider 32x64/2 tiles on long windows (M > 190, clips over ~15 s), while M1–M4 GPUs
     /// favor the narrower PR #1 tiles (verified with gemmbench on M3 Pro, M4 Pro, M5 Pro, and M5 Max).
@@ -615,9 +1066,9 @@ public final class Engine {
         return switch (N, K, paired) {
         case (256, 256, false): M <= 2000 ? (16, 32, 4) : (64, 64, 8)
         case (768, 4096, false): (16, 32, 2)
-        case (2304, 768, true): M <= 110 ? (16, 64, 4) : (16, 128, 4)
+        case (2304, 768, true): M <= 190 ? (16, 64, 4) : (16, 128, 4)
         case (768, 2304, false): (16, 32, 2)
-        case (2304, 768, false): M <= 50 ? (8, 128, 4) : M <= 110 ? (16, 64, 4) : M <= 190 ? (16, 32, 2) : (16, 128, 4)
+        case (2304, 768, false): M <= 50 ? (8, 128, 4) : M <= 190 ? (16, 64, 4) : (16, 128, 4)
         case (768, 768, true): M <= 110 ? (16, 32, 2) : (16, 64, 4)
         case (768, 768, false): M <= 50 ? (8, 32, 2) : M <= 110 ? (16, 32, 2) : M <= 190 ? (16, 64, 4) : (32, 32, 4)
         case (2048, 768, false): M <= 80 ? (16, 32, 2) : M <= 160 ? (16, 64, 4) : (32, 32, 4)
@@ -653,11 +1104,11 @@ public final class Engine {
     }
 
     private func gemm(_ pass: Pass, _ label: String, x: (MTLBuffer, Int), mat: GemmMat, out: (MTLBuffer, Int),
-                      M: Int, N: Int, K: Int, scale: Float = 1) {
+                      M: Int, N: Int, K: Int, scale: Float = 1) throws {
         var params = (Int32(M), Int32(N), Int32(K), scale)
         switch mat.pick(M) {
         case let .splitK(pSplit, pRed, tm, tn, sgs, sk):
-            var e = pass.begin(label)
+            var e = try pass.begin(label)
             e.setComputePipelineState(pSplit)
             e.setBuffer(x.0, offset: x.1, index: 0)
             e.setBuffer(mat.wBuf, offset: mat.w, index: 1)
@@ -665,7 +1116,7 @@ public final class Engine {
             e.setBytes(&params, length: 16, index: 3)
             e.dispatchThreadgroups(MTLSize(width: (N + tn - 1) / tn, height: (M + tm - 1) / tm, depth: sk),
                                    threadsPerThreadgroup: MTLSize(width: 32 * sgs, height: 1, depth: 1))
-            e = pass.begin(label)
+            e = try pass.begin(label)
             e.setComputePipelineState(pRed)
             e.setBuffer(sub0, offset: 0, index: 0)
             e.setBuffer(model.buffer, offset: mat.b, index: 1)
@@ -674,7 +1125,7 @@ public final class Engine {
             e.dispatchThreads(MTLSize(width: N / 4, height: M, depth: 1),
                               threadsPerThreadgroup: MTLSize(width: 16, height: 16, depth: 1))
         case let .single(p, tm, tn, sgs):
-            let e = pass.begin(label)
+            let e = try pass.begin(label)
             e.setComputePipelineState(p)
             e.setBuffer(x.0, offset: x.1, index: 0)
             e.setBuffer(mat.wBuf, offset: mat.w, index: 1)
@@ -712,12 +1163,18 @@ public final class Engine {
         }
     }
 
+    private func beginPass(_ pass: Pass, _ label: String, bound: inout BoundState) throws -> MTLComputeCommandEncoder {
+        let e = try pass.begin(label)
+        if profiler != nil { bound.reset() }
+        return e
+    }
+
     /// y = W x for `rows` consecutive rows of x (row stride K) into rows of y (stride N). norm: offset of the RMSNorm
     /// weight in front of this matrix (for the pipelines built with NORM). xOffset: byte offset of the first row.
     private func gemv(_ pass: Pass, _ label: String, _ w: Mat, x: MTLBuffer, xOffset: Int = 0, out: MTLBuffer, N: Int, K: Int,
-                      rows: Int, norm: Int = 0, indirectSlot: Int = -1, bound: inout BoundState) {
-        let e = pass.begin(label)
-        if profiler != nil { bound.reset() }
+                      rows: Int, norm: Int = 0, indirectSlot: Int = -1,
+                      stateBuf: MTLBuffer? = nil, stateOffset: Int = 0, bound: inout BoundState) throws {
+        let e = try beginPass(pass, label, bound: &bound)
         let multi = rows > 1
         e.setComputePipelineState(multi ? w.multiRow : w.pipeline)
         bound.bind(e, packed, offset: w.q, index: 0)
@@ -726,7 +1183,7 @@ public final class Engine {
         bound.bind(e, out, offset: 0, index: 3)
         var params = (Int32(N), Int32(K), Int32(rows), Float(1), Float(cfg.decoder.eps))
         bound.bytes(e, &params, length: 20, index: 4)
-        bound.bind(e, state, offset: 0, index: 5)
+        bound.bind(e, stateBuf ?? state, offset: stateOffset, index: 5)
         bound.bind(e, model.buffer, offset: norm, index: 6)
         e.setThreadgroupMemoryLength(multi ? 16 : w.tgBytes, index: 0)
         let th = multi ? w.multiThreads : w.threads
@@ -740,8 +1197,26 @@ public final class Engine {
         }
     }
 
-    private func rmsnorm(_ pass: Pass, x xin: MTLBuffer, wOff: Int, y: MTLBuffer, rows: Int, D: Int, eps: Double) {
-        let e = pass.begin("enc rmsnorm")
+    private func gemvBatch(_ pass: Pass, _ label: String, _ w: Mat, _ bm: BatchMat, bufs: BatchBuffers,
+                           x: MTLBuffer, out: MTLBuffer, N: Int, K: Int, batch: Int, outStride: Int, norm: Int = 0,
+                           indirectSlot: Int, bound: inout BoundState) throws {
+        let e = try beginPass(pass, label, bound: &bound)
+        e.setComputePipelineState(bm.pipeline)
+        bound.bind(e, packed, offset: w.q, index: 0)
+        bound.bind(e, x, offset: 0, index: 1)
+        bound.bind(e, packed, offset: w.s, index: 2)
+        bound.bind(e, out, offset: 0, index: 3)
+        var params = (Int32(N), Int32(K), Int32(batch), Int32(outStride), Float(1), Float(cfg.decoder.eps))
+        bound.bytes(e, &params, length: 24, index: 4)
+        bound.bind(e, bufs.batchState, offset: 0, index: 5)
+        bound.bind(e, model.buffer, offset: norm, index: 6)
+        e.setThreadgroupMemoryLength(bm.tgBytes, index: 0)
+        e.dispatchThreadgroups(indirectBuffer: indirectArgs, indirectBufferOffset: indirectSlot * 12,
+                               threadsPerThreadgroup: MTLSize(width: bm.threads, height: 1, depth: 1))
+    }
+
+    private func rmsnorm(_ pass: Pass, x xin: MTLBuffer, wOff: Int, y: MTLBuffer, rows: Int, D: Int, eps: Double) throws {
+        let e = try pass.begin("enc rmsnorm")
         e.setComputePipelineState(encRefs.rmsnorm)
         e.setBuffer(xin, offset: 0, index: 0)
         e.setBuffer(model.buffer, offset: wOff, index: 1)
@@ -752,9 +1227,9 @@ public final class Engine {
     }
 
     private func normRope96(_ pass: Pass, buf: (MTLBuffer, Int), rows: Int, rowStride: Int, qHeads: Int,
-                            kHeads: Int, qOff: Int, kOff: Int, qwOff: Int, kwOff: Int, rope: Bool, eps: Double) {
+                            kHeads: Int, qOff: Int, kOff: Int, qwOff: Int, kwOff: Int, rope: Bool, eps: Double) throws {
         let nsg = 4
-        let e = pass.begin("qk_norm_rope96")
+        let e = try pass.begin("qk_norm_rope96")
         e.setComputePipelineState(encRefs.qkNormRope96)
         e.setBuffer(buf.0, offset: buf.1, index: 0)
         e.setBuffer(model.buffer, offset: qwOff, index: 1)
@@ -766,11 +1241,13 @@ public final class Engine {
                                threadsPerThreadgroup: MTLSize(width: 32 * nsg, height: 1, depth: 1))
     }
 
-    private func encodeEncoder(_ pass: Pass, samples: Int, T: Int, T1: Int, T2: Int, T3: Int) {
+    private func encodeEncoder(_ pass: Pass, audioBuffer: MTLBuffer? = nil, audioOffset: Int = 0,
+                               crossKVBuffer: MTLBuffer? = nil, crossKVOffset: Int = 0,
+                               samples: Int, T: Int, T1: Int, T2: Int, T3: Int) throws {
         let c = cfg.encoder, D = c.dim, F = c.ffn
-        var e = pass.begin("mel")
+        var e = try pass.begin("mel")
         e.setComputePipelineState(encRefs.melFrames)
-        e.setBuffer(audioBuf, offset: 0, index: 0)
+        e.setBuffer(audioBuffer ?? audioBuf, offset: audioOffset, index: 0)
         e.setBuffer(model.buffer, offset: encRefs.melWindow, index: 1)
         e.setBuffer(melTw, offset: 0, index: 2)
         e.setBuffer(model.buffer, offset: encRefs.melFilters, index: 3)
@@ -780,7 +1257,7 @@ public final class Engine {
         e.setBytes(&nt, length: 8, index: 6)
         e.setBytes(&pg, length: 8, index: 7)
         e.dispatchThreadgroups(MTLSize(width: (T + 3) / 4, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: 128, height: 1, depth: 1))
-        e = pass.begin("mel")
+        e = try pass.begin("mel")
         e.setComputePipelineState(encRefs.melStats)
         e.setBuffer(melBuf, offset: 0, index: 0)
         e.setBuffer(melStats, offset: 0, index: 1)
@@ -788,7 +1265,7 @@ public final class Engine {
         e.setBytes(&tFrames, length: 4, index: 2)
         e.setBytes(&normEps, length: 4, index: 3)
         e.dispatchThreadgroups(MTLSize(width: 4, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1))
-        e = pass.begin("sub_conv0")
+        e = try pass.begin("sub_conv0")
         e.setComputePipelineState(encRefs.subConv0)
         e.setBuffer(melBuf, offset: 0, index: 0)
         e.setBuffer(convW, offset: encRefs.subConv0W, index: 1)
@@ -799,8 +1276,8 @@ public final class Engine {
         e.setBuffer(melStats, offset: 0, index: 5)
         e.dispatchThreadgroups(MTLSize(width: 1, height: 16, depth: T1), threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1))
 
-        func dw(_ input: MTLBuffer, _ output: MTLBuffer, Ti: Int, To: Int, Fi: Int, wOff: Int, bOff: Int) {
-            e = pass.begin("sub_dw")
+        func dw(_ input: MTLBuffer, _ output: MTLBuffer, Ti: Int, To: Int, Fi: Int, wOff: Int, bOff: Int) throws {
+            e = try pass.begin("sub_dw")
             e.setComputePipelineState(encRefs.subDw)
             e.setBuffer(input, offset: 0, index: 0)
             e.setBuffer(convW, offset: wOff, index: 1)
@@ -810,31 +1287,31 @@ public final class Engine {
             e.setBytes(&d3, length: 16, index: 4)
             e.dispatchThreadgroups(MTLSize(width: 1, height: (Fi / 2) / 4, depth: To), threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1))
         }
-        dw(sub0, sub1, Ti: T1, To: T2, Fi: 64, wOff: encRefs.subDw1W, bOff: encRefs.subDw1B)
-        gemm(pass, "gemm silu 256x256", x: (sub1, 0), mat: encRefs.subPw1, out: (sub1p, 0), M: T2 * 32, N: 256, K: 256)
-        dw(sub1p, sub2, Ti: T2, To: T3, Fi: 32, wOff: encRefs.subDw2W, bOff: encRefs.subDw2B)
-        gemm(pass, "gemm silu 256x256", x: (sub2, 0), mat: encRefs.subPw2, out: (sub2p, 0), M: T3 * 16, N: 256, K: 256)
-        gemm(pass, "gemm float 768x4096", x: (sub2p, 0), mat: encRefs.subOut, out: (x, 0), M: T3, N: D, K: 4096)
+        try dw(sub0, sub1, Ti: T1, To: T2, Fi: 64, wOff: encRefs.subDw1W, bOff: encRefs.subDw1B)
+        try gemm(pass, "gemm silu 256x256", x: (sub1, 0), mat: encRefs.subPw1, out: (sub1p, 0), M: T2 * 32, N: 256, K: 256)
+        try dw(sub1p, sub2, Ti: T2, To: T3, Fi: 32, wOff: encRefs.subDw2W, bOff: encRefs.subDw2B)
+        try gemm(pass, "gemm silu 256x256", x: (sub2, 0), mat: encRefs.subPw2, out: (sub2p, 0), M: T3 * 16, N: 256, K: 256)
+        try gemm(pass, "gemm float 768x4096", x: (sub2p, 0), mat: encRefs.subOut, out: (x, 0), M: T3, N: D, K: 4096)
 
         var tBytes = Int32(T3)
         for l in encRefs.layers {
-            rmsnorm(pass, x: x, wOff: l.normFF1, y: xn, rows: T3, D: D, eps: c.eps)
-            gemm(pass, "gemm swiglu 2304x768", x: (xn, 0), mat: l.ff1Gu, out: (h, 0), M: T3, N: F, K: D)
-            gemm(pass, "gemm residual 768x2304", x: (h, 0), mat: l.ff1Down, out: (x, 0), M: T3, N: D, K: F, scale: 0.5)
-            rmsnorm(pass, x: x, wOff: l.normSelfAtt, y: xn, rows: T3, D: D, eps: c.eps)
-            gemm(pass, "gemm store 2304x768", x: (xn, 0), mat: l.attnQkv, out: (qkv, 0), M: T3, N: 3 * D, K: D)
-            normRope96(pass, buf: (qkv, 0), rows: T3, rowStride: 3 * D, qHeads: c.heads, kHeads: c.heads, qOff: 0, kOff: D,
-                       qwOff: l.attnQn, kwOff: l.attnKn, rope: true, eps: c.eps)
-            e = pass.begin("attn_enc")
+            try rmsnorm(pass, x: x, wOff: l.normFF1, y: xn, rows: T3, D: D, eps: c.eps)
+            try gemm(pass, "gemm swiglu 2304x768", x: (xn, 0), mat: l.ff1Gu, out: (h, 0), M: T3, N: F, K: D)
+            try gemm(pass, "gemm residual 768x2304", x: (h, 0), mat: l.ff1Down, out: (x, 0), M: T3, N: D, K: F, scale: 0.5)
+            try rmsnorm(pass, x: x, wOff: l.normSelfAtt, y: xn, rows: T3, D: D, eps: c.eps)
+            try gemm(pass, "gemm store 2304x768", x: (xn, 0), mat: l.attnQkv, out: (qkv, 0), M: T3, N: 3 * D, K: D)
+            try normRope96(pass, buf: (qkv, 0), rows: T3, rowStride: 3 * D, qHeads: c.heads, kHeads: c.heads, qOff: 0, kOff: D,
+                           qwOff: l.attnQn, kwOff: l.attnKn, rope: true, eps: c.eps)
+            e = try pass.begin("attn_enc")
             e.setComputePipelineState(encRefs.attnEnc)
             e.setBuffer(qkv, offset: 0, index: 0)
             e.setBuffer(ah, offset: 0, index: 1)
             e.setBytes(&tBytes, length: 4, index: 2)
             e.dispatchThreadgroups(MTLSize(width: (T3 + 31) / 32, height: c.heads, depth: 1), threadsPerThreadgroup: MTLSize(width: 128, height: 1, depth: 1))
-            gemm(pass, "gemm residual 768x768", x: (ah, 0), mat: l.attnO, out: (x, 0), M: T3, N: D, K: D)
-            rmsnorm(pass, x: x, wOff: l.normConv, y: xn, rows: T3, D: D, eps: c.eps)
-            gemm(pass, "gemm glu 768x768", x: (xn, 0), mat: l.convPw1, out: (g, 0), M: T3, N: D, K: D)
-            e = pass.begin("dwconv_silu")
+            try gemm(pass, "gemm residual 768x768", x: (ah, 0), mat: l.attnO, out: (x, 0), M: T3, N: D, K: D)
+            try rmsnorm(pass, x: x, wOff: l.normConv, y: xn, rows: T3, D: D, eps: c.eps)
+            try gemm(pass, "gemm glu 768x768", x: (xn, 0), mat: l.convPw1, out: (g, 0), M: T3, N: D, K: D)
+            e = try pass.begin("dwconv_silu")
             e.setComputePipelineState(encRefs.dwconvSilu)
             e.setBuffer(g, offset: 0, index: 0)
             e.setBuffer(convW, offset: l.convDwW, index: 1)
@@ -842,20 +1319,20 @@ public final class Engine {
             e.setBuffer(g2, offset: 0, index: 3)
             e.setBytes(&tBytes, length: 4, index: 4)
             e.dispatchThreadgroups(MTLSize(width: D / 256, height: (T3 + 3) / 4, depth: 1), threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1))
-            gemm(pass, "gemm residual 768x768", x: (g2, 0), mat: l.convPw2, out: (x, 0), M: T3, N: D, K: D)
-            rmsnorm(pass, x: x, wOff: l.normFF2, y: xn, rows: T3, D: D, eps: c.eps)
-            gemm(pass, "gemm swiglu 2304x768", x: (xn, 0), mat: l.ff2Gu, out: (h, 0), M: T3, N: F, K: D)
-            gemm(pass, "gemm residual 768x2304", x: (h, 0), mat: l.ff2Down, out: (x, 0), M: T3, N: D, K: F, scale: 0.5)
+            try gemm(pass, "gemm residual 768x768", x: (g2, 0), mat: l.convPw2, out: (x, 0), M: T3, N: D, K: D)
+            try rmsnorm(pass, x: x, wOff: l.normFF2, y: xn, rows: T3, D: D, eps: c.eps)
+            try gemm(pass, "gemm swiglu 2304x768", x: (xn, 0), mat: l.ff2Gu, out: (h, 0), M: T3, N: F, K: D)
+            try gemm(pass, "gemm residual 768x2304", x: (h, 0), mat: l.ff2Down, out: (x, 0), M: T3, N: D, K: F, scale: 0.5)
         }
-        rmsnorm(pass, x: x, wOff: encRefs.encOutNorm, y: enc, rows: T3, D: D, eps: c.eps)
+        try rmsnorm(pass, x: x, wOff: encRefs.encOutNorm, y: enc, rows: T3, D: D, eps: c.eps)
 
         let dc = cfg.decoder, DD = dc.dim
-        gemm(pass, "gemm store \(dc.layers * 2 * DD)x\(D)", x: (enc, 0), mat: encRefs.crossKV, out: (sub0, 0), M: T3, N: dc.layers * 2 * DD, K: D)
-        e = pass.begin("cross_kv_norm_transpose")
+        try gemm(pass, "gemm store \(dc.layers * 2 * DD)x\(D)", x: (enc, 0), mat: encRefs.crossKV, out: (sub0, 0), M: T3, N: dc.layers * 2 * DD, K: D)
+        e = try pass.begin("cross_kv_norm_transpose")
         e.setComputePipelineState(encRefs.crossKVNormTranspose)
         e.setBuffer(sub0, offset: 0, index: 0)
         e.setBuffer(crossKNW, offset: 0, index: 1)
-        e.setBuffer(crossKV, offset: 0, index: 2)
+        e.setBuffer(crossKVBuffer ?? crossKV, offset: crossKVOffset, index: 2)
         var ckvParams = (Int32(T3), Int32(maxT3), Int32(dc.layers), Int32(dc.heads), Float(dc.eps))
         e.setBytes(&ckvParams, length: 20, index: 3)
         e.dispatchThreadgroups(MTLSize(width: T3, height: dc.layers, depth: 1),
@@ -863,151 +1340,293 @@ public final class Engine {
         // reset the self-attention cache is unnecessary: positions are written before they are read
     }
 
-    private func initIndirectArgs(idle: Bool) {
+    private func writeIndirectArgs(
+        qkvPG: Int, selfOPG: Int, crossQPG: Int, crossOPG: Int, gateUpPG: Int, downPG: Int, headPG: Int,
+        attnY: Int, idle: Bool
+    ) {
         let dc = cfg.decoder, DD = dc.dim
         let qkvN = (dc.heads + 2 * dc.kv_heads) * dc.head_dim
-        let l0 = dec.layers[0]
         func grid(_ N: Int, _ pg: Int) -> UInt32 { UInt32((N + pg - 1) / pg) }
-        let widths: [UInt32] = [
-            grid(qkvN, l0.qkv.perGroup),
-            UInt32(dec.selfAttnOneGroups),
-            grid(DD, l0.selfO.perGroup),
-            grid(DD, l0.crossQ.perGroup),
-            UInt32(dc.heads),
-            grid(DD, l0.crossO.perGroup),
-            grid(dc.ffn, l0.gateUp.perGroup),
-            grid(DD, l0.down.perGroup),
-            grid(dc.vocab, dec.head.perGroup),
-            1
+        let dims: [(UInt32, UInt32)] = [
+            (grid(qkvN, qkvPG), 1),
+            (UInt32(dec.selfAttnOneGroups), UInt32(attnY)),
+            (grid(DD, selfOPG), 1),
+            (grid(DD, crossQPG), 1),
+            (UInt32(dc.heads), UInt32(attnY)),
+            (grid(DD, crossOPG), 1),
+            (grid(dc.ffn, gateUpPG), 1),
+            (grid(DD, downPG), 1),
+            (grid(dc.vocab, headPG), 1),
+            (1, 1)
         ]
         let p = indirectArgs.contents().assumingMemoryBound(to: UInt32.self)
-        for (i, w) in widths.enumerated() {
-            p[i * 3] = idle ? 0 : w
-            p[i * 3 + 1] = idle ? 0 : 1
+        for (i, d) in dims.enumerated() {
+            p[i * 3] = idle ? 0 : d.0
+            p[i * 3 + 1] = idle ? 0 : d.1
             p[i * 3 + 2] = idle ? 0 : 1
         }
     }
 
+    private func initIndirectArgs(idle: Bool) {
+        let l0 = dec.layers[0]
+        writeIndirectArgs(
+            qkvPG: l0.qkv.perGroup, selfOPG: l0.selfO.perGroup, crossQPG: l0.crossQ.perGroup,
+            crossOPG: l0.crossO.perGroup, gateUpPG: l0.gateUp.perGroup, downPG: l0.down.perGroup,
+            headPG: dec.head.perGroup, attnY: 1, idle: idle
+        )
+    }
+
+    private func initBatchIndirectArgs(mats: BatchMatSet, batch: Int, idle: Bool) {
+        writeIndirectArgs(
+            qkvPG: mats.qkv.perGroup, selfOPG: mats.selfO.perGroup, crossQPG: mats.crossQ.perGroup,
+            crossOPG: mats.crossO.perGroup, gateUpPG: mats.gateUp.perGroup, downPG: mats.down.perGroup,
+            headPG: mats.head.perGroup, attnY: batch, idle: idle
+        )
+    }
+
     public func stepCost(steps: Int, S: Int, idle: Bool) throws -> Double {
+        guard steps > 0, S >= (idle ? 0 : 1), S <= maxT3 else { throw EngineRuntimeError.invalidStepCostParameters }
         let tok = tokens.contents().assumingMemoryBound(to: Int32.self)
         for i in 0..<maxLen { tok[i] = Int32(100 + i) }
-        let st = state.contents().assumingMemoryBound(to: Int32.self)
-        st[0] = 0; st[1] = idle ? 1 : 0; st[2] = 1; st[3] = Int32(maxLen); st[4] = -1
+        let initial = DecState(pos: 0, done: idle ? 1 : 0, promptLen: 1, maxLen: Int32(maxLen), eos: -1)
+        state.contents().storeBytes(of: initial, as: DecState.self)
         initIndirectArgs(idle: idle)
-        let cb = gpu.queue.makeCommandBuffer()!
-        let pass = Pass(cb)
-        encodeSteps(pass, count: steps, S: S, firstRows: 1)
-        pass.end()
-        cb.commit()
-        cb.waitUntilCompleted()
-        return (cb.gpuEndTime - cb.gpuStartTime) * 1000 / Double(steps)
+        return try autoreleasepool {
+            let cb = try makeCommandBuffer()
+            let pass = try Pass(cb)
+            defer { pass.end() }
+            try encodeSteps(pass, count: steps, S: S, firstRows: 1, target: serialDecodeTarget)
+            pass.end()
+            cb.commit()
+            cb.waitUntilCompleted()
+            if let error = Self.commandBufferError(cb) { throw error }
+            return (cb.gpuEndTime - cb.gpuStartTime) * 1000 / Double(steps)
+        }
     }
 
     /// x = embeddings of the prompt's tokens, one row each (later steps load theirs in dec_next).
-    private func encodeEmbedding(_ pass: Pass, rows: Int) {
+    private func encodeEmbedding(_ pass: Pass, tokensBuffer: MTLBuffer? = nil, tokensOffset: Int = 0,
+                                 stateBuffer: MTLBuffer? = nil, stateOffset: Int = 0, rows: Int) throws {
         var M = Int32(rows)
-        let e = pass.begin("dec_embed")
+        let e = try pass.begin("dec_embed")
         e.setComputePipelineState(dec.embedRow)
         e.setBuffer(model.buffer, offset: dec.embed, index: 0)
-        e.setBuffer(tokens, offset: 0, index: 1)
+        e.setBuffer(tokensBuffer ?? tokens, offset: tokensOffset, index: 1)
         e.setBuffer(xd, offset: 0, index: 2)
-        e.setBuffer(state, offset: 0, index: 3)
+        e.setBuffer(stateBuffer ?? state, offset: stateOffset, index: 3)
         e.setBytes(&M, length: 4, index: 4)
         e.dispatchThreads(MTLSize(width: rows * cfg.decoder.dim, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1))
     }
 
-    /// `count` decoder steps, the first feeding `firstRows` tokens (the prompt) and the rest one each. Every kernel reads
-    /// the position from `state`, so the CPU needs to know nothing about where decoding has got to.
-    private func encodeSteps(_ pass: Pass, count: Int, S: Int, firstRows: Int) {
+    /// Destination buffers and dispatch mode for `encodeSteps`, shared by serial decoding and batch step-0 prefill.
+    private struct SingleDecodeTarget {
+        let tokens: (buffer: MTLBuffer, offset: Int)
+        let state: (buffer: MTLBuffer, offset: Int)
+        let cacheK: (buffer: MTLBuffer, baseOffset: Int)
+        let cacheV: (buffer: MTLBuffer, baseOffset: Int)
+        let crossKV: (buffer: MTLBuffer, baseOffset: Int)
+        let nextXD: (buffer: MTLBuffer, offset: Int)
+        let numIndirect: Int32
+    }
+
+    private var serialDecodeTarget: SingleDecodeTarget {
+        SingleDecodeTarget(
+            tokens: (tokens, 0),
+            state: (state, 0),
+            cacheK: (cacheK, 0),
+            cacheV: (cacheV, 0),
+            crossKV: (crossKV, 0),
+            nextXD: (xd, 0),
+            numIndirect: 10
+        )
+    }
+
+    /// `count` batched autoregressive decoder steps across `batch` independent chunks (1 token per active chunk per step).
+    private func encodeBatchSteps(
+        _ pass: Pass, bufs: BatchBuffers,
+        pipelines: BatchPipelines, batch: Int, count: Int
+    ) throws {
         let dc = cfg.decoder, DD = dc.dim
         let qkvN = (dc.heads + 2 * dc.kv_heads) * dc.head_dim
-        var sBytes = Int32(S), eps = Float(dc.eps), maxT3Bytes = Int32(maxT3)
-        var numHeadPairs = Int32((dc.vocab + dec.head.perGroup - 1) / dec.head.perGroup)
+        var eps = Float(dc.eps), maxEncoderFrames = Int32(maxT3)
+        var cacheStrideHalf = Int32(bufs.cacheSlotBytes / 2)
+        var crossStrideHalf = Int32(bufs.crossKVSlotBytes / 2)
+        let mats = pipelines.mats
+        var numHeadPairs = Int32(mats.headPairs)
         var numIndirect = Int32(10)
+        let selfAttnOneSize = MTLSize(width: dec.selfAttnOneThreads, height: 1, depth: 1)
+        let crossAttnSize = MTLSize(width: dec.crossAttnThreads, height: 1, depth: 1)
+        var bound = BoundState()
+
+        for _ in 0..<count {
+            for l in dec.layers {
+                try gemvBatch(pass, "gemv_batch qkv (norm)", l.qkv, mats.qkv, bufs: bufs, x: bufs.xd, out: dqkv, N: qkvN, K: DD,
+                              batch: batch, outStride: qkvN, norm: l.inputNorm, indirectSlot: 0, bound: &bound)
+                var e = try beginPass(pass, "dec_self_attn_one_batch", bound: &bound)
+                e.setComputePipelineState(pipelines.core.selfAttnOneBatch)
+                bound.bind(e, dqkv, offset: 0, index: 0)
+                bound.bind(e, model.buffer, offset: l.qNorm, index: 1)
+                bound.bind(e, model.buffer, offset: l.kNorm, index: 2)
+                bound.bind(e, decCosSin, offset: 0, index: 3)
+                bound.bind(e, bufs.cacheK, offset: l.cache, index: 4)
+                bound.bind(e, bufs.cacheV, offset: l.cache, index: 5)
+                bound.bind(e, bufs.batchState, offset: 0, index: 6)
+                bound.bytes(e, &eps, length: 4, index: 7)
+                bound.bind(e, dah, offset: 0, index: 8)
+                bound.bytes(e, &cacheStrideHalf, length: 4, index: 9)
+                e.dispatchThreadgroups(indirectBuffer: indirectArgs, indirectBufferOffset: 1 * 12,
+                                       threadsPerThreadgroup: selfAttnOneSize)
+
+                try gemvBatch(pass, "gemv_batch self.o", l.selfO, mats.selfO, bufs: bufs, x: dah, out: bufs.xd, N: DD, K: DD,
+                              batch: batch, outStride: DD, indirectSlot: 2, bound: &bound)
+                try gemvBatch(pass, "gemv_batch cross.q (norm)", l.crossQ, mats.crossQ, bufs: bufs, x: bufs.xd, out: dq, N: DD, K: DD,
+                              batch: batch, outStride: DD, norm: l.crossNorm, indirectSlot: 3, bound: &bound)
+
+                e = try beginPass(pass, "dec_cross_attn_batch", bound: &bound)
+                e.setComputePipelineState(pipelines.core.crossAttnBatch)
+                bound.bind(e, dq, offset: 0, index: 0)
+                bound.bind(e, model.buffer, offset: l.crossQNorm, index: 1)
+                bound.bind(e, bufs.crossKV, offset: l.crossKV, index: 2)
+                bound.bind(e, dah, offset: 0, index: 3)
+                bound.bind(e, bufs.batchState, offset: 0, index: 4)
+                bound.bytes(e, &eps, length: 4, index: 5)
+                bound.bytes(e, &maxEncoderFrames, length: 4, index: 6)
+                bound.bytes(e, &crossStrideHalf, length: 4, index: 7)
+                e.dispatchThreadgroups(indirectBuffer: indirectArgs, indirectBufferOffset: 4 * 12,
+                                       threadsPerThreadgroup: crossAttnSize)
+
+                try gemvBatch(pass, "gemv_batch cross.o", l.crossO, mats.crossO, bufs: bufs, x: dah, out: bufs.xd, N: DD, K: DD,
+                              batch: batch, outStride: DD, indirectSlot: 5, bound: &bound)
+                try gemvBatch(pass, "gemv_batch gate-up (norm)", l.gateUp, mats.gateUp, bufs: bufs, x: bufs.xd, out: dh, N: dc.ffn, K: DD,
+                              batch: batch, outStride: dc.ffn, norm: l.mlpNorm, indirectSlot: 6, bound: &bound)
+                try gemvBatch(pass, "gemv_batch down", l.down, mats.down, bufs: bufs, x: dh, out: bufs.xd, N: DD, K: dc.ffn,
+                              batch: batch, outStride: DD, indirectSlot: 7, bound: &bound)
+            }
+            try gemvBatch(pass, "gemv_batch head (norm)", dec.head, mats.head, bufs: bufs, x: bufs.xd, out: bufs.logits, N: dc.vocab, K: DD,
+                          batch: batch, outStride: mats.headPairs, norm: dec.finalNorm, indirectSlot: 8, bound: &bound)
+            let e = try beginPass(pass, "dec_next_batch", bound: &bound)
+            e.setComputePipelineState(pipelines.core.nextBatch)
+            bound.bind(e, bufs.logits, offset: 0, index: 0)
+            bound.bind(e, bufs.tokens, offset: 0, index: 1)
+            bound.bind(e, bufs.batchState, offset: 0, index: 2)
+            bound.bytes(e, &numHeadPairs, length: 4, index: 3)
+            bound.bind(e, model.buffer, offset: dec.embed, index: 4)
+            bound.bind(e, bufs.xd, offset: 0, index: 5)
+            bound.bind(e, indirectArgs, offset: 0, index: 6)
+            bound.bytes(e, &numIndirect, length: 4, index: 7)
+            e.dispatchThreadgroups(indirectBuffer: indirectArgs, indirectBufferOffset: 9 * 12,
+                                   threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1))
+        }
+    }
+
+    /// `count` decoder steps, the first feeding `firstRows` tokens (the prompt) and the rest one each. Every kernel reads
+    /// the position from `target.state`, so the CPU needs to know nothing about where decoding has got to.
+    private func encodeSteps(
+        _ pass: Pass, count: Int, S: Int, firstRows: Int, target: SingleDecodeTarget
+    ) throws {
+        let dc = cfg.decoder, DD = dc.dim
+        let qkvN = (dc.heads + 2 * dc.kv_heads) * dc.head_dim
+        var sBytes = Int32(S), eps = Float(dc.eps), maxEncoderFrames = Int32(maxT3)
+        var numHeadPairs = Int32((dc.vocab + dec.head.perGroup - 1) / dec.head.perGroup)
+        var numIndirect = target.numIndirect
         let selfAttnSize = MTLSize(width: dec.selfAttnThreads, height: 1, depth: 1)
         let selfAttnOneSize = MTLSize(width: dec.selfAttnOneThreads, height: 1, depth: 1)
         let crossAttnSize = MTLSize(width: dec.crossAttnThreads, height: 1, depth: 1)
         var bound = BoundState()
         for step in 0..<count {
             let rows = step == 0 ? firstRows : 1
+            let indirect = target.numIndirect > 0 && rows == 1
             var M = Int32(rows)
             let heads = MTLSize(width: dc.heads, height: rows, depth: 1)
             for l in dec.layers {
-                gemv(pass, "gemv qkv (norm)", l.qkv, x: xd, out: dqkv, N: qkvN, K: DD, rows: rows, norm: l.inputNorm, indirectSlot: 0, bound: &bound)
+                try gemv(pass, "gemv qkv (norm)", l.qkv, x: xd, out: dqkv, N: qkvN, K: DD, rows: rows, norm: l.inputNorm,
+                         indirectSlot: indirect ? 0 : -1,
+                         stateBuf: target.state.buffer, stateOffset: target.state.offset, bound: &bound)
                 var e: MTLComputeCommandEncoder
                 if rows == 1 {
-                    e = pass.begin("dec_self_attn (one)")
-                    if profiler != nil { bound.reset() }
+                    e = try beginPass(pass, "dec_self_attn (one)", bound: &bound)
                     e.setComputePipelineState(dec.selfAttnOne)
                 } else {
-                    e = pass.begin("dec_prep")
-                    if profiler != nil { bound.reset() }
+                    e = try beginPass(pass, "dec_prep", bound: &bound)
                     e.setComputePipelineState(dec.prep)
                 }
                 bound.bind(e, dqkv, offset: 0, index: 0)
                 bound.bind(e, model.buffer, offset: l.qNorm, index: 1)
                 bound.bind(e, model.buffer, offset: l.kNorm, index: 2)
                 bound.bind(e, decCosSin, offset: 0, index: 3)
-                bound.bind(e, cacheK, offset: l.cache, index: 4)
-                bound.bind(e, cacheV, offset: l.cache, index: 5)
-                bound.bind(e, state, offset: 0, index: 6)
+                bound.bind(e, target.cacheK.buffer, offset: target.cacheK.baseOffset + l.cache, index: 4)
+                bound.bind(e, target.cacheV.buffer, offset: target.cacheV.baseOffset + l.cache, index: 5)
+                bound.bind(e, target.state.buffer, offset: target.state.offset, index: 6)
                 bound.bytes(e, &eps, length: 4, index: 7)
                 if rows == 1 {
                     bound.bind(e, dah, offset: 0, index: 8)
-                    e.dispatchThreadgroups(indirectBuffer: indirectArgs, indirectBufferOffset: 1 * 12,
-                                           threadsPerThreadgroup: selfAttnOneSize)
+                    if indirect {
+                        e.dispatchThreadgroups(indirectBuffer: indirectArgs, indirectBufferOffset: 1 * 12,
+                                               threadsPerThreadgroup: selfAttnOneSize)
+                    } else {
+                        e.dispatchThreadgroups(MTLSize(width: dec.selfAttnOneGroups, height: 1, depth: 1),
+                                               threadsPerThreadgroup: selfAttnOneSize)
+                    }
                 } else {
                     bound.bytes(e, &M, length: 4, index: 8)
                     e.dispatchThreadgroups(MTLSize(width: dc.heads + dc.kv_heads, height: rows, depth: 1),
                                            threadsPerThreadgroup: MTLSize(width: 32, height: 1, depth: 1))
-                    e = pass.begin("dec_self_attn")
-                    if profiler != nil { bound.reset() }
+                    e = try beginPass(pass, "dec_self_attn", bound: &bound)
                     e.setComputePipelineState(dec.selfAttn)
                     bound.bind(e, dqkv, offset: 0, index: 0)
-                    bound.bind(e, cacheK, offset: l.cache, index: 1)
-                    bound.bind(e, cacheV, offset: l.cache, index: 2)
+                    bound.bind(e, target.cacheK.buffer, offset: target.cacheK.baseOffset + l.cache, index: 1)
+                    bound.bind(e, target.cacheV.buffer, offset: target.cacheV.baseOffset + l.cache, index: 2)
                     bound.bind(e, dah, offset: 0, index: 3)
-                    bound.bind(e, state, offset: 0, index: 4)
+                    bound.bind(e, target.state.buffer, offset: target.state.offset, index: 4)
                     bound.bytes(e, &M, length: 4, index: 5)
                     e.dispatchThreadgroups(heads, threadsPerThreadgroup: selfAttnSize)
                 }
-                gemv(pass, "gemv self.o", l.selfO, x: dah, out: xd, N: DD, K: DD, rows: rows, indirectSlot: 2, bound: &bound)
-                gemv(pass, "gemv cross.q (norm)", l.crossQ, x: xd, out: dq, N: DD, K: DD, rows: rows, norm: l.crossNorm, indirectSlot: 3, bound: &bound)
-                e = pass.begin("dec_cross_attn")
-                if profiler != nil { bound.reset() }
+                try gemv(pass, "gemv self.o", l.selfO, x: dah, out: xd, N: DD, K: DD, rows: rows,
+                         indirectSlot: indirect ? 2 : -1,
+                         stateBuf: target.state.buffer, stateOffset: target.state.offset, bound: &bound)
+                try gemv(pass, "gemv cross.q (norm)", l.crossQ, x: xd, out: dq, N: DD, K: DD, rows: rows, norm: l.crossNorm,
+                         indirectSlot: indirect ? 3 : -1,
+                         stateBuf: target.state.buffer, stateOffset: target.state.offset, bound: &bound)
+                e = try beginPass(pass, "dec_cross_attn", bound: &bound)
                 e.setComputePipelineState(dec.crossAttn)
                 bound.bind(e, dq, offset: 0, index: 0)
                 bound.bind(e, model.buffer, offset: l.crossQNorm, index: 1)
-                bound.bind(e, crossKV, offset: l.crossKV, index: 2)
+                bound.bind(e, target.crossKV.buffer, offset: target.crossKV.baseOffset + l.crossKV, index: 2)
                 bound.bind(e, dah, offset: 0, index: 3)
-                bound.bind(e, state, offset: 0, index: 4)
+                bound.bind(e, target.state.buffer, offset: target.state.offset, index: 4)
                 bound.bytes(e, &sBytes, length: 4, index: 5)
                 bound.bytes(e, &eps, length: 4, index: 6)
-                bound.bytes(e, &maxT3Bytes, length: 4, index: 7)
-                if rows == 1 {
+                bound.bytes(e, &maxEncoderFrames, length: 4, index: 7)
+                if indirect {
                     e.dispatchThreadgroups(indirectBuffer: indirectArgs, indirectBufferOffset: 4 * 12,
                                            threadsPerThreadgroup: crossAttnSize)
                 } else {
                     e.dispatchThreadgroups(heads, threadsPerThreadgroup: crossAttnSize)
                 }
-                gemv(pass, "gemv cross.o", l.crossO, x: dah, out: xd, N: DD, K: DD, rows: rows, indirectSlot: 5, bound: &bound)
-                gemv(pass, "gemv gate-up (norm)", l.gateUp, x: xd, out: dh, N: dc.ffn, K: DD, rows: rows, norm: l.mlpNorm, indirectSlot: 6, bound: &bound)
-                gemv(pass, "gemv down", l.down, x: dh, out: xd, N: DD, K: dc.ffn, rows: rows, indirectSlot: 7, bound: &bound)
+                try gemv(pass, "gemv cross.o", l.crossO, x: dah, out: xd, N: DD, K: DD, rows: rows,
+                         indirectSlot: indirect ? 5 : -1,
+                         stateBuf: target.state.buffer, stateOffset: target.state.offset, bound: &bound)
+                try gemv(pass, "gemv gate-up (norm)", l.gateUp, x: xd, out: dh, N: dc.ffn, K: DD, rows: rows, norm: l.mlpNorm,
+                         indirectSlot: indirect ? 6 : -1,
+                         stateBuf: target.state.buffer, stateOffset: target.state.offset, bound: &bound)
+                try gemv(pass, "gemv down", l.down, x: dh, out: xd, N: DD, K: dc.ffn, rows: rows,
+                         indirectSlot: indirect ? 7 : -1,
+                         stateBuf: target.state.buffer, stateOffset: target.state.offset, bound: &bound)
             }
-            gemv(pass, "gemv head (norm)", dec.head, x: xd, xOffset: (rows - 1) * DD * 4, out: logits, N: dc.vocab, K: DD, rows: 1,
-                 norm: dec.finalNorm, indirectSlot: (rows == 1 ? 8 : -1), bound: &bound)
-            let e = pass.begin("dec_next")
-            if profiler != nil { bound.reset() }
+            try gemv(pass, "gemv head (norm)", dec.head, x: xd, xOffset: (rows - 1) * DD * 4, out: logits, N: dc.vocab, K: DD, rows: 1,
+                     norm: dec.finalNorm, indirectSlot: indirect ? 8 : -1,
+                     stateBuf: target.state.buffer, stateOffset: target.state.offset, bound: &bound)
+            let e = try beginPass(pass, "dec_next", bound: &bound)
             e.setComputePipelineState(dec.next)
             bound.bind(e, logits, offset: 0, index: 0)
-            bound.bind(e, tokens, offset: 0, index: 1)
-            bound.bind(e, state, offset: 0, index: 2)
+            bound.bind(e, target.tokens.buffer, offset: target.tokens.offset, index: 1)
+            bound.bind(e, target.state.buffer, offset: target.state.offset, index: 2)
             bound.bytes(e, &numHeadPairs, length: 4, index: 3)
             bound.bind(e, model.buffer, offset: dec.embed, index: 4)
-            bound.bind(e, xd, offset: 0, index: 5)
+            bound.bind(e, target.nextXD.buffer, offset: target.nextXD.offset, index: 5)
             bound.bind(e, indirectArgs, offset: 0, index: 6)
             bound.bytes(e, &numIndirect, length: 4, index: 7)
-            if rows == 1 {
+            if indirect {
                 e.dispatchThreadgroups(indirectBuffer: indirectArgs, indirectBufferOffset: 9 * 12,
                                        threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1))
             } else {

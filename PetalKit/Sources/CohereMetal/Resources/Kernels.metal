@@ -292,6 +292,20 @@ inline bool skip_step(device const DecState *st) { return GATED_ && st->done; }
 
 // Decoder rows fed per step at most (the prompt is 6 tokens).
 constant int MAX_ROWS = 8;
+// Independent long-file audio chunks decoded concurrently per weight read.
+constant int MAX_BATCH = 8;
+
+struct BatchDecState {
+    int activeCount;
+    int activeMask;
+    int allDone;
+    int maxLen;
+    int eos;
+    int pad[3];
+    int pos[MAX_BATCH];
+    int done[MAX_BATCH];
+    int encLen[MAX_BATCH];
+};
 
 // ---------------------------------------------------------------------------------------------------------------------
 // RMSNorm of fp32 rows into fp16 rows (the input of the next matrix multiply).
@@ -832,6 +846,327 @@ template [[host_name("gemv_q4_l16_r1_rows")]] kernel void gemv_q4<1, 8, 16>(devi
     device const half2 *, device void *, constant GemvParams &, device const DecState *, device const float *, threadgroup float *, uint, uint, uint, uint);
 template [[host_name("gemv_q4_l8_r1_rows")]] kernel void gemv_q4<1, 8, 8>(device const uint4 *, device const void *,
     device const half2 *, device void *, constant GemvParams &, device const DecState *, device const float *, threadgroup float *, uint, uint, uint, uint);
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Multi-segment batched decoder GEMV: evaluates NV (4 or 8) independent chunks per weight read, gated by
+// BatchDecState.activeMask so any chunk that hits EOS stops consuming ALU and load work immediately.
+// Keep the single-row reduction order, inv/norm scaling, and half-precision rounding across all roles.
+// ---------------------------------------------------------------------------------------------------------------------
+
+constant int BATCH_TILE_G = 32;
+constant int BATCH_STRIDE_G = BATCH_TILE_G + 1;
+
+struct GemvBatchParams {
+    int N, K;
+    int M;          // active rows bound (<= NV)
+    int outStride;  // EPI_ARGMAX: numHeadPairs per row; otherwise N
+    float scale;    // EPI_RESIDUAL multiplier
+    float eps;      // NORM epsilon
+};
+
+inline ArgmaxPair argmax_reduce(float val, int idx, int startOff)
+{
+    _Pragma("unroll")
+    for (int off = startOff; off > 0; off >>= 1) {
+        const float ov = simd_shuffle_down(val, off);
+        const int oi = simd_shuffle_down(idx, off);
+        if (ov > val || (ov == val && oi < idx)) { val = ov; idx = oi; }
+    }
+    return { val, idx };
+}
+
+inline void q4_unpack_half4(uint4 w, thread half4 (&uw)[8])
+{
+    const uint4 lo = w & 0x0F0F0F0Fu, hi = w & 0xF0F0F0F0u;
+    uw[0] = half4(as_type<uchar4>(lo.x)); uw[1] = half4(as_type<uchar4>(lo.y));
+    uw[2] = half4(as_type<uchar4>(lo.z)); uw[3] = half4(as_type<uchar4>(lo.w));
+    uw[4] = half4(as_type<uchar4>(hi.x)); uw[5] = half4(as_type<uchar4>(hi.y));
+    uw[6] = half4(as_type<uchar4>(hi.z)); uw[7] = half4(as_type<uchar4>(hi.w));
+}
+
+inline float q4_dot_unpacked(thread const half4 (&uw)[8], thread const half4 (&xh)[8])
+{
+    half4 s0 = uw[0] * xh[0], s1 = uw[4] * xh[4];
+    s0 = fma(uw[1], xh[1], s0); s1 = fma(uw[5], xh[5], s1);
+    s0 = fma(uw[2], xh[2], s0); s1 = fma(uw[6], xh[6], s1);
+    s0 = fma(uw[3], xh[3], s0); s1 = fma(uw[7], xh[7], s1);
+    const float4 f = float4(s0) + float4(s1);
+    return (f.x + f.y) + (f.z + f.w);
+}
+
+template <int GV_ROWS, int NV>
+inline void q4_accum_group_batch(device const uint4 *W, device const half2 *sm, device const void *xin,
+                                 threadgroup const half4 *xs4, threadgroup const float *xsum_tg,
+                                 int G, int N, int row0, int g, int lg, uint mask,
+                                 thread float (&acc)[GV_ROWS][NV], thread float (&acc2)[GV_ROWS][NV])
+{
+    const bool paired = EPI == EPI_SWIGLU;
+    uint4 wg[GV_ROWS], wu[GV_ROWS];
+    float2 mg[GV_ROWS], mu[GV_ROWS];
+    _Pragma("unroll")
+    for (int r = 0; r < GV_ROWS; ++r) {
+        if (r == 0 || row0 + r < N) {
+            const size_t idx = size_t(row0 + r) * G + g;
+            wg[r] = W[idx];
+            mg[r] = float2(sm[idx]);
+            if (paired) {
+                const size_t idx2 = idx + size_t(N) * G;
+                wu[r] = W[idx2];
+                mu[r] = float2(sm[idx2]);
+            }
+        }
+    }
+    half4 uwg[GV_ROWS][8], uwu[GV_ROWS][8];
+    _Pragma("unroll")
+    for (int r = 0; r < GV_ROWS; ++r) {
+        if (r == 0 || row0 + r < N) {
+            q4_unpack_half4(wg[r], uwg[r]);
+            if (paired) q4_unpack_half4(wu[r], uwu[r]);
+        }
+    }
+    _Pragma("unroll")
+    for (int v = 0; v < NV; ++v) {
+        if (!((mask >> v) & 1u)) continue;
+        half4 xh[8];
+        float xsum;
+        if (NORM_) {
+            _Pragma("unroll")
+            for (int i = 0; i < 8; ++i) xh[i] = xs4[(v * 8 + i) * BATCH_STRIDE_G + lg];
+            xsum = xsum_tg[v * BATCH_TILE_G + lg];
+        } else {
+            device const half4 *xp = (device const half4 *)((device const half *)xin + (size_t(v) * G + g) * 32);
+            float4 xs = 0;
+            _Pragma("unroll")
+            for (int i = 0; i < 8; ++i) {
+                xh[i] = xp[i];
+                xs += float4(xh[i]);
+                // Force half rounding here so fast math keeps subnormal scaling on the input.
+                if (i >= 4) xh[i] = fma(xh[i], half4(half(0.0625f)), half4(0.0h));
+            }
+            xsum = xs.x + xs.y + xs.z + xs.w;
+        }
+        _Pragma("unroll")
+        for (int r = 0; r < GV_ROWS; ++r) {
+            if (r == 0 || row0 + r < N) {
+                acc[r][v] += mg[r].x * q4_dot_unpacked(uwg[r], xh) + mg[r].y * xsum;
+                if (paired) acc2[r][v] += mu[r].x * q4_dot_unpacked(uwu[r], xh) + mu[r].y * xsum;
+            }
+        }
+    }
+}
+
+template <int GV_ROWS, int NV, int LANES = 32>
+inline void gemv_store_batch(thread float (&acc)[GV_ROWS][NV], thread float (&acc2)[GV_ROWS][NV],
+                             thread const float (&inv)[NV], uint mask,
+                             device void *out, constant GemvBatchParams &p, int row0,
+                             uint lane, uint slane, uint sg, uint nsg, uint tg,
+                             threadgroup ArgmaxPair *tgArg)
+{
+    if (EPI == EPI_ARGMAX) {
+        const bool useInv = NORM_ && !SKIP_INV_;
+        _Pragma("unroll")
+        for (int v = 0; v < NV; ++v) {
+            if (!((mask >> v) & 1u)) continue;
+            const float invV = useInv ? inv[v] : 1.0f;
+            float best = -INFINITY;
+            int bestIdx = 0x7FFFFFFF;
+            _Pragma("unroll")
+            for (int r = 0; r < GV_ROWS; ++r) {
+                const float a = lane_sum<LANES>(acc[r][v]) * invV;
+                const int n = row0 + r;
+                if (slane == 0 && n < p.N && (a > best || (a == best && n < bestIdx))) {
+                    best = a; bestIdx = n;
+                }
+            }
+            for (int off = 16; off >= LANES; off >>= 1) {
+                const float ov = simd_shuffle_down(best, off);
+                const int oi = simd_shuffle_down(bestIdx, off);
+                if (ov > best || (ov == best && oi < bestIdx)) { best = ov; bestIdx = oi; }
+            }
+            if (nsg == 1) {
+                if (lane == 0) ((device ArgmaxPair *)out)[size_t(v) * p.outStride + tg] = { best, bestIdx };
+            } else {
+                if (lane == 0) tgArg[v * 8 + sg] = { best, bestIdx };
+            }
+        }
+        if (nsg == 1) return;
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        for (int v = int(sg); v < NV; v += int(nsg)) {
+            if (!((mask >> v) & 1u)) continue;
+            const ArgmaxPair ap = lane < nsg ? tgArg[v * 8 + lane] : ArgmaxPair{ -INFINITY, 0x7FFFFFFF };
+            const ArgmaxPair res = argmax_reduce(ap.val, ap.idx, 4);
+            if (lane == 0) ((device ArgmaxPair *)out)[size_t(v) * p.outStride + tg] = res;
+        }
+        return;
+    }
+
+    const bool paired = EPI == EPI_SWIGLU;
+    _Pragma("unroll")
+    for (int v = 0; v < NV; ++v) {
+        if (!((mask >> v) & 1u)) continue;
+        const float invV = NORM_ ? inv[v] : 1.0f;
+        _Pragma("unroll")
+        for (int r = 0; r < GV_ROWS; ++r) {
+            const float a = lane_sum<LANES>(acc[r][v]) * invV;
+            const float b = paired ? lane_sum<LANES>(acc2[r][v]) * invV : 0.0f;
+            if (slane != 0) continue;
+            const int n = row0 + r;
+            if (n >= p.N) continue;
+            const size_t o = size_t(v) * p.outStride + n;
+            if (EPI == EPI_SWIGLU) ((device half *)out)[o] = half(silu(a) * b);
+            else if (EPI == EPI_RESIDUAL) ((device float *)out)[o] += p.scale * a;
+            else if (EPI == EPI_FLOAT) ((device float *)out)[o] = a;
+            else ((device half *)out)[o] = half(a);
+        }
+    }
+}
+
+template <int GV_ROWS, int NV, int LANES = 32>
+kernel void gemv_q4_batch(device const uint4 *W [[buffer(0)]],
+                          device const void *xin [[buffer(1)]],
+                          device const half2 *sm [[buffer(2)]],
+                          device void *out [[buffer(3)]],
+                          constant GemvBatchParams &p [[buffer(4)]],
+                          device const BatchDecState *st [[buffer(5)]],
+                          device const float *normW [[buffer(6)]],
+                          threadgroup float *tgBuf [[threadgroup(0)]],
+                          uint tg [[threadgroup_position_in_grid]],
+                          uint lane [[thread_index_in_simdgroup]],
+                          uint sg [[simdgroup_index_in_threadgroup]],
+                          uint nsg [[simdgroups_per_threadgroup]])
+{
+    const int count = clamp(min(p.M, st->activeCount), 0, NV);
+    const uint mask = st->allDone ? 0u : (uint(st->activeMask) & ((1u << count) - 1u));
+    if (mask == 0u || nsg > 8u) return;
+    constexpr int SUBS = 32 / LANES;
+    const int tgRow0 = int(tg * nsg * SUBS) * GV_ROWS;
+    if (tgRow0 >= p.N && EPI != EPI_ARGMAX) return;
+
+    const int G = (G_CONST_ > 0) ? G_CONST_ : (p.K / 32);
+    if (G <= 0) return;
+    const int K = G * 32;
+
+    threadgroup ArgmaxPair tgArg[NV * 8];
+    const bool needNormSS = NORM_ && !(EPI == EPI_ARGMAX && SKIP_INV_);
+    const uint sub = lane / LANES, slane = lane % LANES;
+    const int row0 = (int(tg * nsg + sg) * SUBS + int(sub)) * GV_ROWS;
+    const bool activeRow = row0 < p.N;
+
+    float acc[GV_ROWS][NV], acc2[GV_ROWS][NV], inv[NV];
+    _Pragma("unroll")
+    for (int v = 0; v < NV; ++v) {
+        _Pragma("unroll")
+        for (int r = 0; r < GV_ROWS; ++r) { acc[r][v] = 0.0f; acc2[r][v] = 0.0f; }
+    }
+
+    if (NORM_) {
+        threadgroup half4 *xs4 = (threadgroup half4 *)tgBuf;
+        threadgroup float *xsum_tg = tgBuf + NV * 16 * BATCH_STRIDE_G;
+        threadgroup float *tg_part = xsum_tg + NV * BATCH_TILE_G;
+        const uint tid = sg * 32 + lane, tpg = nsg * 32;
+        float ss_loc[NV];
+        if (needNormSS) {
+            _Pragma("unroll")
+            for (int v = 0; v < NV; ++v) ss_loc[v] = 0.0f;
+        }
+
+        for (int gBase = 0; gBase < G; gBase += BATCH_TILE_G) {
+            const int remG = G - gBase;
+            const int tileG = remG < BATCH_TILE_G ? remG : BATCH_TILE_G;
+            const bool lastTile = gBase + BATCH_TILE_G >= G;
+            const int tileK = tileG * 32;
+            const int tileKSimd = (tileK + 127) & ~127;
+            for (int localI = int(tid) * 4; localI < tileKSimd; localI += int(tpg) * 4) {
+                const bool inTile = localI < tileK;
+                const int kIdx = gBase * 32 + localI, lg = localI >> 5, j = int(lane & 7);
+                const float4 nw = inTile ? *(device const float4 *)(normW + kIdx) : float4(0.0f);
+                _Pragma("unroll")
+                for (int v = 0; v < NV; ++v) {
+                    if (!((mask >> v) & 1u)) continue;
+                    float4 val = 0.0f;
+                    if (inTile) {
+                        val = *(device const float4 *)((device const float *)xin + size_t(v) * K + kIdx);
+                        if (needNormSS) ss_loc[v] += dot(val, val);
+                        val *= nw;
+                    }
+                    float xsum4 = val.x + val.y + val.z + val.w;
+                    xsum4 += simd_shuffle_xor(xsum4, 4);
+                    xsum4 += simd_shuffle_xor(xsum4, 2);
+                    xsum4 += simd_shuffle_xor(xsum4, 1);
+                    if (inTile) {
+                        if (j == 0) xsum_tg[v * BATCH_TILE_G + lg] = xsum4;
+                        if (lane & 4) val *= 0.0625f;
+                        xs4[(v * 8 + j) * BATCH_STRIDE_G + lg] = half4(val);
+                    }
+                }
+            }
+            if (needNormSS && lastTile) {
+                _Pragma("unroll")
+                for (int v = 0; v < NV; ++v) {
+                    if (!((mask >> v) & 1u)) continue;
+                    const float s = simd_sum(ss_loc[v]);
+                    if (lane == 0) tg_part[v * 8 + sg] = s;
+                }
+            }
+            threadgroup_barrier(mem_flags::mem_threadgroup);
+
+            if (activeRow) {
+                _Pragma("unroll")
+                for (int it = 0; it < BATCH_TILE_G / LANES; ++it) {
+                    const int lg = it * LANES + int(slane);
+                    if (lg < tileG) {
+                        q4_accum_group_batch<GV_ROWS, NV>(
+                            W, sm, xin, xs4, xsum_tg, G, p.N, row0, gBase + lg, lg, mask, acc, acc2);
+                    }
+                }
+            }
+            if (!lastTile) threadgroup_barrier(mem_flags::mem_threadgroup);
+        }
+
+        // Keep normalization separate to preserve the serial SwiGLU rounding order under fast math.
+        if (needNormSS) {
+            _Pragma("unroll")
+            for (int v = 0; v < NV; ++v) {
+                if ((mask >> v) & 1u) {
+                    const float s = lane < nsg ? tg_part[v * 8 + lane] : 0.0f;
+                    inv[v] = rsqrt(simd_sum(s) / float(K) + p.eps);
+                } else {
+                    inv[v] = 1.0f;
+                }
+            }
+        }
+    } else if (activeRow) {
+        const int nIter = (G_CONST_ > 0 && (G_CONST_ % LANES) == 0) ? (G_CONST_ / LANES) : 0;
+        if (nIter > 0) {
+            _Pragma("unroll")
+            for (int it = 0; it < nIter; ++it) {
+                q4_accum_group_batch<GV_ROWS, NV>(
+                    W, sm, xin, nullptr, nullptr, G, p.N, row0, it * LANES + int(slane), 0, mask, acc, acc2);
+            }
+        } else {
+            for (int g = int(slane); g < G; g += LANES) {
+                q4_accum_group_batch<GV_ROWS, NV>(
+                    W, sm, xin, nullptr, nullptr, G, p.N, row0, g, 0, mask, acc, acc2);
+            }
+        }
+    }
+
+    gemv_store_batch<GV_ROWS, NV, LANES>(acc, acc2, inv, mask, out, p, row0, lane, slane, sg, nsg, tg, tgArg);
+}
+
+#define INST_GEMV_Q4_BATCH(NAME, R, NV, L) \
+    template [[host_name(NAME)]] kernel void gemv_q4_batch<R, NV, L>(device const uint4 *, device const void *, \
+        device const half2 *, device void *, constant GemvBatchParams &, device const BatchDecState *, \
+        device const float *, threadgroup float *, uint, uint, uint, uint)
+INST_GEMV_Q4_BATCH("gemv_q4_batch4_r1",     1, 4, 32);
+INST_GEMV_Q4_BATCH("gemv_q4_batch4_r2",     2, 4, 32);
+INST_GEMV_Q4_BATCH("gemv_q4_batch4_l16_r1", 1, 4, 16);
+INST_GEMV_Q4_BATCH("gemv_q4_batch4_l8_r1",  1, 4,  8);
+INST_GEMV_Q4_BATCH("gemv_q4_batch8_r1",     1, 8, 32);
+INST_GEMV_Q4_BATCH("gemv_q4_batch8_r2",     2, 8, 32);
+INST_GEMV_Q4_BATCH("gemv_q4_batch8_l16_r1", 1, 8, 16);
+INST_GEMV_Q4_BATCH("gemv_q4_batch8_l8_r1",  1, 8,  8);
+#undef INST_GEMV_Q4_BATCH
 
 // 4-bit quantisation of fp16 rows in groups of 32 (layout as gemv_q4 reads it), with each group's scale and offset from
 // its range. Run once at load; one thread per group.
@@ -1463,11 +1798,13 @@ kernel void dec_prep(device half *qkv [[buffer(0)]],
 
 constant float ATTN_SCALE_LOG2 = 0.08838834764831844f * M_LOG2E_F;
 
-template <int NSG>
+template <int NSG, bool STAGED_LAST = false>
 inline float attend_dec(threadgroup const float *q, device const half *K, device const half *V, int stride, int nkeys,
-                        uint tid, uint lane, uint sg, threadgroup float *red)
+                        uint tid, uint lane, uint sg, threadgroup float *red,
+                        threadgroup const half4 *lastK = nullptr, threadgroup const half4 *lastV = nullptr)
 {
     const float4 qv = *(threadgroup const float4 *)(q + lane * 4);
+    const int lastPos = nkeys - 1;
     float m = -1e30f, l = 0;
     float4 o = 0;
     for (int j0 = sg * 4; j0 < nkeys; j0 += NSG * 4) {
@@ -1475,9 +1812,15 @@ inline float attend_dec(threadgroup const float *q, device const half *K, device
         half4 v[4];
         _Pragma("unroll")
         for (int u = 0; u < 4; ++u) {
-            const int j = min(j0 + u, nkeys - 1);
-            s[u] = dot(float4(*(device const half4 *)(K + j * stride + lane * 4)), qv);
-            v[u] = *(device const half4 *)(V + j * stride + lane * 4);
+            const int j = min(j0 + u, lastPos);
+            if (STAGED_LAST && j == lastPos) {
+                s[u] = dot(float4(lastK[lane]), qv);
+                v[u] = lastV[lane];
+            } else {
+                const size_t off = size_t(j) * stride + lane * 4;
+                s[u] = dot(float4(*(device const half4 *)(K + off)), qv);
+                v[u] = *(device const half4 *)(V + off);
+            }
         }
         _Pragma("unroll")
         for (int u = 0; u < 4; ++u) s[u] = j0 + u < nkeys ? simd_sum(s[u]) : -1e30f;
@@ -1540,6 +1883,53 @@ kernel void dec_self_attn_t(device const half *qkv [[buffer(0)]],
     if (tid < HD) out[row * 1024 + h * HD + tid] = half(o);
 }
 
+// Paired query heads run in separate threadgroups. Each reads its own staged key and value
+// for this token. Only the even head writes them to the cache for subsequent steps.
+template <int NSG>
+inline void dec_self_attn_one_impl(device const half *qkvRow,
+                                   device const float *qw,
+                                   device const float *kw,
+                                   device const float2 *cosSin,
+                                   device half *ck,
+                                   device half *cv,
+                                   device half *outRow,
+                                   int h, int pos, float eps,
+                                   uint tid, uint lane, uint sg,
+                                   threadgroup float4 *q4,
+                                   threadgroup half4 *curK4,
+                                   threadgroup half4 *curV4,
+                                   threadgroup float *red)
+{
+    constexpr int HD = 128, PER = 4;
+    const int kvh = h >> 1;
+    const bool writeCache = (h & 1) == 0;
+    float x[PER];
+    if (sg == 0) {
+        threadgroup float *q = (threadgroup float *)q4;
+        norm_rope128(qkvRow + h * HD, qw, cosSin, pos, eps, lane, x);
+        _Pragma("unroll")
+        for (int i = 0; i < PER; ++i) q[lane + 32 * i] = x[i] * ATTN_SCALE_LOG2;
+    } else if (sg == 1) {
+        threadgroup half *curK = (threadgroup half *)curK4;
+        norm_rope128(qkvRow + 1024 + kvh * HD, kw, cosSin, pos, eps, lane, x);
+        device half *ckPos = ck + size_t(pos) * HD;
+        _Pragma("unroll")
+        for (int i = 0; i < PER; ++i) {
+            const half kh = half(x[i]);
+            curK[lane + 32 * i] = kh;
+            if (writeCache) ckPos[lane + 32 * i] = kh;
+        }
+    } else if (sg == 2) {
+        const half4 vv = ((device const half4 *)(qkvRow + 1536 + kvh * HD))[lane];
+        curV4[lane] = vv;
+        if (writeCache) ((device half4 *)(cv + size_t(pos) * HD))[lane] = vv;
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    const float o = attend_dec<NSG, true>((threadgroup const float *)q4, ck, cv, HD, pos + 1, tid, lane, sg, red,
+                                          curK4, curV4);
+    if (tid < HD) outRow[h * HD + tid] = half(o);
+}
+
 // One-token step: dec_prep and dec_self_attn in one kernel (grid 8 x NSG simdgroups).
 template <int NSG>
 kernel void dec_self_attn_one_t(device const half *qkv [[buffer(0)]],
@@ -1556,25 +1946,18 @@ kernel void dec_self_attn_one_t(device const half *qkv [[buffer(0)]],
                                 uint lane [[thread_index_in_simdgroup]],
                                 uint sg [[simdgroup_index_in_threadgroup]])
 {
-    if (st->done) return;
-    constexpr int HD = 128, PER = 4;
-    threadgroup float q[HD];
+    if (st->done || h >= 8u) return;
+    const int pos = st->pos;
+    if (pos < 0 || pos >= st->maxLen) return;
+    constexpr int HD = 128;
+    threadgroup float4 q4[HD / 4];
+    threadgroup half4 curK4[HD / 4];
+    threadgroup half4 curV4[HD / 4];
     threadgroup float red[NSG * (HD + 2)];
-    const int pos = st->pos, kvh = h / 2;
-    device half *ck = cacheK + kvh * st->maxLen * HD, *cv = cacheV + kvh * st->maxLen * HD;
-    float x[PER];
-    if (sg == 0) {
-        norm_rope128(qkv + h * HD, qw, cosSin, pos, eps, lane, x);
-        for (int i = 0; i < PER; ++i) q[lane + 32 * i] = x[i] * ATTN_SCALE_LOG2;
-    } else if (sg == 1) {
-        norm_rope128(qkv + 1024 + kvh * HD, kw, cosSin, pos, eps, lane, x);
-        for (int i = 0; i < PER; ++i) ck[pos * HD + lane + 32 * i] = half(x[i]);
-    } else if (sg == 2) {
-        for (int i = 0; i < PER; ++i) cv[pos * HD + lane + 32 * i] = qkv[1536 + kvh * HD + lane + 32 * i];
-    }
-    threadgroup_barrier(mem_flags::mem_device | mem_flags::mem_threadgroup);
-    const float o = attend_dec<NSG>(q, ck, cv, HD, pos + 1, tid, lane, sg, red);
-    if (tid < HD) out[h * HD + tid] = half(o);
+    const int kvh = int(h) >> 1;
+    const size_t kvhOff = size_t(kvh) * size_t(st->maxLen) * HD;
+    dec_self_attn_one_impl<NSG>(qkv, qw, kw, cosSin, cacheK + kvhOff, cacheV + kvhOff, out,
+                                int(h), pos, eps, tid, lane, sg, q4, curK4, curV4, red);
 }
 
 // Cross-attention for each row: q-norm, then attention over the encoder's keys and values.
@@ -1693,9 +2076,9 @@ kernel void dec_next(device const ArgmaxPair *pairs [[buffer(0)]],
             if (ov > best || (ov == best && oi < idx)) { best = ov; idx = oi; }
         }
         if (lane == 0) {
-            tokens[pos + 1] = idx;
-            next = idx;
-            finished = idx == st->eos || pos + 2 >= st->maxLen;
+            next = uint(idx) < 16384u ? idx : st->eos;
+            tokens[pos + 1] = next;
+            finished = next == st->eos || pos + 2 >= st->maxLen;
         }
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
@@ -1706,6 +2089,187 @@ kernel void dec_next(device const ArgmaxPair *pairs [[buffer(0)]],
         }
         return;
     }
-    ((device float4 *)x)[tid] = float4(((device const half4 *)(E + next * 1024))[tid]);
+    ((device float4 *)x)[tid] = float4(((device const half4 *)(E + size_t(next) * 1024))[tid]);
     if (tid == 0) st->pos = pos + 1;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Multi-segment batched decoder attention and step-update kernels.
+// ---------------------------------------------------------------------------------------------------------------------
+
+inline bool batch_active(device const BatchDecState *st, uint row)
+{
+    const uint count = uint(clamp(st->activeCount, 0, MAX_BATCH));
+    return !st->allDone && row < count && ((uint(st->activeMask) >> row) & 1u);
+}
+
+// Batched one-token self-attention across active slots. Grid (8 heads, B rows) x 256 threads (8 simdgroups).
+kernel void dec_self_attn_one_batch(device const half *qkv [[buffer(0)]],
+                                    device const float *qw [[buffer(1)]],
+                                    device const float *kw [[buffer(2)]],
+                                    device const float2 *cosSin [[buffer(3)]],
+                                    device half *cacheK [[buffer(4)]],
+                                    device half *cacheV [[buffer(5)]],
+                                    device const BatchDecState *st [[buffer(6)]],
+                                    constant float &eps [[buffer(7)]],
+                                    device half *out [[buffer(8)]],
+                                    constant int &slotStrideHalf [[buffer(9)]],
+                                    uint2 tg [[threadgroup_position_in_grid]],
+                                    uint tid [[thread_index_in_threadgroup]],
+                                    uint lane [[thread_index_in_simdgroup]],
+                                    uint sg [[simdgroup_index_in_threadgroup]])
+{
+    if (tg.x >= 8u || !batch_active(st, tg.y)) return;
+    const int slot = int(tg.y);
+    const int pos = st->pos[slot];
+    if (pos < 0 || pos >= st->maxLen) return;
+    constexpr int HD = 128;
+    threadgroup float4 q4[HD / 4];
+    threadgroup half4 curK4[HD / 4];
+    threadgroup half4 curV4[HD / 4];
+    threadgroup float red[8 * (HD + 2)];
+    const int h = int(tg.x), kvh = h >> 1;
+    const size_t baseOff = size_t(slot) * size_t(slotStrideHalf) + size_t(kvh) * size_t(st->maxLen) * HD;
+    dec_self_attn_one_impl<8>(qkv + size_t(slot) * 2048, qw, kw, cosSin,
+                              cacheK + baseOff, cacheV + baseOff, out + size_t(slot) * 1024,
+                              h, pos, eps, tid, lane, sg, q4, curK4, curV4, red);
+}
+
+// Batched cross-attention across active slots, each reading its own crossKV slot and encLen[slot].
+// Grid (8 heads, B rows) x 256 threads (8 simdgroups).
+kernel void dec_cross_attn_batch(device const half *qin [[buffer(0)]],
+                                 device const float *qw [[buffer(1)]],
+                                 device const half *kv [[buffer(2)]],
+                                 device half *out [[buffer(3)]],
+                                 device const BatchDecState *st [[buffer(4)]],
+                                 constant float &eps [[buffer(5)]],
+                                 constant int &maxT3 [[buffer(6)]],
+                                 constant int &slotStrideHalf [[buffer(7)]],
+                                 uint2 tg [[threadgroup_position_in_grid]],
+                                 uint tid [[thread_index_in_threadgroup]],
+                                 uint lane [[thread_index_in_simdgroup]],
+                                 uint sg [[simdgroup_index_in_threadgroup]])
+{
+    if (tg.x >= 8u || !batch_active(st, tg.y)) return;
+    const int slot = int(tg.y);
+    const int S = st->encLen[slot];
+    if (S <= 0 || S > maxT3) return;
+    constexpr int HD = 128;
+    const int h = int(tg.x), row = int(tg.y);
+    threadgroup float4 q4[32];
+    threadgroup float red[8 * (HD + 2)];
+    if (sg == 0) {
+        const float4 xv = float4(*(device const half4 *)(qin + size_t(row) * 1024 + h * HD + lane * 4));
+        const float r = rsqrt(simd_sum(dot(xv, xv)) / HD + eps) * ATTN_SCALE_LOG2;
+        q4[lane] = xv * r * *(device const float4 *)(qw + lane * 4);
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    device const half *kvSlot = kv + size_t(slot) * size_t(slotStrideHalf);
+    const float o = attend_dec<8>((threadgroup const float *)q4,
+                                  kvSlot + size_t(h) * size_t(maxT3) * HD,
+                                  kvSlot + size_t(8 + h) * size_t(maxT3) * HD,
+                                  HD, S, tid, lane, sg, red);
+    if (tid < HD) out[size_t(row) * 1024 + h * HD + tid] = half(o);
+}
+
+// Transfers per-slot step-0 prompt-prefill DecState[B] into BatchDecState on GPU, zeroing indirectArgs if all finished.
+// Grid (1, 1, 1) x 32 threads.
+kernel void dec_batch_init(device const DecState *slotStates [[buffer(0)]],
+                           device BatchDecState *st [[buffer(1)]],
+                           device DispatchIndirectArgs *indirectArgs [[buffer(2)]],
+                           constant int &numIndirect [[buffer(3)]],
+                           uint lane [[thread_index_in_simdgroup]])
+{
+    const int B = clamp(st->activeCount, 0, MAX_BATCH);
+    int allDone = 0;
+    if (lane == 0) {
+        int mask = 0;
+        for (int row = 0; row < B; ++row) {
+            st->pos[row] = slotStates[row].pos;
+            st->done[row] = slotStates[row].done;
+            if (!slotStates[row].done) mask |= (1 << row);
+        }
+        st->activeMask = mask;
+        allDone = (mask == 0) ? 1 : 0;
+        st->allDone = allDone;
+    }
+    if (simd_broadcast_first(allDone)) {
+        for (int i = int(lane); i < numIndirect; i += 32) indirectArgs[i] = { 0, 0, 0 };
+    }
+}
+
+// End of a batched decode step: each simdgroup reduces one row's partial ArgmaxPairs in parallel, updates
+// tokens/pos/done, then all 256 threads load next embeddings into xdBatch[row] and zero indirectArgs if all done.
+// Grid (1, 1, 1) x 256 threads (8 simdgroups = MAX_BATCH).
+kernel void dec_next_batch(device const ArgmaxPair *pairs [[buffer(0)]],
+                           device int *tokens [[buffer(1)]],
+                           device BatchDecState *st [[buffer(2)]],
+                           constant int &numPairs [[buffer(3)]],
+                           device const half *E [[buffer(4)]],
+                           device float *xdBatch [[buffer(5)]],
+                           device DispatchIndirectArgs *indirectArgs [[buffer(6)]],
+                           constant int &numIndirect [[buffer(7)]],
+                           uint tid [[thread_index_in_threadgroup]],
+                           uint lane [[thread_index_in_simdgroup]],
+                           uint sg [[simdgroup_index_in_threadgroup]])
+{
+    if (st->allDone) return;
+    threadgroup int tgNextTok[MAX_BATCH];
+    const int M = clamp(st->activeCount, 0, MAX_BATCH);
+    const uint oldMask = uint(st->activeMask) & ((1u << M) - 1u);
+
+    if (lane == 0 && sg < uint(MAX_BATCH)) tgNextTok[sg] = -1;
+    const int r = int(sg);
+    if (r < M && ((oldMask >> r) & 1u)) {
+        float best = -INFINITY;
+        int idx = 0x7FFFFFFF;
+        if (numPairs > 0) {
+            device const ArgmaxPair *rowPairs = pairs + size_t(r) * size_t(numPairs);
+            for (int i = int(lane); i < numPairs; i += 32) {
+                const ArgmaxPair ap = rowPairs[i];
+                if (ap.val > best || (ap.val == best && ap.idx < idx)) { best = ap.val; idx = ap.idx; }
+            }
+        }
+        const ArgmaxPair res = argmax_reduce(best, idx, 16);
+        if (lane == 0) {
+            const int pos = st->pos[r], maxLen = st->maxLen;
+            const bool validTok = (uint(res.idx) < 16384u);
+            const int tok = validTok ? res.idx : st->eos;
+            if (pos >= 0 && pos + 1 < maxLen) {
+                tokens[size_t(r) * size_t(maxLen) + size_t(pos + 1)] = tok;
+            }
+            if (!validTok || tok == st->eos || pos + 2 >= maxLen) {
+                st->done[r] = 1;
+            } else {
+                st->pos[r] = pos + 1;
+                tgNextTok[r] = tok;
+            }
+        }
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+
+    uint newMask = 0u;
+    for (int row = 0; row < M; ++row) {
+        const int nextTok = tgNextTok[row];
+        if (nextTok >= 0) {
+            newMask |= (1u << row);
+            ((device float4 *)(xdBatch + size_t(row) * 1024))[tid] =
+                float4(((device const half4 *)(E + size_t(nextTok) * 1024))[tid]);
+        }
+    }
+    if (tid == 0) {
+        st->activeMask = int(newMask);
+        if (newMask == 0u) st->allDone = 1;
+    }
+    if (newMask == 0u) {
+        for (int i = int(tid); i < numIndirect; i += 256) indirectArgs[i] = { 0, 0, 0 };
+    }
+}
+
+// Dispatch directly so an end token that zeroes indirect dispatch still reaches the CPU.
+kernel void copy_done(device const int *src [[buffer(0)]],
+                      device int *dst [[buffer(1)]],
+                      uint tid [[thread_position_in_grid]])
+{
+    if (tid == 0) *dst = *src;
 }
