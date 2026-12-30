@@ -106,7 +106,8 @@ let package = Package(
         .package(url: "https://github.com/Clipy/Sauce.git", from: "2.6.0"),
         .package(url: "https://github.com/Neywa-Labs/mlx-audio-swift.git", from: "0.2.2"),
         .package(url: "https://github.com/argmaxinc/argmax-oss-swift", from: "1.2.0"),
-        .package(url: "https://github.com/ml-explore/mlx-swift", .upToNextMinor(from: "0.33.1")),
+        // MLX Swift #537 keeps per-operation GPU graph verification in debug builds only.
+        .package(url: "https://github.com/ml-explore/mlx-swift", revision: "5062160f61fc7e5d9e0612ad507f3b412085200b"),
         .package(url: "https://github.com/ml-explore/mlx-swift-lm", from: "3.33.0"),
         .package(url: "https://github.com/huggingface/swift-transformers", from: "1.4.0"),
     ],
@@ -380,6 +381,7 @@ let package = Package(
                 .dependenciesTestSupport,
                 .customDump,
                 .keyboardShortcuts,
+                .mlx,
                 .shared,
                 .ui,
                 .modelDownloadFeature,

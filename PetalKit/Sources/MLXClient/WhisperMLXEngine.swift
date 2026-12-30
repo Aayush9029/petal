@@ -17,6 +17,10 @@ final class WhisperMLXEngine: @unchecked Sendable {
         var fallbackTemperatures: [Float] = [0.2, 0.4, 0.6]
         var useSuppressTokens: Bool = true
         var suppressBlank: Bool = true
+
+        func remainingTokens(after promptLength: Int) -> Int {
+            max(promptLength, min(maxTokensPerWindow, 444)) - promptLength
+        }
     }
 
     private static let sampleRate = 16_000
@@ -205,8 +209,8 @@ final class WhisperMLXEngine: @unchecked Sendable {
         let fixedLangToken: Int? = languageCode.flatMap { tokenizer.languageToken(for: $0) }
 
         if chunks.count == 1 {
+            defer { Memory.clearCache() }
             let (text, _) = try transcribeSingleChunk(chunk: chunks[0], languageToken: fixedLangToken)
-            Memory.clearCache()
             return text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         }
 
@@ -262,6 +266,7 @@ final class WhisperMLXEngine: @unchecked Sendable {
     ) throws -> (text: String, detectedLanguageToken: Int) {
         let melNCHW = computeLogMelSingle(chunk: chunk)
         let encFull = try encodeSingleChunkOnANE(melNCHW: melNCHW)
+        try Task.checkCancellation()
         let encCompacted = Self.compactEncoderOutput(encFull, sampleCount: chunk.count)
         let qCrossKV = Self.buildQuantizedCrossKV(
             encoderOutput: encCompacted,
@@ -383,13 +388,14 @@ final class WhisperMLXEngine: @unchecked Sendable {
         let count = chunks.count
         let mels = computeLogMelBatch(chunks: chunks)
         let melHosts = extractMelFP16Host(mels)
+        try Task.checkCancellation()
 
         let lock = NSLock()
         nonisolated(unsafe) var nextIndex = 0
         nonisolated(unsafe) var aneResults = Array<[UInt16]?>(repeating: nil, count: count)
         nonisolated(unsafe) var aneError: Error?
 
-        func claimNext() -> Int? {
+        @Sendable func claimNext() -> Int? {
             lock.lock()
             defer { lock.unlock() }
             guard nextIndex < count, aneError == nil else { return nil }
@@ -419,11 +425,18 @@ final class WhisperMLXEngine: @unchecked Sendable {
         }
 
         var gpuResults = Array<MLXArray?>(repeating: nil, count: count)
-        while let idx = claimNext() {
+        while !Task.isCancelled, let idx = claimNext() {
             let melSlice = mels[idx..<(idx + 1), 0..., 0...]
             let encOut = Self.runMLXEncoder(melNCHW: melSlice, encoder: mlxEncoder)
             eval(encOut)
             gpuResults[idx] = encOut
+        }
+        if Task.isCancelled {
+            // The Core ML worker runs outside the Swift task. Stop new claims and wait
+            // for its current prediction before reusing the shared encoder buffers.
+            lock.withLock { nextIndex = count }
+            group.wait()
+            throw CancellationError()
         }
 
         var readyIndices: [Int] = []
@@ -446,6 +459,7 @@ final class WhisperMLXEngine: @unchecked Sendable {
 
         if readyIndices.count == count {
             group.wait()
+            try Task.checkCancellation()
             if let aneError { throw aneError }
             let encBatch = concatenated(readyEncs, axis: 0)
             return Self.buildQuantizedCrossKV(encoderOutput: encBatch, layers: decoder.layers, mask1536: crossMask1536)
@@ -468,6 +482,7 @@ final class WhisperMLXEngine: @unchecked Sendable {
         }
 
         group.wait()
+        try Task.checkCancellation()
         if let aneError {
             throw aneError
         }
@@ -942,7 +957,7 @@ final class WhisperMLXEngine: @unchecked Sendable {
         let prefillLogits = Self.runDecoderStep(
             tokens: prefillArray, cache: cache, qCrossKV: qCrossKV, decoder: decoder
         )
-        let maxNewTokens = min(decodeConfig.maxTokensPerWindow, 444) - cache.offset
+        let maxNewTokens = decodeConfig.remainingTokens(after: cache.offset)
 
         var generated: [Int] = []
         generated.reserveCapacity(128)
@@ -952,48 +967,55 @@ final class WhisperMLXEngine: @unchecked Sendable {
         let beginMask = decodeConfig.withoutTimestamps ? beginSuppressMaskNoTimestamps : beginSuppressMaskWithTimestamps
         let baseMask = decodeConfig.withoutTimestamps ? baseSuppressMaskNoTimestamps : baseSuppressMaskWithTimestamps
 
-        var (pendingToken, pendingLogProb) = sampleToken(
+        func advance(_ token: MLXArray) -> (token: MLXArray, logProb: MLXArray) {
+            let logits = Self.runDecoderStep(
+                tokens: token.reshaped([1, 1]), cache: cache, qCrossKV: qCrossKV, decoder: decoder
+            )
+            let sample = sampleToken(logits: logits, mask: baseMask, temperature: temperature)
+            asyncEval(sample.token, sample.logProb)
+            return sample
+        }
+
+        var pending = sampleToken(
             logits: prefillLogits, mask: beginMask, temperature: temperature
         )
-        if let deferredLangArr, let deferredNoSpeechArr {
-            asyncEval(pendingToken, pendingLogProb, deferredLangArr, deferredNoSpeechArr)
+        if maxNewTokens == 0 {
+            eval(pending.token, pending.logProb)
+        } else if let deferredLangArr, let deferredNoSpeechArr {
+            asyncEval(pending.token, pending.logProb, deferredLangArr, deferredNoSpeechArr)
         } else {
-            asyncEval(pendingToken, pendingLogProb)
+            asyncEval(pending.token, pending.logProb)
         }
 
         for step in 0..<maxNewTokens {
-            try Task.checkCancellation()
-            let token = Int(pendingToken.item(Int32.self))
-            let lp = pendingLogProb.item(Float.self)
-
-            if token == WhisperTokenizerFast.eotToken {
-                break
+            if Task.isCancelled {
+                eval(pending.token, pending.logProb)
+                if let deferredLangArr, let deferredNoSpeechArr {
+                    eval(deferredLangArr, deferredNoSpeechArr)
+                }
+                throw CancellationError()
+            }
+            // Queue one greedy step before the CPU waits for the current token. Sampling ahead
+            // during a temperature retry would consume an extra random draw at end of text.
+            let hasRoom = step + 1 < maxNewTokens
+            let next = temperature == 0 && hasRoom ? advance(pending.token) : nil
+            let token = Int(pending.token.item(Int32.self))
+            if token != WhisperTokenizerFast.eotToken {
+                generated.append(token)
+                sumLogProb += pending.logProb.item(Float.self)
+                hitRepetitionLoop = generated.count >= 24 && Self.hasRepetitionLoop(generated)
             }
 
-            generated.append(token)
-            sumLogProb += lp
-
-            if generated.count >= 24 && Self.hasRepetitionLoop(generated) {
-                hitRepetitionLoop = true
+            if token == WhisperTokenizerFast.eotToken || hitRepetitionLoop || !hasRoom {
+                if let next { eval(next.token, next.logProb) }
                 break
             }
-
-            if step + 1 >= maxNewTokens {
-                break
-            }
-
-            let nextInput = MLXArray([Int32(token)], [1, 1])
-            let logits = Self.runDecoderStep(
-                tokens: nextInput, cache: cache, qCrossKV: qCrossKV, decoder: decoder
-            )
-            let sampled = sampleToken(logits: logits, mask: baseMask, temperature: temperature)
-            pendingToken = sampled.token
-            pendingLogProb = sampled.logProb
-            asyncEval(pendingToken, pendingLogProb)
+            pending = next ?? advance(pending.token)
         }
 
         let resolvedLang = fixedLanguageToken ?? Int(deferredLangArr?.item(Int32.self) ?? Int32(WhisperTokenizerFast.firstLanguageToken))
         let noSpeechProb = deferredNoSpeechArr?.item(Float.self) ?? knownNoSpeechProb
+        try Task.checkCancellation()
         let avgLogProb = generated.isEmpty ? 0 : sumLogProb / Float(generated.count)
         let wordTokens = generated.filter { $0 < WhisperTokenizerFast.eotToken }
         let ratio = Self.compressionRatio(of: wordTokens)
@@ -1053,7 +1075,8 @@ final class WhisperMLXEngine: @unchecked Sendable {
         let prefillLogits = Self.runDecoderStep(
             tokens: prefillRest, cache: cache, qCrossKV: activeQCrossKV, decoder: decoder
         )
-        let maxNewTokens = min(decodeConfig.maxTokensPerWindow, 444) - cache.offset
+        let maxNewTokens = decodeConfig.remainingTokens(after: cache.offset)
+        guard maxNewTokens > 0 else { return (Array(repeating: "", count: batchCount), resolvedLang) }
 
         let beginMask = decodeConfig.withoutTimestamps ? beginSuppressMaskNoTimestamps : beginSuppressMaskWithTimestamps
         let baseMask = decodeConfig.withoutTimestamps ? baseSuppressMaskNoTimestamps : baseSuppressMaskWithTimestamps
@@ -1069,7 +1092,10 @@ final class WhisperMLXEngine: @unchecked Sendable {
         asyncEval(pendingTokens, pendingLogProbs, noSpeechProbsArr)
 
         for step in 0..<maxNewTokens {
-            try Task.checkCancellation()
+            if Task.isCancelled {
+                eval(pendingTokens, pendingLogProbs, noSpeechProbsArr)
+                throw CancellationError()
+            }
             let tokensCPU = pendingTokens.asArray(Int32.self)
             let logProbsCPU = pendingLogProbs.asArray(Float.self)
 
@@ -1120,6 +1146,7 @@ final class WhisperMLXEngine: @unchecked Sendable {
         }
 
         let noSpeechProbs = noSpeechProbsArr.asArray(Float.self)
+        try Task.checkCancellation()
         let fallbackPrefill = MLXArray(promptRow, [1, 4])
         var texts = [String]()
         texts.reserveCapacity(batchCount)
